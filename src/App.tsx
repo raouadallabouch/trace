@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from "react"
 import { motion } from "motion/react"
-import { Database, Loader2, MessageSquare, Settings, WifiOff } from "lucide-react"
-import { dbEngine } from "@/db/sqliteEngine"
+import {
+  Cloud,
+  CloudOff,
+  Database,
+  Loader2,
+  Lock,
+  MessageSquare,
+  RefreshCw,
+  Settings,
+  WifiOff,
+} from "lucide-react"
+import { dbEngine, type CloudSyncStatusInfo } from "@/db/sqliteEngine"
 import { loadSettings, subscribeSettings } from "@/lib/storage"
 import type {
   AccountRow,
@@ -28,6 +38,9 @@ export default function App() {
   )
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatusInfo>(() =>
+    dbEngine.getCloudSyncStatus()
+  )
   const [accounts, setAccounts] = useState<AccountRow[]>([])
   const [transactions, setTransactions] = useState<TransactionRow[]>([])
   const [schema, setSchema] = useState<TableSchemaInfo[]>([])
@@ -44,19 +57,55 @@ export default function App() {
       setSchema(dbEngine.getSchemaInfo())
       setAuditLogs(dbEngine.listAuditLogs(150))
       setBalancesByCurrency(dbEngine.getBalancesByCurrency())
+      setCloudStatus(dbEngine.getCloudSyncStatus())
     } catch {
       // ignore before boot
     }
   }, [])
 
+  const runCloudSync = useCallback(
+    async (mode: "auto" | "pull" | "push" = "auto") => {
+      if (!dbEngine.isCloudEnabled()) return
+      try {
+        const res = await dbEngine.syncWithCloud(mode)
+        syncLedgerState()
+        if (res.action === "pulled") {
+          const reloaded = await dbEngine.getPersistence().loadChatMessages()
+          setMessages(reloaded)
+          setSettings(loadSettings())
+        }
+      } catch {
+        setCloudStatus(dbEngine.getCloudSyncStatus())
+      }
+    },
+    [syncLedgerState]
+  )
+
   useEffect(() => {
-    const unsubSettings = subscribeSettings(setSettings)
+    const unsubSettings = subscribeSettings((next) => {
+      setSettings(next)
+      dbEngine.refreshCloudStateForNetwork()
+    })
     const unsubDb = dbEngine.subscribe(syncLedgerState)
 
-    const onOnline = () => setIsOnline(true)
-    const onOffline = () => setIsOnline(false)
+    const onOnline = () => {
+      setIsOnline(true)
+      dbEngine.refreshCloudStateForNetwork()
+      void runCloudSync("auto")
+    }
+    const onOffline = () => {
+      setIsOnline(false)
+      dbEngine.refreshCloudStateForNetwork()
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && navigator.onLine && dbEngine.isCloudEnabled()) {
+        void runCloudSync("auto")
+      }
+    }
+
     window.addEventListener("online", onOnline)
     window.addEventListener("offline", onOffline)
+    document.addEventListener("visibilitychange", onVisibility)
 
     void (async () => {
       try {
@@ -65,6 +114,10 @@ export default function App() {
         const savedChat = await dbEngine.getPersistence().loadChatMessages()
         setMessages(savedChat)
         setReady(true)
+
+        if (dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
+          await runCloudSync("auto")
+        }
       } catch (err) {
         setBootError(err instanceof Error ? err.message : "Failed to initialize local SQLite.")
       }
@@ -75,17 +128,27 @@ export default function App() {
       unsubDb()
       window.removeEventListener("online", onOnline)
       window.removeEventListener("offline", onOffline)
+      document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [syncLedgerState])
+  }, [syncLedgerState, runCloudSync])
 
   const handleMessagesChange = useCallback((next: ChatMessage[]) => {
     setMessages(next)
-    void dbEngine.getPersistence().saveChatMessages(next)
+    void (async () => {
+      await dbEngine.getPersistence().saveChatMessages(next)
+      if (dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
+        await dbEngine.syncChatMessagesToCloud(next)
+      }
+    })()
   }, [])
 
   const handleClearChat = useCallback(async () => {
+    dbEngine.assertWritable()
     setMessages([])
     await dbEngine.getPersistence().clearChatMessages()
+    if (dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
+      await dbEngine.syncChatMessagesToCloud([])
+    }
   }, [])
 
   const handleDatabaseRestored = useCallback(async () => {
@@ -95,23 +158,25 @@ export default function App() {
     setSettings(loadSettings())
   }, [syncLedgerState])
 
+  const readOnlyOffline = cloudStatus.readOnlyOffline
+
   return (
     <div className="min-h-[100dvh] w-full bg-white text-neutral-950 flex flex-col relative">
       <TopoBackground />
 
       {/* Sticky Swiss-Architectural Header */}
       <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200 safe-pt">
-        <div className="max-w-5xl mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => setActiveView("chat")}
-            className="focus:outline-none cursor-pointer"
+            className="focus:outline-none cursor-pointer shrink-0"
             aria-label="Trace Home"
           >
             <TraceLogo compact={false} />
           </button>
 
-          {/* Segmented Navigation Switcher (Desktop & Mobile unified, freeing bottom viewport for Chat composer) */}
+          {/* Segmented Navigation Switcher */}
           <nav
             aria-label="Main navigation"
             className="relative inline-flex items-center bg-neutral-100 p-1 border border-neutral-200 select-none"
@@ -149,21 +214,62 @@ export default function App() {
             })}
           </nav>
 
-          {/* Live Local DB Status Indicator (Desktop) */}
-          <div className="hidden md:flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider text-neutral-500">
-            {!isOnline ? (
+          {/* Live Local / Cloud Sync Status Indicator */}
+          <div className="hidden md:flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
+            {cloudStatus.enabled ? (
+              cloudStatus.state === "offline_readonly" ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 border border-amber-500/60 bg-amber-50 text-amber-800">
+                  <Lock className="w-3 h-3" />
+                  <span>OFFLINE · READ-ONLY</span>
+                </span>
+              ) : cloudStatus.state === "syncing" ? (
+                <span className="inline-flex items-center gap-1.5 text-[#0052ff]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>SYNCING...</span>
+                </span>
+              ) : cloudStatus.state === "error" ? (
+                <button
+                  type="button"
+                  onClick={() => void runCloudSync("auto")}
+                  title={cloudStatus.error ?? "Cloud sync error — click to retry"}
+                  className="inline-flex items-center gap-1.5 px-2 py-1 border border-red-400 bg-red-50 text-red-700 cursor-pointer"
+                >
+                  <CloudOff className="w-3 h-3" />
+                  <span>SYNC ERROR</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void runCloudSync("auto")}
+                  title="Cloud synced with Turso — click to check for updates"
+                  className="inline-flex items-center gap-1.5 text-neutral-600 hover:text-[#0052ff] transition-colors cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-[#16a34a]" />
+                  <span>TURSO SYNCED</span>
+                  <RefreshCw className="w-3 h-3 text-neutral-400" />
+                </button>
+              )
+            ) : !isOnline ? (
               <span className="inline-flex items-center gap-1.5 text-amber-700">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span>OFFLINE</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-neutral-500">
                 <span className="w-2 h-2 bg-[#16a34a] inline-block" aria-hidden="true" />
                 <span>LOCAL DB</span>
               </span>
             )}
           </div>
         </div>
+
+        {/* Mobile-visible slim offline read-only banner right under header */}
+        {readOnlyOffline && (
+          <div className="md:hidden border-t border-amber-300 bg-amber-50 px-4 py-1.5 flex items-center justify-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-amber-800">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>OFFLINE · READ-ONLY CACHE</span>
+          </div>
+        )}
       </header>
 
       {/* Main Content Area */}
@@ -187,6 +293,7 @@ export default function App() {
             accounts={accounts}
             balancesByCurrency={balancesByCurrency}
             messages={messages}
+            readOnlyOffline={readOnlyOffline}
             onMessagesChange={handleMessagesChange}
             onOpenSettings={() => setActiveView("settings")}
             onOpenDatabase={() => setActiveView("database")}
@@ -199,12 +306,17 @@ export default function App() {
             transactions={transactions}
             schema={schema}
             auditLogs={auditLogs}
+            readOnlyOffline={readOnlyOffline}
+            cloudStatus={cloudStatus}
             onRefresh={syncLedgerState}
+            onSyncNow={() => runCloudSync("auto")}
           />
         ) : (
           <SettingsView
             engine={dbEngine}
             settings={settings}
+            cloudStatus={cloudStatus}
+            readOnlyOffline={readOnlyOffline}
             onClearChat={handleClearChat}
             onDatabaseRestored={handleDatabaseRestored}
           />

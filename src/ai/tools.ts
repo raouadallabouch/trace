@@ -553,6 +553,7 @@ export async function executeToolCall(
       }
 
       case "update_user_profile": {
+        engine.assertWritable()
         const current = loadSettings()
         const changes: Record<string, unknown> = {}
         const profilePatch: Partial<typeof current.profile> = {}
@@ -600,6 +601,10 @@ export async function executeToolCall(
           ...(currencyPatch !== undefined ? { defaultCurrency: currencyPatch } : {}),
           profile: profilePatch,
         })
+
+        if (engine.isCloudEnabled()) {
+          await engine.syncMetaToCloud()
+        }
 
         const summaryParts = Object.entries(changes).map(([k, v]) => `${k}: ${v ?? "cleared"}`)
         return {

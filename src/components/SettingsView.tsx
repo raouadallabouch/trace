@@ -4,18 +4,25 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
+  CloudDownload,
+  CloudOff,
+  CloudUpload,
   Download,
   Eye,
   EyeOff,
   HardDrive,
   KeyRound,
   Loader2,
+  Lock,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
   User,
 } from "lucide-react"
-import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
+import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
 import {
   DEFAULT_API_BASE_URL,
@@ -29,6 +36,8 @@ import GlyphButton from "./GlyphButton"
 interface SettingsViewProps {
   engine: TraceSqliteEngine
   settings: AppSettings
+  cloudStatus: CloudSyncStatusInfo
+  readOnlyOffline: boolean
   onClearChat: () => Promise<void>
   onDatabaseRestored: () => Promise<void>
 }
@@ -56,6 +65,8 @@ function formatBytes(bytes: number | null): string {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   engine,
   settings,
+  cloudStatus,
+  readOnlyOffline,
   onClearChat,
   onDatabaseRestored,
 }) => {
@@ -65,6 +76,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [modelDraft, setModelDraft] = useState(settings.model)
   const [baseUrlDraft, setBaseUrlDraft] = useState(settings.apiBaseUrl)
   const [currencyDraft, setCurrencyDraft] = useState(settings.defaultCurrency ?? "")
+
+  // Turso Cloud SQLite Sync drafts
+  const [tursoUrlDraft, setTursoUrlDraft] = useState(settings.tursoUrl)
+  const [tursoTokenDraft, setTursoTokenDraft] = useState(settings.tursoAuthToken)
+  const [showTursoToken, setShowTursoToken] = useState(false)
+  const [showTursoGuide, setShowTursoGuide] = useState(!settings.tursoUrl)
+  const [testingTurso, setTestingTurso] = useState(false)
+  const [syncingAction, setSyncingAction] = useState<string | null>(null)
+  const [tursoResult, setTursoResult] = useState<{ ok: boolean; text: string } | null>(null)
 
   const [fullNameDraft, setFullNameDraft] = useState(settings.profile.fullName ?? "")
   const [genderDraft, setGenderDraft] = useState<string>(settings.profile.gender ?? "")
@@ -83,12 +103,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmClearChat, setConfirmClearChat] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  // Keep form synced whenever AI updates profile or default currency directly!
   useEffect(() => {
     setApiKeyDraft(settings.apiKey)
     setModelDraft(settings.model)
     setBaseUrlDraft(settings.apiBaseUrl)
     setCurrencyDraft(settings.defaultCurrency ?? "")
+    setTursoUrlDraft(settings.tursoUrl)
+    setTursoTokenDraft(settings.tursoAuthToken)
     setFullNameDraft(settings.profile.fullName ?? "")
     setGenderDraft(settings.profile.gender ?? "")
     setDobDraft(settings.profile.dateOfBirth ?? "")
@@ -110,23 +131,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
     }
     void loadStats()
-  }, [engine, settings])
+  }, [engine, settings, cloudStatus])
 
   const notify = (ok: boolean, text: string) => {
     setFeedback({ ok, text })
     setTimeout(() => setFeedback(null), 5000)
   }
 
-  const handleSaveApiSettings = (e: React.FormEvent) => {
+  const handleSaveApiSettings = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
       const normalizedCur = currencyDraft.trim() ? normalizeCurrencyCode(currencyDraft) : null
+      const currencyChanged = normalizedCur !== settings.defaultCurrency
+      if (currencyChanged && readOnlyOffline) {
+        notify(false, "Offline Read-Only: reconnect before changing synced Default Currency.")
+        return
+      }
       updateSettings({
         apiKey: apiKeyDraft.trim(),
         model: modelDraft.trim() || DEFAULT_MODEL_ID,
         apiBaseUrl: baseUrlDraft.trim() || DEFAULT_API_BASE_URL,
         defaultCurrency: normalizedCur,
       })
+      if (currencyChanged && engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
       notify(true, "API & currency settings saved on this device.")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Invalid settings value.")
@@ -136,7 +165,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleTestConnection = async () => {
     setTestingConn(true)
     setConnResult(null)
-    // Save key first if typed
     if (apiKeyDraft.trim() !== settings.apiKey) {
       updateSettings({
         apiKey: apiKeyDraft.trim(),
@@ -160,8 +188,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleConnectAndSyncTurso = async (e: React.FormEvent) => {
     e.preventDefault()
+    const url = tursoUrlDraft.trim()
+    const token = tursoTokenDraft.trim()
+    if (!url || !token) {
+      setTursoResult({ ok: false, text: "Enter both your Turso Database URL and Auth Token." })
+      return
+    }
+    setTestingTurso(true)
+    setTursoResult(null)
+
+    const test = await testTursoConnection(url, token)
+    if (!test.ok) {
+      setTestingTurso(false)
+      setTursoResult({ ok: false, text: test.error || "Could not connect to Turso." })
+      return
+    }
+
+    updateSettings({
+      tursoUrl: url,
+      tursoAuthToken: token,
+    })
+
+    try {
+      const syncRes = await engine.syncWithCloud("auto")
+      await onDatabaseRestored()
+      const actionMsg =
+        syncRes.action === "pushed"
+          ? "Connected & uploaded your existing local data to Turso!"
+          : syncRes.action === "pulled"
+            ? "Connected & restored your cloud ledger from Turso!"
+            : "Connected & already up to date with Turso."
+      setTursoResult({
+        ok: true,
+        text: `${actionMsg} (SQLite ${test.sqliteVersion}, rev #${syncRes.revision ?? 0})`,
+      })
+      setShowTursoGuide(false)
+    } catch (err) {
+      setTursoResult({
+        ok: false,
+        text: err instanceof Error ? err.message : "Connected, but initial sync failed.",
+      })
+    } finally {
+      setTestingTurso(false)
+    }
+  }
+
+  const handleManualCloudAction = async (mode: "auto" | "pull" | "push") => {
+    setSyncingAction(mode)
+    setTursoResult(null)
+    try {
+      const res = await engine.syncWithCloud(mode)
+      await onDatabaseRestored()
+      setTursoResult({
+        ok: true,
+        text:
+          res.action === "pushed"
+            ? `Pushed local database to Turso (rev #${res.revision ?? 0}).`
+            : res.action === "pulled"
+              ? `Pulled latest database from Turso (rev #${res.revision ?? 0}).`
+              : `Already in sync with Turso (rev #${res.revision ?? 0}).`,
+      })
+    } catch (err) {
+      setTursoResult({
+        ok: false,
+        text: err instanceof Error ? err.message : "Cloud sync failed.",
+      })
+    } finally {
+      setSyncingAction(null)
+    }
+  }
+
+  const handleDisconnectTurso = () => {
+    updateSettings({
+      tursoUrl: "",
+      tursoAuthToken: "",
+      tursoLastSyncedAt: null,
+    })
+    setTursoResult(null)
+    notify(true, "Disconnected Turso Cloud Sync. Trace is now in local-only mode (cached data kept).")
+  }
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to update your cloud-synced profile.")
+      return
+    }
     try {
       const nextGender: GenderOption =
         genderDraft === "Male" || genderDraft === "Female" ? genderDraft : null
@@ -174,7 +288,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           dobIsEstimated: dobChanged ? false : settings.profile.dobIsEstimated,
         },
       })
-      notify(true, "Local profile saved. Trace will use it dynamically in chat.")
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      notify(
+        true,
+        engine.isCloudEnabled()
+          ? "Profile saved & synced to Turso."
+          : "Local profile saved. Trace will use it dynamically in chat."
+      )
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Failed to save profile.")
     }
@@ -202,7 +324,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
         `trace-backup-${dateStr}.json`
       )
-      notify(true, "Exported full JSON backup (API key excluded for safety).")
+      notify(true, "Exported full JSON backup (API keys & cloud tokens excluded).")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "JSON export failed.")
     }
@@ -212,6 +334,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0]
     e.target.value = ""
     if (!file) return
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to import and sync a backup.")
+      return
+    }
 
     try {
       if (file.name.toLowerCase().endsWith(".json")) {
@@ -237,12 +363,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-8 py-6 space-y-8 pb-16">
       <div className="space-y-1 border-b border-neutral-200 pb-4">
         <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
-          STRICTLY ON-DEVICE · ZERO SERVER STORAGE
+          KEYS STRICTLY ON-DEVICE · ZERO BACKEND SERVER
         </p>
         <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
-          Settings &amp; Local Data
+          Settings &amp; Cloud Sync
         </h1>
       </div>
+
+      {readOnlyOffline && (
+        <div className="px-4 py-3 border-s-2 border-amber-600 border-y border-e border-amber-300 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
+          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <span>
+            <strong>Offline Read-Only Mode:</strong> You can still export local backups offline. Cloud-synced edits (profile, currency, imports, resets) unlock automatically once you are back online.
+          </span>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -262,7 +397,220 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* ================================================================= */}
-      {/* 1. DEEPSEEK API & DEFAULT CURRENCY                                */}
+      {/* 1. TURSO CLOUD SQLITE SYNC (MULTI-DEVICE + STOLEN PHONE SAFETY)   */}
+      {/* ================================================================= */}
+      <form
+        onSubmit={handleConnectAndSyncTurso}
+        className="border-t-2 border-neutral-950 pt-5 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="w-4 h-4 text-[#0052ff]" />
+            <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
+              TURSO CLOUD SQLITE SYNC
+            </h2>
+          </div>
+
+          <span
+            className={`px-2 py-0.5 font-departure text-[10px] uppercase tracking-wider border ${
+              cloudStatus.enabled
+                ? cloudStatus.state === "offline_readonly"
+                  ? "border-amber-500 bg-amber-50 text-amber-800"
+                  : cloudStatus.state === "error"
+                    ? "border-red-400 bg-red-50 text-red-700"
+                    : "border-emerald-600/40 bg-emerald-50 text-emerald-800"
+                : "border-neutral-200 bg-neutral-50 text-neutral-500"
+            }`}
+          >
+            {cloudStatus.enabled
+              ? cloudStatus.state === "offline_readonly"
+                ? "OFFLINE · READ-ONLY"
+                : cloudStatus.state === "syncing"
+                  ? "SYNCING..."
+                  : cloudStatus.state === "error"
+                    ? "SYNC ERROR"
+                    : `SYNCED${cloudStatus.revision !== null ? ` · REV #${cloudStatus.revision}` : ""}`
+              : "NOT CONFIGURED (LOCAL ONLY)"}
+          </span>
+        </div>
+
+        <p className="text-xs text-neutral-600 leading-relaxed">
+          Connect a free personal <strong>Turso</strong> cloud SQLite database so your accounts, transactions, AI-created tables, profile, and chat history stay safe even if your phone is lost or broken. While offline, your phone keeps a local <strong>read-only</strong> mirror; all writes sync to Turso once online.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="turso-url"
+              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
+            >
+              Turso Database URL
+            </label>
+            <input
+              id="turso-url"
+              type="text"
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              value={tursoUrlDraft}
+              onChange={(e) => setTursoUrlDraft(e.target.value)}
+              placeholder="libsql://trace-yourname.turso.io"
+              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="turso-token"
+              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
+            >
+              Turso Auth Token
+            </label>
+            <div className="relative">
+              <input
+                id="turso-token"
+                type={showTursoToken ? "text" : "password"}
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                value={tursoTokenDraft}
+                onChange={(e) => setTursoTokenDraft(e.target.value)}
+                placeholder="eyJhbGciOi..."
+                className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowTursoToken((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
+                aria-label={showTursoToken ? "Hide Turso token" : "Show Turso token"}
+              >
+                {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-neutral-500 flex items-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span>
+            Token stays exclusively in localStorage on this device and is never included in backups or Git. If your phone is stolen, revoke the token in Turso immediately.
+          </span>
+        </p>
+
+        {tursoResult && (
+          <p
+            className={`text-xs font-departure p-2.5 border ${
+              tursoResult.ok
+                ? "border-emerald-600/40 bg-emerald-50/50 text-emerald-800"
+                : "border-red-400 bg-red-50 text-red-700"
+            }`}
+          >
+            {tursoResult.text}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <GlyphButton
+            type="submit"
+            variant="reversed"
+            disabled={testingTurso || !tursoUrlDraft.trim() || !tursoTokenDraft.trim()}
+            className="h-10 px-5 text-xs"
+          >
+            {testingTurso ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Cloud className="w-3.5 h-3.5" />
+            )}
+            <span>{cloudStatus.enabled ? "SAVE & SYNC" : "CONNECT & SYNC"}</span>
+          </GlyphButton>
+
+          {cloudStatus.enabled && (
+            <>
+              <button
+                type="button"
+                disabled={readOnlyOffline || syncingAction !== null}
+                onClick={() => void handleManualCloudAction("auto")}
+                className="inline-flex items-center gap-1.5 h-10 px-3.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase cursor-pointer disabled:opacity-45"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingAction === "auto" ? "animate-spin" : ""}`} />
+                <span>SYNC NOW</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyOffline || syncingAction !== null}
+                onClick={() => void handleManualCloudAction("pull")}
+                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer disabled:opacity-45"
+                title="Replace local cache with Turso cloud state"
+              >
+                <CloudDownload className="w-3.5 h-3.5" />
+                <span>PULL CLOUD</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyOffline || syncingAction !== null}
+                onClick={() => void handleManualCloudAction("push")}
+                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer disabled:opacity-45"
+                title="Overwrite Turso cloud with current local database"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>PUSH LOCAL</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDisconnectTurso}
+                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-200 hover:border-red-500 text-neutral-500 hover:text-red-600 font-departure text-[10px] uppercase cursor-pointer"
+              >
+                <CloudOff className="w-3.5 h-3.5" />
+                <span>DISCONNECT</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Collapsible 1-minute setup guide */}
+        <div className="border-t border-neutral-200 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowTursoGuide((v) => !v)}
+            className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-500 hover:text-neutral-950 cursor-pointer"
+          >
+            {showTursoGuide ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            <span>HOW TO GET YOUR FREE TURSO URL &amp; TOKEN (1 MIN)</span>
+          </button>
+
+          {showTursoGuide && (
+            <ol className="mt-3 p-3.5 border border-neutral-200 bg-neutral-50/70 space-y-2 text-xs text-neutral-700 list-decimal ps-6 leading-relaxed">
+              <li>
+                Create a free account at{" "}
+                <a
+                  href="https://app.turso.tech"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#0052ff] underline font-medium"
+                >
+                  app.turso.tech
+                </a>{" "}
+                (Sign in with GitHub takes 10 seconds).
+              </li>
+              <li>
+                Click <strong>Create Database</strong>, name it <code className="font-departure bg-white px-1 border border-neutral-200">trace</code>, and pick the closest region (e.g. Frankfurt or Madrid).
+              </li>
+              <li>
+                Open your database, click <strong>Create Token</strong> (Read &amp; Write, Never Expires or 1 year), and copy both the <strong>Database URL</strong> (<code className="font-departure bg-white px-1 border border-neutral-200">libsql://...</code>) and the <strong>Auth Token</strong>.
+              </li>
+              <li>
+                Paste both above and tap <strong>CONNECT &amp; SYNC</strong>. Your existing local accounts will upload automatically if the cloud DB is empty!
+              </li>
+            </ol>
+          )}
+        </div>
+      </form>
+
+      {/* ================================================================= */}
+      {/* 2. DEEPSEEK API & DEFAULT CURRENCY                                */}
       {/* ================================================================= */}
       <form onSubmit={handleSaveApiSettings} className="border-t-2 border-neutral-950 pt-5 space-y-5">
         <div className="flex items-center gap-2">
@@ -348,17 +696,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="text"
               dir="ltr"
               maxLength={8}
+              disabled={readOnlyOffline}
               value={currencyDraft}
               onChange={(e) => setCurrencyDraft(e.target.value.toUpperCase())}
               placeholder="Not set (AI will ask)"
-              className="h-10 w-48 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm uppercase outline-none"
+              className="h-10 w-48 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm uppercase outline-none disabled:bg-neutral-50"
             />
             {CURRENCY_PRESETS.map((code) => (
               <button
                 key={code}
                 type="button"
+                disabled={readOnlyOffline}
                 onClick={() => setCurrencyDraft(code)}
-                className={`h-10 px-2.5 border font-departure text-xs cursor-pointer transition-colors ${
+                className={`h-10 px-2.5 border font-departure text-xs cursor-pointer transition-colors disabled:opacity-45 ${
                   currencyDraft === code
                     ? "bg-[#0052ff] border-[#0038b8] text-white"
                     : "bg-white border-neutral-300 text-neutral-700 hover:border-neutral-950"
@@ -367,7 +717,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {code}
               </button>
             ))}
-            {currencyDraft && (
+            {currencyDraft && !readOnlyOffline && (
               <button
                 type="button"
                 onClick={() => setCurrencyDraft("")}
@@ -429,18 +779,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </form>
 
       {/* ================================================================= */}
-      {/* 2. OPTIONAL USER PROFILE (AUTO-SYNCED WITH AI)                    */}
+      {/* 3. OPTIONAL USER PROFILE (AUTO-SYNCED WITH AI & CLOUD)            */}
       {/* ================================================================= */}
       <form onSubmit={handleSaveProfile} className="border-t-2 border-neutral-950 pt-5 space-y-5">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <User className="w-4 h-4 text-[#0052ff]" />
             <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
-              USER PROFILE (OPTIONAL · AI SYNCED)
+              USER PROFILE (OPTIONAL · AI &amp; CLOUD SYNCED)
             </h2>
           </div>
           <p className="text-xs text-neutral-500">
-            All fields are optional and stored strictly on this device. When filled, Trace includes them in dynamic context—and if you mention your name, gender, age, or birthday in chat, Trace updates these fields automatically.
+            All fields are optional. When filled, Trace includes them in dynamic context—and if you mention your name, gender, age, or birthday in chat, Trace updates these fields automatically.
           </p>
         </div>
 
@@ -455,10 +805,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               id="profile-name"
               type="text"
+              disabled={readOnlyOffline}
               value={fullNameDraft}
               onChange={(e) => setFullNameDraft(e.target.value)}
               placeholder="Optional"
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
+              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none disabled:bg-neutral-50"
             />
           </div>
 
@@ -471,9 +822,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </label>
             <select
               id="profile-gender"
+              disabled={readOnlyOffline}
               value={genderDraft}
               onChange={(e) => setGenderDraft(e.target.value)}
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
+              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none disabled:bg-neutral-50"
             >
               <option value="">Not set</option>
               <option value="Male">Male</option>
@@ -499,22 +851,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               id="profile-dob"
               type="date"
               dir="ltr"
+              disabled={readOnlyOffline}
               value={dobDraft}
               onChange={(e) => setDobDraft(e.target.value)}
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm outline-none"
+              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm outline-none disabled:bg-neutral-50"
             />
           </div>
         </div>
 
         <div>
-          <GlyphButton type="submit" variant="standard" className="h-10 px-6 text-xs">
+          <GlyphButton
+            type="submit"
+            variant="standard"
+            disabled={readOnlyOffline}
+            className="h-10 px-6 text-xs"
+          >
             SAVE PROFILE
           </GlyphButton>
         </div>
       </form>
 
       {/* ================================================================= */}
-      {/* 3. BACKUP, RESTORE & STORAGE SAFETY                               */}
+      {/* 4. BACKUP, RESTORE & STORAGE SAFETY                               */}
       {/* ================================================================= */}
       <section className="border-t-2 border-neutral-950 pt-5 space-y-5">
         <div className="flex items-center gap-2">
@@ -526,7 +884,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <dl className="grid grid-cols-3 divide-x divide-neutral-200 border border-neutral-200 bg-neutral-50/60">
           <div className="p-3">
-            <dt className="font-departure text-[10px] uppercase text-neutral-500">SQLITE SIZE</dt>
+            <dt className="font-departure text-[10px] uppercase text-neutral-500">SQLITE CACHE</dt>
             <dd className="font-departure text-sm font-bold text-neutral-950 mt-0.5">
               {formatBytes(storageStats.sqliteBytes)}
             </dd>
@@ -538,9 +896,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </dd>
           </div>
           <div className="p-3">
-            <dt className="font-departure text-[10px] uppercase text-neutral-500">BROWSER USAGE</dt>
-            <dd className="font-departure text-sm font-bold text-neutral-950 mt-0.5">
-              {formatBytes(storageStats.usageBytes)}
+            <dt className="font-departure text-[10px] uppercase text-neutral-500">LAST CLOUD SYNC</dt>
+            <dd className="font-departure text-xs font-bold text-neutral-950 mt-0.5">
+              {cloudStatus.lastSyncedAt
+                ? new Date(cloudStatus.lastSyncedAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "—"}
             </dd>
           </div>
         </dl>
@@ -573,8 +936,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
           <button
             type="button"
+            disabled={readOnlyOffline}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 h-10 px-4 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-xs uppercase tracking-wider transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-10 px-4 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-xs uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>IMPORT BACKUP</span>
@@ -582,79 +946,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Danger Zone */}
-        <div className="pt-4 border-t border-neutral-200 space-y-3">
-          <p className="font-departure text-[10px] uppercase tracking-widest text-red-600">
-            RESET CONTROLS
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            {confirmClearChat ? (
-              <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-500 bg-red-50 text-xs">
-                <span className="font-departure text-red-700">CLEAR ALL CHAT?</span>
+        {!readOnlyOffline && (
+          <div className="pt-4 border-t border-neutral-200 space-y-3">
+            <p className="font-departure text-[10px] uppercase tracking-widest text-red-600">
+              RESET CONTROLS
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              {confirmClearChat ? (
+                <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-500 bg-red-50 text-xs">
+                  <span className="font-departure text-red-700">CLEAR ALL CHAT?</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onClearChat()
+                      setConfirmClearChat(false)
+                      notify(true, "Chat history cleared.")
+                    }}
+                    className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                  >
+                    CONFIRM
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearChat(false)}
+                    className="font-departure text-neutral-600 hover:underline cursor-pointer"
+                  >
+                    CANCEL
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await onClearChat()
-                    setConfirmClearChat(false)
-                    notify(true, "Chat history cleared.")
-                  }}
-                  className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                  onClick={() => setConfirmClearChat(true)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 border border-neutral-300 hover:border-red-500 text-neutral-600 hover:text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
                 >
-                  CONFIRM
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>CLEAR CHAT HISTORY</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearChat(false)}
-                  className="font-departure text-neutral-600 hover:underline cursor-pointer"
-                >
-                  CANCEL
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmClearChat(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 border border-neutral-300 hover:border-red-500 text-neutral-600 hover:text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>CLEAR CHAT HISTORY</span>
-              </button>
-            )}
+              )}
 
-            {confirmResetDb ? (
-              <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-600 bg-red-50 text-xs">
-                <span className="font-departure text-red-700">WIPE LOCAL SQLITE DB?</span>
+              {confirmResetDb ? (
+                <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-600 bg-red-50 text-xs">
+                  <span className="font-departure text-red-700">
+                    {cloudStatus.enabled ? "WIPE LOCAL & CLOUD DB?" : "WIPE LOCAL SQLITE DB?"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await engine.factoryResetDatabase()
+                      await onDatabaseRestored()
+                      setConfirmResetDb(false)
+                      notify(true, "Database reset to clean initial schema.")
+                    }}
+                    className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                  >
+                    WIPE NOW
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetDb(false)}
+                    className="font-departure text-neutral-600 hover:underline cursor-pointer"
+                  >
+                    CANCEL
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await engine.factoryResetDatabase()
-                    await onDatabaseRestored()
-                    setConfirmResetDb(false)
-                    notify(true, "Local database reset to clean initial schema.")
-                  }}
-                  className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                  onClick={() => setConfirmResetDb(true)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 border border-red-200 hover:border-red-600 text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
                 >
-                  WIPE NOW
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>FACTORY RESET DATABASE</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetDb(false)}
-                  className="font-departure text-neutral-600 hover:underline cursor-pointer"
-                >
-                  CANCEL
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmResetDb(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 border border-red-200 hover:border-red-600 text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>FACTORY RESET DATABASE</span>
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </section>
     </div>
   )

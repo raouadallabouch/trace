@@ -65,6 +65,10 @@ export default defineConfig(({ command }) => {
               handler: "NetworkOnly",
             },
             {
+              urlPattern: /^https:\/\/.*\.turso\.io\/.*/i,
+              handler: "NetworkOnly",
+            },
+            {
               urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
               handler: "StaleWhileRevalidate",
               options: {

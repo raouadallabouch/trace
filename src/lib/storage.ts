@@ -13,6 +13,9 @@ export function createDefaultSettings(): AppSettings {
     model: DEFAULT_MODEL_ID,
     thinkingEnabled: true,
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
+    tursoUrl: "",
+    tursoAuthToken: "",
+    tursoLastSyncedAt: null,
     profile: {
       fullName: null,
       gender: null,
@@ -20,6 +23,10 @@ export function createDefaultSettings(): AppSettings {
       dobIsEstimated: false,
     },
   }
+}
+
+export function isTursoConfigured(settings: Pick<AppSettings, "tursoUrl" | "tursoAuthToken">): boolean {
+  return Boolean(settings.tursoUrl.trim() && settings.tursoAuthToken.trim())
 }
 
 export function validateGender(value: unknown): GenderOption {
@@ -148,6 +155,12 @@ export function loadSettings(): AppSettings {
           : DEFAULT_MODEL_ID,
       thinkingEnabled: typeof parsed.thinkingEnabled === "boolean" ? parsed.thinkingEnabled : true,
       defaultCurrency,
+      tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl.trim() : "",
+      tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken.trim() : "",
+      tursoLastSyncedAt:
+        typeof parsed.tursoLastSyncedAt === "string" && parsed.tursoLastSyncedAt.trim()
+          ? parsed.tursoLastSyncedAt.trim()
+          : null,
       profile: {
         fullName:
           typeof parsed.profile?.fullName === "string" && parsed.profile.fullName.trim()
@@ -170,6 +183,9 @@ export function saveSettings(next: AppSettings): AppSettings {
     model: next.model.trim() || DEFAULT_MODEL_ID,
     thinkingEnabled: Boolean(next.thinkingEnabled),
     defaultCurrency: validateCurrencyOrNull(next.defaultCurrency),
+    tursoUrl: (next.tursoUrl ?? "").trim(),
+    tursoAuthToken: (next.tursoAuthToken ?? "").trim(),
+    tursoLastSyncedAt: next.tursoLastSyncedAt?.trim() || null,
     profile: {
       fullName: next.profile.fullName?.trim() || null,
       gender: validateGender(next.profile.gender),

@@ -13,8 +13,18 @@ export interface AppSettings {
   model: string
   thinkingEnabled: boolean
   defaultCurrency: string | null // Strictly unset (null) until user sets or confirms
+  tursoUrl: string
+  tursoAuthToken: string
+  tursoLastSyncedAt: string | null
   profile: UserProfile
 }
+
+export type CloudSyncState =
+  | "local_only"
+  | "syncing"
+  | "synced"
+  | "offline_readonly"
+  | "error"
 
 export type AccountType =
   | "checking"

@@ -16,7 +16,8 @@ All financial data lives strictly on your device inside a real **SQLite 3 WebAss
 - **Auto-Syncing Local Profile**: Optional Settings fields (`Full Name`, `Gender` — strictly `Male` / `Female` / unset, and `Date of Birth`) stay strictly on-device and can be updated automatically by the AI if you mention them naturally in chat.
 - **DeepSeek V4.1 Flash Thinking Toggle**: Dedicated **`Think`** button directly inside the chat input box (ON by default), with proper multi-turn `reasoning_content` preservation across tool-call loops.
 - **Bilingual English + MSA Arabic**: Automatic RTL detection and `Cairo` Arabic typography alongside `Inter`, `Mona Sans`, and `DepartureMono`.
-- **1-Tap Local Backup & Restore**: Export/import raw `.sqlite` databases or full `.json` backups (API keys are strictly excluded from all exports).
+- **Turso Cloud SQLite Sync + Offline Read-Only Mode**: Optionally connect a free personal [Turso](https://turso.tech) cloud SQLite database (`libsql://...` + Auth Token stored strictly on-device) so every online write commits directly to the cloud and mirrors locally to IndexedDB. If your phone loses signal, Trace switches cleanly to **Offline Read-Only** mode (browse all tables, ledger, and history; writes stay locked until reconnect). If your phone is stolen or replaced, revoke the token in Turso and reconnect on a new device to restore everything instantly.
+- **1-Tap Local Backup & Restore**: Export/import raw `.sqlite` databases or full `.json` backups (API keys & cloud tokens are strictly excluded from all exports).
 
 ---
 

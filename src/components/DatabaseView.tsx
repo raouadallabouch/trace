@@ -6,15 +6,17 @@ import {
   Database,
   Edit3,
   History,
+  Lock,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Table2,
   Trash2,
   X,
 } from "lucide-react"
-import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { formatMoney, normalizeCurrencyCode } from "@/lib/rtl"
 import type {
   AccountRow,
@@ -33,7 +35,10 @@ interface DatabaseViewProps {
   transactions: TransactionRow[]
   schema: TableSchemaInfo[]
   auditLogs: AuditLogRow[]
+  readOnlyOffline?: boolean
+  cloudStatus?: CloudSyncStatusInfo
   onRefresh: () => void
+  onSyncNow?: () => Promise<void>
 }
 
 type DbSubTab = "ledger" | "tables" | "audit"
@@ -80,7 +85,10 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   transactions,
   schema,
   auditLogs,
+  readOnlyOffline = false,
+  cloudStatus,
   onRefresh,
+  onSyncNow,
 }) => {
   const [subTab, setSubTab] = useState<DbSubTab>("ledger")
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null)
@@ -376,6 +384,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         const res = engine.queryReadOnly(trimmed)
         setSqlResult(res)
       } else {
+        if (readOnlyOffline) {
+          flash(
+            "err",
+            "Offline Read-Only Mode: only SELECT / PRAGMA read queries are allowed while offline."
+          )
+          return
+        }
         const res = await engine.executeWriteSql({
           sql: trimmed,
           summary: "Manual SQL Console execution",
@@ -411,9 +426,26 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       {/* Header + Offline badge + Sub-tab switcher */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-neutral-200 pb-4">
         <div className="space-y-1">
-          <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
-            100% OFFLINE · ON-DEVICE SQLITE 3
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
+              {cloudStatus?.enabled
+                ? readOnlyOffline
+                  ? "OFFLINE MIRROR · READ-ONLY"
+                  : "TURSO CLOUD + LOCAL MIRROR"
+                : "100% OFFLINE · ON-DEVICE SQLITE 3"}
+            </p>
+            {cloudStatus?.enabled && !readOnlyOffline && onSyncNow && (
+              <button
+                type="button"
+                onClick={() => void onSyncNow()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-neutral-200 hover:border-[#0052ff] font-departure text-[9px] uppercase text-neutral-500 hover:text-[#0052ff] cursor-pointer"
+                title="Sync now with Turso"
+              >
+                <RefreshCw className="w-2.5 h-2.5" />
+                <span>SYNC</span>
+              </button>
+            )}
+          </div>
           <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
             Database &amp; Ledger
           </h1>
@@ -458,6 +490,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         </div>
       </div>
 
+      {/* Strict Offline Read-Only Banner */}
+      {readOnlyOffline && (
+        <div className="px-4 py-3 border-s-2 border-amber-600 border-y border-e border-amber-300 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
+          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-departure text-[11px] uppercase tracking-wider font-bold">
+              OFFLINE · READ-ONLY MODE
+            </p>
+            <p className="text-amber-800">
+              You can browse all cached accounts, transactions, tables, and run read-only SELECT queries offline. Editing, deleting, adding records, and Undo are locked until your internet connection returns so your cloud database stays conflict-free.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Status notification */}
       {statusMsg && (
         <div
@@ -492,20 +539,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
                 ACCOUNTS ({accounts.length})
               </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewAccCurrency(settings.defaultCurrency ?? "")
-                  setShowAddAccount((v) => !v)
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>NEW ACCOUNT</span>
-              </button>
+              {!readOnlyOffline && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewAccCurrency(settings.defaultCurrency ?? "")
+                    setShowAddAccount((v) => !v)
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>NEW ACCOUNT</span>
+                </button>
+              )}
             </div>
 
-            {showAddAccount && (
+            {showAddAccount && !readOnlyOffline && (
               <form
                 onSubmit={handleCreateAccount}
                 className="p-4 border border-neutral-950 bg-neutral-50/70 grid grid-cols-1 sm:grid-cols-3 gap-3"
@@ -641,19 +690,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             >
                               {formatMoney(acc.balance, acc.currency)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingAccId(acc.id)
-                                setEditAccName(acc.name)
-                                setEditAccInst(acc.institution ?? "")
-                                setEditAccNotes(acc.notes ?? "")
-                              }}
-                              className="p-1.5 border border-neutral-200 hover:border-[#0052ff] text-neutral-500 hover:text-[#0052ff] transition-colors cursor-pointer"
-                              title="Edit account details"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
+                            {!readOnlyOffline && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAccId(acc.id)
+                                  setEditAccName(acc.name)
+                                  setEditAccInst(acc.institution ?? "")
+                                  setEditAccNotes(acc.notes ?? "")
+                                }}
+                                className="p-1.5 border border-neutral-200 hover:border-[#0052ff] text-neutral-500 hover:text-[#0052ff] transition-colors cursor-pointer"
+                                title="Edit account details"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </>
                       )}
@@ -693,7 +744,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     </option>
                   ))}
                 </select>
-                {accounts.length > 0 && (
+                {accounts.length > 0 && !readOnlyOffline && (
                   <button
                     type="button"
                     onClick={() => {
@@ -709,7 +760,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
             </div>
 
-            {showAddTx && accounts.length > 0 && (
+            {showAddTx && accounts.length > 0 && !readOnlyOffline && (
               <form
                 onSubmit={handleAddTransaction}
                 className="p-4 border border-neutral-950 bg-neutral-50/70 grid grid-cols-1 sm:grid-cols-3 gap-3"
@@ -830,14 +881,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               BAL {tx.balance_after.toFixed(2)}
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteTransaction(tx)}
-                            className="p-1 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
-                            title="Delete transaction and adjust balance"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {!readOnlyOffline && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTransaction(tx)}
+                              className="p-1 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
+                              title="Delete transaction and adjust balance"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -911,7 +964,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     placeholder="Filter rows..."
                     className="h-8 px-2.5 border border-neutral-300 focus:border-[#0052ff] text-xs outline-none bg-white w-36 sm:w-48"
                   />
-                  {activeTableSchema.name !== "audit_log" && (
+                  {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                     <button
                       type="button"
                       onClick={() => {
@@ -927,7 +980,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 </div>
               </div>
 
-              {showInsertRow && activeTableSchema.name !== "audit_log" && (
+              {showInsertRow && activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                 <form
                   onSubmit={handleInsertTableRow}
                   className="p-3.5 border border-neutral-950 bg-neutral-50 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
@@ -976,7 +1029,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           {col}
                         </th>
                       ))}
-                      {activeTableSchema.name !== "audit_log" && (
+                      {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                         <th className="py-2 px-2.5 text-right font-departure text-[10px] uppercase text-neutral-500">
                           ACTIONS
                         </th>
@@ -1032,7 +1085,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                 </td>
                               )
                             })}
-                            {activeTableSchema.name !== "audit_log" && (
+                            {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                               <td className="py-2 px-2.5 text-right whitespace-nowrap align-middle">
                                 {isEditing ? (
                                   <div className="inline-flex items-center gap-1">
@@ -1210,7 +1263,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       <p className="text-xs text-neutral-600">{log.reason}</p>
                     </div>
 
-                    {log.snapshot_id && (
+                    {log.snapshot_id && !readOnlyOffline && (
                       <button
                         type="button"
                         onClick={() => void handleUndoAudit(log.snapshot_id!)}

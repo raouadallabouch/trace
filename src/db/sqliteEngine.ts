@@ -6,12 +6,25 @@ import {
   requestPersistentStorage,
   type PersistenceAdapter,
 } from "./persistence"
+import {
+  executeTursoWriteTransaction,
+  fetchTursoRevisionAndStats,
+  pullFullStateFromTurso,
+  pushChatMessagesToTurso,
+  pushFullStateToTurso,
+  pushMetaToTurso,
+  type TursoConfig,
+  type TursoFullState,
+  type TursoStatement,
+} from "./tursoSync"
 import { exactAdd, roundMoney } from "@/lib/calculator"
 import { normalizeCurrencyCode } from "@/lib/rtl"
 import type {
   AccountRow,
   AccountType,
   AuditLogRow,
+  ChatMessage,
+  CloudSyncState,
   ColumnInfo,
   ForeignKeyInfo,
   FullJsonBackup,
@@ -20,7 +33,7 @@ import type {
   TransactionRow,
   TransactionType,
 } from "@/types"
-import { loadSettings, updateSettings } from "@/lib/storage"
+import { isTursoConfigured, loadSettings, updateSettings } from "@/lib/storage"
 
 const MAX_QUERY_ROWS = 500
 const SQLITE_HEADER = "SQLite format 3\0"
@@ -59,10 +72,75 @@ function stripLeadingComments(sql: string): string {
   return s
 }
 
+/** Splits top-level semicolon-separated SQL statements safely while respecting quotes/comments */
+function splitTopLevelSql(sql: string): string[] {
+  const out: string[] = []
+  let buf = ""
+  let inSingle = false
+  let inDouble = false
+  let i = 0
+
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+
+    if (!inSingle && !inDouble && ch === "-" && next === "-") {
+      const nl = sql.indexOf("\n", i)
+      if (nl === -1) break
+      i = nl + 1
+      continue
+    }
+    if (!inSingle && !inDouble && ch === "/" && next === "*") {
+      const end = sql.indexOf("*/", i + 2)
+      if (end === -1) break
+      i = end + 2
+      continue
+    }
+
+    if (ch === "'" && !inDouble) {
+      buf += ch
+      if (inSingle && next === "'") {
+        buf += next
+        i += 2
+        continue
+      }
+      inSingle = !inSingle
+      i++
+      continue
+    }
+
+    if (ch === '"' && !inSingle) {
+      buf += ch
+      if (inDouble && next === '"') {
+        buf += next
+        i += 2
+        continue
+      }
+      inDouble = !inDouble
+      i++
+      continue
+    }
+
+    if (ch === ";" && !inSingle && !inDouble) {
+      const trimmed = buf.trim()
+      if (trimmed) out.push(trimmed)
+      buf = ""
+      i++
+      continue
+    }
+
+    buf += ch
+    i++
+  }
+
+  const tail = buf.trim()
+  if (tail) out.push(tail)
+  return out
+}
+
 function isReadOnlySql(sql: string): boolean {
   const cleaned = stripLeadingComments(sql)
   if (!cleaned) return false
-  // Disallow stacked statements in read-only queries (ignore trailing single semicolon)
   const withoutTrailingSemi = cleaned.replace(/;\s*$/, "")
   if (withoutTrailingSemi.includes(";")) {
     return false
@@ -74,7 +152,6 @@ function isReadOnlySql(sql: string): boolean {
     )
   }
   if (firstWord === "PRAGMA") {
-    // Allow read-only PRAGMAs (no assignment '=')
     return !withoutTrailingSemi.includes("=")
   }
   return false
@@ -92,7 +169,9 @@ function extractAffectedTables(sql: string): string[] {
 }
 
 function hasProtectedAuditMutation(sql: string): boolean {
-  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\baudit_log\b/i.test(sql)
+  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages)\b/i.test(
+    sql
+  )
 }
 
 function hasDirectAccountBalanceMutation(sql: string): boolean {
@@ -139,6 +218,10 @@ function isValidSqliteHeader(bytes: Uint8Array): boolean {
   return true
 }
 
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`
+}
+
 export interface CreateAccountInput {
   id?: string
   name: string
@@ -155,13 +238,11 @@ export interface CreateAccountInput {
 export interface RecordTransactionInput {
   account_id: string
   type: Exclude<TransactionType, "transfer_in" | "transfer_out">
-  /** Positive magnitude or signed delta; normalized based on type */
   amount: number
   category?: string | null
   merchant_or_party?: string | null
   reason: string
   occurred_at?: string
-  /** Strictly required to be true when type === 'reconciliation_adjustment' */
   user_confirmed_unexplained?: boolean
   actor?: "ai" | "user"
   toolName?: string
@@ -178,6 +259,15 @@ export interface RecordTransferInput {
   toolName?: string
 }
 
+export interface CloudSyncStatusInfo {
+  enabled: boolean
+  state: CloudSyncState
+  readOnlyOffline: boolean
+  error: string | null
+  lastSyncedAt: string | null
+  revision: number | null
+}
+
 type ChangeListener = () => void
 
 export class TraceSqliteEngine {
@@ -187,13 +277,21 @@ export class TraceSqliteEngine {
   private initPromise: Promise<void> | null = null
   private listeners = new Set<ChangeListener>()
   private wasmLocateFile?: (file: string) => string
+  private fetchImpl: typeof fetch
+  private onlineOverride: boolean | null = null
+
+  private cloudState: CloudSyncState = "local_only"
+  private cloudError: string | null = null
+  private syncedRevision: number | null = null
 
   constructor(options?: {
     persistence?: PersistenceAdapter
     wasmLocateFile?: (file: string) => string
+    fetchImpl?: typeof fetch
   }) {
     this.persistence = options?.persistence ?? createDefaultPersistence()
     this.wasmLocateFile = options?.wasmLocateFile
+    this.fetchImpl = options?.fetchImpl ?? ((...args) => fetch(...args))
   }
 
   subscribe(listener: ChangeListener): () => void {
@@ -213,6 +311,79 @@ export class TraceSqliteEngine {
 
   getPersistence(): PersistenceAdapter {
     return this.persistence
+  }
+
+  setOnlineOverride(online: boolean | null): void {
+    this.onlineOverride = online
+    this.refreshCloudStateForNetwork()
+  }
+
+  isOnline(): boolean {
+    if (this.onlineOverride !== null) return this.onlineOverride
+    if (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") {
+      return navigator.onLine
+    }
+    return true
+  }
+
+  getTursoConfig(): TursoConfig | null {
+    const settings = loadSettings()
+    if (!isTursoConfigured(settings)) return null
+    return {
+      url: settings.tursoUrl.trim(),
+      authToken: settings.tursoAuthToken.trim(),
+    }
+  }
+
+  isCloudEnabled(): boolean {
+    return this.getTursoConfig() !== null
+  }
+
+  isReadOnlyOffline(): boolean {
+    return this.isCloudEnabled() && !this.isOnline()
+  }
+
+  assertWritable(): void {
+    if (this.isReadOnlyOffline()) {
+      throw new Error(
+        "Offline Read-Only Mode: database cannot be modified without an internet connection while Cloud Sync is enabled."
+      )
+    }
+  }
+
+  refreshCloudStateForNetwork(): void {
+    if (!this.isCloudEnabled()) {
+      this.cloudState = "local_only"
+      this.cloudError = null
+    } else if (!this.isOnline()) {
+      this.cloudState = "offline_readonly"
+      this.cloudError = null
+    } else if (this.cloudState === "offline_readonly" || this.cloudState === "local_only") {
+      this.cloudState = "synced"
+    }
+    this.emitChange()
+  }
+
+  getCloudSyncStatus(): CloudSyncStatusInfo {
+    const settings = loadSettings()
+    const enabled = isTursoConfigured(settings)
+    const readOnlyOffline = enabled && !this.isOnline()
+    const state: CloudSyncState = !enabled
+      ? "local_only"
+      : readOnlyOffline
+        ? "offline_readonly"
+        : this.cloudState === "local_only"
+          ? "synced"
+          : this.cloudState
+
+    return {
+      enabled,
+      state,
+      readOnlyOffline,
+      error: this.cloudError,
+      lastSyncedAt: settings.tursoLastSyncedAt,
+      revision: this.syncedRevision,
+    }
   }
 
   async init(): Promise<void> {
@@ -243,14 +414,14 @@ export class TraceSqliteEngine {
     if (savedBytes && isValidSqliteHeader(savedBytes)) {
       this.db = new this.SQL.Database(savedBytes)
       this.db.run("PRAGMA foreign_keys = ON;")
-      // Ensure core tables exist if an older/custom DB was imported
       this.db.run(INITIAL_SCHEMA_SQL)
     } else {
       this.db = new this.SQL.Database()
       this.db.run(INITIAL_SCHEMA_SQL)
       await this.persist()
     }
-    this.emitChange()
+
+    this.refreshCloudStateForNetwork()
   }
 
   private requireDb(): Database {
@@ -267,18 +438,324 @@ export class TraceSqliteEngine {
     this.emitChange()
   }
 
-  private async capturePreWriteSnapshot(batchId: string, summary: string): Promise<string> {
+  private restoreLocalBytesInMemory(bytes: Uint8Array): void {
+    if (!this.SQL) return
+    const oldDb = this.db
+    const restored = new this.SQL.Database(bytes)
+    restored.run("PRAGMA foreign_keys = ON;")
+    this.db = restored
+    oldDb?.close()
+  }
+
+  private async capturePreWriteSnapshot(
+    batchId: string,
+    summary: string
+  ): Promise<{ snapshotId: string; preBytes: Uint8Array }> {
     const db = this.requireDb()
     const snapshotId = makeId("snap")
-    const bytes = db.export()
+    const preBytes = db.export()
     await this.persistence.saveSnapshot({
       id: snapshotId,
       batchId,
       summary,
       createdAt: new Date().toISOString(),
-      bytes,
+      bytes: preBytes,
     })
-    return snapshotId
+    return { snapshotId, preBytes }
+  }
+
+  /**
+   * Commits incremental SQLite statements to Turso when Cloud Sync is enabled.
+   * If cloud write fails, immediately restores local SQLite from `preBytes` so local never diverges.
+   */
+  private async commitIncrementalToCloudOrRollback(
+    statements: TursoStatement[],
+    preBytes: Uint8Array
+  ): Promise<void> {
+    const config = this.getTursoConfig()
+    if (!config) return
+
+    this.cloudState = "syncing"
+    this.cloudError = null
+    this.emitChange()
+
+    try {
+      const { nextRevision } = await executeTursoWriteTransaction(
+        config,
+        statements,
+        this.fetchImpl
+      )
+      this.syncedRevision = nextRevision
+      this.cloudState = "synced"
+      this.cloudError = null
+      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+    } catch (err) {
+      // Roll back local in-memory SQLite cleanly so local cache matches cloud
+      this.restoreLocalBytesInMemory(preBytes)
+      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+      const message = err instanceof Error ? err.message : "Cloud sync failed."
+      this.cloudError = message
+      this.emitChange()
+      throw new Error(
+        `Cloud sync failed — no changes were saved locally or remotely. (${message})`
+      )
+    }
+  }
+
+  private buildLocalFullSnapshotPayload(chatMessages: ChatMessage[]): {
+    tables: Array<{
+      name: string
+      sql: string
+      columns: string[]
+      rows: Record<string, unknown>[]
+    }>
+    indexes: string[]
+    profile: ReturnType<typeof loadSettings>["profile"]
+    defaultCurrency: string | null
+    chatMessages: ChatMessage[]
+  } {
+    const settings = loadSettings()
+    const schema = this.getSchemaInfo()
+    const tables = schema.map((tbl) => {
+      const res = this.runQueryInternal(`SELECT * FROM ${quoteIdent(tbl.name)}`, [], 100000)
+      return {
+        name: tbl.name,
+        sql: tbl.sql,
+        columns: tbl.columns.map((c) => c.name),
+        rows: res.rows,
+      }
+    })
+
+    const idxRes = this.runQueryInternal(
+      `SELECT sql FROM sqlite_master
+       WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '_trace_%'`
+    )
+    const indexes = idxRes.rows.map((r) => String(r.sql ?? "").trim()).filter(Boolean)
+
+    return {
+      tables,
+      indexes,
+      profile: { ...settings.profile },
+      defaultCurrency: settings.defaultCurrency,
+      chatMessages,
+    }
+  }
+
+  private async pushFullStateToCloudOrRollback(preBytes: Uint8Array): Promise<void> {
+    const config = this.getTursoConfig()
+    if (!config) return
+
+    this.cloudState = "syncing"
+    this.cloudError = null
+    this.emitChange()
+
+    try {
+      const chatMessages = await this.persistence.loadChatMessages()
+      const payload = this.buildLocalFullSnapshotPayload(chatMessages)
+      const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
+      this.syncedRevision = nextRevision
+      this.cloudState = "synced"
+      this.cloudError = null
+      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+    } catch (err) {
+      this.restoreLocalBytesInMemory(preBytes)
+      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+      const message = err instanceof Error ? err.message : "Cloud full sync failed."
+      this.cloudError = message
+      this.emitChange()
+      throw new Error(`Cloud sync failed — local state was restored. (${message})`)
+    }
+  }
+
+  private async applyPulledTursoState(state: TursoFullState): Promise<void> {
+    if (!this.SQL) throw new Error("SQLite engine not initialized")
+    const freshDb = new this.SQL.Database()
+    try {
+      freshDb.run("PRAGMA foreign_keys = OFF;")
+      freshDb.run("BEGIN TRANSACTION;")
+      for (const tbl of state.tables) {
+        freshDb.run(tbl.sql)
+        if (tbl.rows.length > 0 && tbl.columns.length > 0) {
+          const colList = tbl.columns.map(quoteIdent).join(", ")
+          const placeholders = tbl.columns.map(() => "?").join(", ")
+          const insertSql = `INSERT INTO ${quoteIdent(tbl.name)} (${colList}) VALUES (${placeholders})`
+          for (const row of tbl.rows) {
+            const vals = tbl.columns.map((c) => {
+              const v = row[c]
+              if (v === null || v === undefined) return null
+              if (typeof v === "number" || typeof v === "string") return v
+              return String(v)
+            })
+            freshDb.run(insertSql, vals)
+          }
+        }
+      }
+      for (const idxSql of state.indexes) {
+        freshDb.run(idxSql)
+      }
+      freshDb.run("COMMIT;")
+      freshDb.run("PRAGMA foreign_keys = ON;")
+      freshDb.run(INITIAL_SCHEMA_SQL)
+    } catch (err) {
+      freshDb.close()
+      throw err
+    }
+
+    const oldDb = this.db
+    this.db = freshDb
+    oldDb?.close()
+
+    await this.persistence.saveSqliteBytes(this.db.export())
+    await this.persistence.saveChatMessages(state.chatMessages)
+
+    const currentSettings = loadSettings()
+    updateSettings({
+      tursoLastSyncedAt: new Date().toISOString(),
+      ...(state.hasDefaultCurrencyMeta ? { defaultCurrency: state.defaultCurrency } : {}),
+      ...(state.profile ? { profile: { ...currentSettings.profile, ...state.profile } } : {}),
+    })
+
+    this.syncedRevision = state.revision
+    this.cloudState = "synced"
+    this.cloudError = null
+    this.emitChange()
+  }
+
+  /**
+   * Smart Cloud Sync:
+   * - "auto": pushes local data if cloud is brand new & empty while local has data;
+   *   otherwise pulls cloud state whenever remote revision differs from local.
+   * - "push": uploads complete local DB + profile + chat to Turso.
+   * - "pull": downloads complete cloud DB + profile + chat into local cache.
+   */
+  async syncWithCloud(mode: "auto" | "pull" | "push" = "auto"): Promise<{
+    action: "local_only" | "offline_readonly" | "up_to_date" | "pulled" | "pushed"
+    revision: number | null
+  }> {
+    const config = this.getTursoConfig()
+    if (!config) {
+      this.cloudState = "local_only"
+      this.cloudError = null
+      this.emitChange()
+      return { action: "local_only", revision: null }
+    }
+
+    if (!this.isOnline()) {
+      this.cloudState = "offline_readonly"
+      this.cloudError = null
+      this.emitChange()
+      return { action: "offline_readonly", revision: this.syncedRevision }
+    }
+
+    this.cloudState = "syncing"
+    this.cloudError = null
+    this.emitChange()
+
+    try {
+      const chatMessages = await this.persistence.loadChatMessages()
+
+      if (mode === "push") {
+        const payload = this.buildLocalFullSnapshotPayload(chatMessages)
+        const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
+        this.syncedRevision = nextRevision
+        this.cloudState = "synced"
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+        this.emitChange()
+        return { action: "pushed", revision: nextRevision }
+      }
+
+      if (mode === "pull") {
+        const state = await pullFullStateFromTurso(config, this.fetchImpl)
+        await this.applyPulledTursoState(state)
+        return { action: "pulled", revision: state.revision }
+      }
+
+      // mode === "auto"
+      const remoteStats = await fetchTursoRevisionAndStats(config, this.fetchImpl)
+      const cloudIsEmpty =
+        remoteStats.revision === 0 &&
+        remoteStats.accountCount === 0 &&
+        remoteStats.transactionCount === 0 &&
+        remoteStats.customTableCount === 0 &&
+        remoteStats.chatCount === 0
+
+      const localAccounts = this.listAccounts(true).length
+      const localCustomTables = this.getSchemaInfo().filter((t) => !t.isCore).length
+      const settings = loadSettings()
+      const localHasProfileOrCurrency = Boolean(
+        settings.defaultCurrency ||
+          settings.profile.fullName ||
+          settings.profile.gender ||
+          settings.profile.dateOfBirth
+      )
+      const localHasData =
+        localAccounts > 0 ||
+        localCustomTables > 0 ||
+        chatMessages.length > 0 ||
+        localHasProfileOrCurrency
+
+      if (cloudIsEmpty && localHasData) {
+        const payload = this.buildLocalFullSnapshotPayload(chatMessages)
+        const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
+        this.syncedRevision = nextRevision
+        this.cloudState = "synced"
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+        this.emitChange()
+        return { action: "pushed", revision: nextRevision }
+      }
+
+      if (this.syncedRevision !== null && remoteStats.revision === this.syncedRevision) {
+        this.cloudState = "synced"
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+        this.emitChange()
+        return { action: "up_to_date", revision: remoteStats.revision }
+      }
+
+      const state = await pullFullStateFromTurso(config, this.fetchImpl)
+      await this.applyPulledTursoState(state)
+      return { action: "pulled", revision: state.revision }
+    } catch (err) {
+      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+      this.cloudError = err instanceof Error ? err.message : "Cloud sync error."
+      this.emitChange()
+      throw err
+    }
+  }
+
+  async syncMetaToCloud(): Promise<void> {
+    const config = this.getTursoConfig()
+    if (!config) return
+    this.assertWritable()
+    const settings = loadSettings()
+    const { nextRevision } = await pushMetaToTurso(
+      config,
+      settings.profile,
+      settings.defaultCurrency,
+      this.fetchImpl
+    )
+    this.syncedRevision = nextRevision
+    this.cloudState = "synced"
+    this.cloudError = null
+    updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+    this.emitChange()
+  }
+
+  async syncChatMessagesToCloud(messages: ChatMessage[]): Promise<void> {
+    const config = this.getTursoConfig()
+    if (!config) return
+    if (!this.isOnline()) return
+    try {
+      const { nextRevision } = await pushChatMessagesToTurso(config, messages, this.fetchImpl)
+      this.syncedRevision = nextRevision
+      this.cloudState = "synced"
+      this.cloudError = null
+      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+      this.emitChange()
+    } catch (err) {
+      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+      this.cloudError = err instanceof Error ? err.message : "Failed to sync chat history."
+      this.emitChange()
+    }
   }
 
   private runQueryInternal(
@@ -331,7 +808,7 @@ export class TraceSqliteEngine {
   getSchemaInfo(): TableSchemaInfo[] {
     const tablesRes = this.runQueryInternal(
       `SELECT name, sql FROM sqlite_master
-       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+       WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_trace_%'
        ORDER BY CASE name
          WHEN 'accounts' THEN 1
          WHEN 'transactions' THEN 2
@@ -343,7 +820,7 @@ export class TraceSqliteEngine {
 
     return tablesRes.rows.map((row) => {
       const name = String(row.name)
-      const quoted = `"${name.replace(/"/g, '""')}"`
+      const quoted = quoteIdent(name)
       const colRes = this.runQueryInternal(`PRAGMA table_info(${quoted})`)
       const fkRes = this.runQueryInternal(`PRAGMA foreign_key_list(${quoted})`)
       const countRes = this.runQueryInternal(`SELECT COUNT(*) AS cnt FROM ${quoted}`)
@@ -433,6 +910,7 @@ export class TraceSqliteEngine {
     batchId: string
     snapshotId: string
   }> {
+    this.assertWritable()
     const db = this.requireDb()
     const name = (input.name ?? "").trim()
     if (!name) throw new Error("Account name is required")
@@ -450,69 +928,75 @@ export class TraceSqliteEngine {
     const actor = input.actor ?? "ai"
     const toolName = input.toolName ?? "create_account"
     const summary = `Created account "${name}" (${currency}) with balance ${initialBalance.toFixed(2)}`
-    const snapshotId = await this.capturePreWriteSnapshot(batchId, summary)
+    const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
 
     const executedStatements: string[] = []
+    const cloudStmts: TursoStatement[] = []
     let openingTx: TransactionRow | null = null
+
+    const insertAccountSql = `INSERT INTO accounts (id, name, institution, account_type, currency, balance, is_archived, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+    const insertAccountArgs: Array<string | number | null> = [
+      accountId,
+      name,
+      input.institution?.trim() || null,
+      input.account_type?.trim() || "checking",
+      currency,
+      initialBalance,
+      input.notes?.trim() || null,
+      now,
+      now,
+    ]
 
     db.run("BEGIN TRANSACTION;")
     try {
-      db.run(
-        `INSERT INTO accounts (id, name, institution, account_type, currency, balance, is_archived, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-        [
-          accountId,
-          name,
-          input.institution?.trim() || null,
-          input.account_type?.trim() || "checking",
-          currency,
-          initialBalance,
-          input.notes?.trim() || null,
-          now,
-          now,
-        ]
+      db.run(insertAccountSql, insertAccountArgs)
+      cloudStmts.push({ sql: insertAccountSql, args: insertAccountArgs })
+      executedStatements.push(
+        `INSERT INTO accounts (id='${accountId}', name='${name}', currency='${currency}', balance=${initialBalance})`
       )
-      executedStatements.push(`INSERT INTO accounts (id='${accountId}', name='${name}', currency='${currency}', balance=${initialBalance})`)
 
       if (initialBalance !== 0) {
         const txId = makeId("tx")
-        db.run(
-          `INSERT INTO transactions
+        const insertTxSql = `INSERT INTO transactions
             (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
-           VALUES (?, ?, NULL, 'opening_balance', ?, ?, ?, 'Opening Balance', ?, ?, ?, ?, ?)`,
-          [
-            txId,
-            accountId,
-            initialBalance,
-            initialBalance,
-            currency,
-            input.institution?.trim() || null,
-            reason,
-            now,
-            now,
-            batchId,
-          ]
+           VALUES (?, ?, NULL, 'opening_balance', ?, ?, ?, 'Opening Balance', ?, ?, ?, ?, ?)`
+        const insertTxArgs: Array<string | number | null> = [
+          txId,
+          accountId,
+          initialBalance,
+          initialBalance,
+          currency,
+          input.institution?.trim() || null,
+          reason,
+          now,
+          now,
+          batchId,
+        ]
+        db.run(insertTxSql, insertTxArgs)
+        cloudStmts.push({ sql: insertTxSql, args: insertTxArgs })
+        executedStatements.push(
+          `INSERT INTO transactions (id='${txId}', type='opening_balance', amount=${initialBalance})`
         )
-        executedStatements.push(`INSERT INTO transactions (id='${txId}', type='opening_balance', amount=${initialBalance})`)
         openingTx = this.runQueryInternal(`SELECT * FROM transactions WHERE id = ?`, [txId])
           .rows[0] as unknown as TransactionRow
       }
 
-      db.run(
-        `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
-         VALUES (?, ?, ?, 'account_create', ?, ?, ?, ?, ?, ?)`,
-        [
-          batchId,
-          actor,
-          toolName,
-          summary,
-          reason,
-          executedStatements.join(";\n"),
-          JSON.stringify(initialBalance !== 0 ? ["accounts", "transactions"] : ["accounts"]),
-          snapshotId,
-          now,
-        ]
-      )
+      const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+         VALUES (?, ?, ?, 'account_create', ?, ?, ?, ?, ?, ?)`
+      const auditArgs: Array<string | number | null> = [
+        batchId,
+        actor,
+        toolName,
+        summary,
+        reason,
+        executedStatements.join(";\n"),
+        JSON.stringify(initialBalance !== 0 ? ["accounts", "transactions"] : ["accounts"]),
+        snapshotId,
+        now,
+      ]
+      db.run(auditSql, auditArgs)
+      cloudStmts.push({ sql: auditSql, args: auditArgs })
 
       db.run("COMMIT;")
     } catch (err) {
@@ -520,6 +1004,7 @@ export class TraceSqliteEngine {
       throw err
     }
 
+    await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
     await this.persist()
     const account = this.getAccountById(accountId)!
     return { account, openingTransaction: openingTx, batchId, snapshotId }
@@ -534,6 +1019,7 @@ export class TraceSqliteEngine {
     batchId: string
     snapshotId: string
   }> {
+    this.assertWritable()
     const db = this.requireDb()
     const account = this.getAccountById(input.account_id)
     if (!account) {
@@ -551,14 +1037,12 @@ export class TraceSqliteEngine {
 
     const reason = validateReason(input.reason)
 
-    // Normalize signed delta cleanly by transaction type
     let signedDelta: number
     if (input.type === "expense") {
       signedDelta = -Math.abs(roundMoney(input.amount, 2))
     } else if (input.type === "income") {
       signedDelta = Math.abs(roundMoney(input.amount, 2))
     } else {
-      // opening_balance or reconciliation_adjustment keeps explicit sign
       signedDelta = roundMoney(input.amount, 2)
     }
 
@@ -572,65 +1056,68 @@ export class TraceSqliteEngine {
     const toolName = input.toolName ?? "record_transaction"
     const signStr = signedDelta >= 0 ? `+${signedDelta.toFixed(2)}` : signedDelta.toFixed(2)
     const summary = `${input.type.replace(/_/g, " ")} ${signStr} ${account.currency} on "${account.name}" (${balanceBefore.toFixed(2)} -> ${balanceAfter.toFixed(2)})`
-    const snapshotId = await this.capturePreWriteSnapshot(batchId, summary)
+    const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
 
     const sqlTrace = [
       `INSERT INTO transactions (id='${txId}', account_id='${account.id}', type='${input.type}', amount=${signedDelta}, balance_after=${balanceAfter})`,
       `UPDATE accounts SET balance=${balanceAfter} WHERE id='${account.id}'`,
     ].join(";\n")
 
+    const insertTxSql = `INSERT INTO transactions
+          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    const insertTxArgs: Array<string | number | null> = [
+      txId,
+      account.id,
+      input.type,
+      signedDelta,
+      balanceAfter,
+      account.currency,
+      input.category?.trim() || (input.type === "reconciliation_adjustment" ? "Reconciliation" : null),
+      input.merchant_or_party?.trim() || null,
+      reason,
+      occurredAt,
+      now,
+      batchId,
+    ]
+    const updateAccSql = `UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`
+    const updateAccArgs: Array<string | number | null> = [balanceAfter, now, account.id]
+    const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    const auditArgs: Array<string | number | null> = [
+      batchId,
+      actor,
+      toolName,
+      input.type === "reconciliation_adjustment" ? "reconciliation" : "transaction_record",
+      summary,
+      reason,
+      sqlTrace,
+      JSON.stringify(["transactions", "accounts"]),
+      snapshotId,
+      now,
+    ]
+
     db.run("BEGIN TRANSACTION;")
     try {
-      db.run(
-        `INSERT INTO transactions
-          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
-         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          txId,
-          account.id,
-          input.type,
-          signedDelta,
-          balanceAfter,
-          account.currency,
-          input.category?.trim() || (input.type === "reconciliation_adjustment" ? "Reconciliation" : null),
-          input.merchant_or_party?.trim() || null,
-          reason,
-          occurredAt,
-          now,
-          batchId,
-        ]
-      )
-
-      db.run(`UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`, [
-        balanceAfter,
-        now,
-        account.id,
-      ])
-
-      db.run(
-        `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          batchId,
-          actor,
-          toolName,
-          input.type === "reconciliation_adjustment" ? "reconciliation" : "transaction_record",
-          summary,
-          reason,
-          sqlTrace,
-          JSON.stringify(["transactions", "accounts"]),
-          snapshotId,
-          now,
-        ]
-      )
-
+      db.run(insertTxSql, insertTxArgs)
+      db.run(updateAccSql, updateAccArgs)
+      db.run(auditSql, auditArgs)
       db.run("COMMIT;")
     } catch (err) {
       db.run("ROLLBACK;")
       throw err
     }
 
+    await this.commitIncrementalToCloudOrRollback(
+      [
+        { sql: insertTxSql, args: insertTxArgs },
+        { sql: updateAccSql, args: updateAccArgs },
+        { sql: auditSql, args: auditArgs },
+      ],
+      preBytes
+    )
     await this.persist()
+
     const updatedAccount = this.getAccountById(account.id)!
     const transaction = this.runQueryInternal(`SELECT * FROM transactions WHERE id = ?`, [txId])
       .rows[0] as unknown as TransactionRow
@@ -654,6 +1141,7 @@ export class TraceSqliteEngine {
     batchId: string
     snapshotId: string
   }> {
+    this.assertWritable()
     const db = this.requireDb()
     if (input.from_account_id === input.to_account_id) {
       throw new Error("Source and destination accounts must be different for a transfer.")
@@ -668,7 +1156,10 @@ export class TraceSqliteEngine {
       throw new Error("Transfer amount must be positive.")
     }
 
-    if (fromAcc.currency !== toAcc.currency && (typeof input.destination_amount !== "number" || input.destination_amount <= 0)) {
+    if (
+      fromAcc.currency !== toAcc.currency &&
+      (typeof input.destination_amount !== "number" || input.destination_amount <= 0)
+    ) {
       throw new Error(
         `Cross-currency transfer (${fromAcc.currency} -> ${toAcc.currency}) requires explicit positive destination_amount.`
       )
@@ -690,7 +1181,7 @@ export class TraceSqliteEngine {
     const actor = input.actor ?? "ai"
     const toolName = input.toolName ?? "record_transfer"
     const summary = `Transfer ${outMag.toFixed(2)} ${fromAcc.currency} from "${fromAcc.name}" to "${toAcc.name}" (${inMag.toFixed(2)} ${toAcc.currency})`
-    const snapshotId = await this.capturePreWriteSnapshot(batchId, summary)
+    const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
 
     const sqlTrace = [
       `INSERT INTO transactions (id='${outTxId}', account_id='${fromAcc.id}', type='transfer_out', amount=${-outMag}, balance_after=${fromAfter})`,
@@ -699,80 +1190,80 @@ export class TraceSqliteEngine {
       `UPDATE accounts SET balance=${toAfter} WHERE id='${toAcc.id}'`,
     ].join(";\n")
 
+    const outSql = `INSERT INTO transactions
+          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
+         VALUES (?, ?, ?, 'transfer_out', ?, ?, ?, 'Transfer', ?, ?, ?, ?, ?)`
+    const outArgs: Array<string | number | null> = [
+      outTxId,
+      fromAcc.id,
+      toAcc.id,
+      -outMag,
+      fromAfter,
+      fromAcc.currency,
+      toAcc.name,
+      reason,
+      occurredAt,
+      now,
+      batchId,
+    ]
+    const inSql = `INSERT INTO transactions
+          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
+         VALUES (?, ?, ?, 'transfer_in', ?, ?, ?, 'Transfer', ?, ?, ?, ?, ?)`
+    const inArgs: Array<string | number | null> = [
+      inTxId,
+      toAcc.id,
+      fromAcc.id,
+      inMag,
+      toAfter,
+      toAcc.currency,
+      fromAcc.name,
+      reason,
+      occurredAt,
+      now,
+      batchId,
+    ]
+    const updSql = `UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`
+    const updFromArgs: Array<string | number | null> = [fromAfter, now, fromAcc.id]
+    const updToArgs: Array<string | number | null> = [toAfter, now, toAcc.id]
+    const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+         VALUES (?, ?, ?, 'transfer', ?, ?, ?, ?, ?, ?)`
+    const auditArgs: Array<string | number | null> = [
+      batchId,
+      actor,
+      toolName,
+      summary,
+      reason,
+      sqlTrace,
+      JSON.stringify(["transactions", "accounts"]),
+      snapshotId,
+      now,
+    ]
+
     db.run("BEGIN TRANSACTION;")
     try {
-      db.run(
-        `INSERT INTO transactions
-          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
-         VALUES (?, ?, ?, 'transfer_out', ?, ?, ?, 'Transfer', ?, ?, ?, ?, ?)`,
-        [
-          outTxId,
-          fromAcc.id,
-          toAcc.id,
-          -outMag,
-          fromAfter,
-          fromAcc.currency,
-          toAcc.name,
-          reason,
-          occurredAt,
-          now,
-          batchId,
-        ]
-      )
-
-      db.run(
-        `INSERT INTO transactions
-          (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
-         VALUES (?, ?, ?, 'transfer_in', ?, ?, ?, 'Transfer', ?, ?, ?, ?, ?)`,
-        [
-          inTxId,
-          toAcc.id,
-          fromAcc.id,
-          inMag,
-          toAfter,
-          toAcc.currency,
-          fromAcc.name,
-          reason,
-          occurredAt,
-          now,
-          batchId,
-        ]
-      )
-
-      db.run(`UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`, [
-        fromAfter,
-        now,
-        fromAcc.id,
-      ])
-      db.run(`UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`, [
-        toAfter,
-        now,
-        toAcc.id,
-      ])
-
-      db.run(
-        `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
-         VALUES (?, ?, ?, 'transfer', ?, ?, ?, ?, ?, ?)`,
-        [
-          batchId,
-          actor,
-          toolName,
-          summary,
-          reason,
-          sqlTrace,
-          JSON.stringify(["transactions", "accounts"]),
-          snapshotId,
-          now,
-        ]
-      )
-
+      db.run(outSql, outArgs)
+      db.run(inSql, inArgs)
+      db.run(updSql, updFromArgs)
+      db.run(updSql, updToArgs)
+      db.run(auditSql, auditArgs)
       db.run("COMMIT;")
     } catch (err) {
       db.run("ROLLBACK;")
       throw err
     }
 
+    await this.commitIncrementalToCloudOrRollback(
+      [
+        { sql: outSql, args: outArgs },
+        { sql: inSql, args: inArgs },
+        { sql: updSql, args: updFromArgs },
+        { sql: updSql, args: updToArgs },
+        { sql: auditSql, args: auditArgs },
+      ],
+      preBytes
+    )
     await this.persist()
+
     return {
       fromAccount: this.getAccountById(fromAcc.id)!,
       toAccount: this.getAccountById(toAcc.id)!,
@@ -789,6 +1280,7 @@ export class TraceSqliteEngine {
     txId: string,
     actor: "ai" | "user" = "user"
   ): Promise<{ deleted: TransactionRow; updatedAccount: AccountRow | null; snapshotId: string }> {
+    this.assertWritable()
     const db = this.requireDb()
     const tx = this.runQueryInternal(`SELECT * FROM transactions WHERE id = ? LIMIT 1`, [txId])
       .rows[0] as unknown as TransactionRow | undefined
@@ -799,41 +1291,47 @@ export class TraceSqliteEngine {
     const batchId = makeId("batch")
     const summary = `Deleted transaction ${tx.id} (${tx.amount.toFixed(2)} ${tx.currency})`
     const reason = `Deleted transaction "${tx.reason}" (${tx.amount.toFixed(2)} ${tx.currency}) and reconciled account balance.`
-    const snapshotId = await this.capturePreWriteSnapshot(batchId, summary)
+    const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
     const now = new Date().toISOString()
 
+    const cloudStmts: TursoStatement[] = []
     db.run("BEGIN TRANSACTION;")
     try {
-      db.run(`DELETE FROM transactions WHERE id = ?`, [tx.id])
+      const delSql = `DELETE FROM transactions WHERE id = ?`
+      db.run(delSql, [tx.id])
+      cloudStmts.push({ sql: delSql, args: [tx.id] })
+
       let nextBal: number | null = null
       if (acc) {
         nextBal = exactAdd(acc.balance, -tx.amount, 2)
-        db.run(`UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`, [
-          nextBal,
-          now,
-          acc.id,
-        ])
+        const updSql = `UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`
+        const updArgs: Array<string | number | null> = [nextBal, now, acc.id]
+        db.run(updSql, updArgs)
+        cloudStmts.push({ sql: updSql, args: updArgs })
       }
-      db.run(
-        `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
-         VALUES (?, ?, 'delete_transaction', 'transaction_delete', ?, ?, ?, ?, ?, ?)`,
-        [
-          batchId,
-          actor,
-          summary,
-          reason,
-          `DELETE FROM transactions WHERE id='${tx.id}'${acc && nextBal !== null ? `; UPDATE accounts SET balance=${nextBal} WHERE id='${acc.id}'` : ""}`,
-          JSON.stringify(acc ? ["transactions", "accounts"] : ["transactions"]),
-          snapshotId,
-          now,
-        ]
-      )
+
+      const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+         VALUES (?, ?, 'delete_transaction', 'transaction_delete', ?, ?, ?, ?, ?, ?)`
+      const auditArgs: Array<string | number | null> = [
+        batchId,
+        actor,
+        summary,
+        reason,
+        `DELETE FROM transactions WHERE id='${tx.id}'${acc && nextBal !== null ? `; UPDATE accounts SET balance=${nextBal} WHERE id='${acc.id}'` : ""}`,
+        JSON.stringify(acc ? ["transactions", "accounts"] : ["transactions"]),
+        snapshotId,
+        now,
+      ]
+      db.run(auditSql, auditArgs)
+      cloudStmts.push({ sql: auditSql, args: auditArgs })
+
       db.run("COMMIT;")
     } catch (err) {
       db.run("ROLLBACK;")
       throw err
     }
 
+    await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
     await this.persist()
     return {
       deleted: tx,
@@ -856,6 +1354,7 @@ export class TraceSqliteEngine {
     batchId: string
     snapshotId: string
   }> {
+    this.assertWritable()
     const db = this.requireDb()
     const sql = (input.sql ?? "").trim()
     if (!sql) throw new Error("SQL statement cannot be empty.")
@@ -877,35 +1376,43 @@ export class TraceSqliteEngine {
     const batchId = makeId("batch")
     const affectedTables = extractAffectedTables(sql)
     const isDdl = /\b(CREATE|ALTER|DROP)\s+(TABLE|INDEX|VIEW|TRIGGER)\b/i.test(sql)
-    const snapshotId = await this.capturePreWriteSnapshot(batchId, summary)
+    const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
     const now = new Date().toISOString()
 
+    const cloudStmts: TursoStatement[] = []
     let rowsModified = 0
+
     db.run("BEGIN TRANSACTION;")
     try {
       if (input.params && input.params.length > 0) {
         db.run(sql, input.params)
+        cloudStmts.push({ sql, args: input.params })
       } else {
-        db.run(sql)
+        const split = splitTopLevelSql(sql)
+        for (const stmt of split) {
+          db.run(stmt)
+          cloudStmts.push({ sql: stmt })
+        }
       }
       rowsModified = db.getRowsModified()
 
-      db.run(
-        `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          batchId,
-          actor,
-          toolName,
-          isDdl ? "schema_ddl" : "sql_write",
-          summary,
-          reason,
-          sql,
-          JSON.stringify(affectedTables),
-          snapshotId,
-          now,
-        ]
-      )
+      const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      const auditArgs: Array<string | number | null> = [
+        batchId,
+        actor,
+        toolName,
+        isDdl ? "schema_ddl" : "sql_write",
+        summary,
+        reason,
+        sql,
+        JSON.stringify(affectedTables),
+        snapshotId,
+        now,
+      ]
+      db.run(auditSql, auditArgs)
+      cloudStmts.push({ sql: auditSql, args: auditArgs })
+
       db.run("COMMIT;")
     } catch (err) {
       try {
@@ -916,11 +1423,13 @@ export class TraceSqliteEngine {
       throw err
     }
 
+    await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
     await this.persist()
     return { rowsModified, affectedTables, batchId, snapshotId }
   }
 
   async undoSnapshot(snapshotId: string): Promise<{ restoredSummary: string }> {
+    this.assertWritable()
     if (!this.SQL) throw new Error("SQLite engine not initialized")
     const snap = await this.persistence.getSnapshot(snapshotId)
     if (!snap) {
@@ -930,11 +1439,11 @@ export class TraceSqliteEngine {
       throw new Error("Corrupted undo snapshot.")
     }
 
+    const preBytes = this.requireDb().export()
     const oldDb = this.db
     const restoredDb = new this.SQL.Database(snap.bytes)
     restoredDb.run("PRAGMA foreign_keys = ON;")
 
-    // Record the undo operation inside the restored DB's audit_log so there's a clear paper trail
     const now = new Date().toISOString()
     try {
       restoredDb.run(
@@ -953,6 +1462,8 @@ export class TraceSqliteEngine {
 
     this.db = restoredDb
     oldDb?.close()
+
+    await this.pushFullStateToCloudOrRollback(preBytes)
     await this.persist()
     return { restoredSummary: snap.summary }
   }
@@ -962,17 +1473,16 @@ export class TraceSqliteEngine {
   }
 
   async importSqliteBytes(bytes: Uint8Array, sourceLabel = "Imported .sqlite file"): Promise<void> {
+    this.assertWritable()
     if (!this.SQL) throw new Error("SQLite engine not initialized")
     if (!isValidSqliteHeader(bytes)) {
       throw new Error("File is not a valid SQLite 3 database.")
     }
 
-    // Validate database opens cleanly before replacing current DB
     const candidate = new this.SQL.Database(bytes)
     try {
       candidate.run("PRAGMA foreign_keys = ON;")
       candidate.run(INITIAL_SCHEMA_SQL)
-      // Quick integrity check
       const check = candidate.exec("PRAGMA quick_check;")
       const status = check[0]?.values?.[0]?.[0]
       if (status !== "ok") {
@@ -983,12 +1493,16 @@ export class TraceSqliteEngine {
       throw err
     }
 
-    // Capture Undo snapshot of current state before swapping
-    await this.capturePreWriteSnapshot(makeId("import"), `Before importing ${sourceLabel}`)
+    const { preBytes } = await this.capturePreWriteSnapshot(
+      makeId("import"),
+      `Before importing ${sourceLabel}`
+    )
 
     const oldDb = this.db
     this.db = candidate
     oldDb?.close()
+
+    await this.pushFullStateToCloudOrRollback(preBytes)
     await this.persist()
   }
 
@@ -999,7 +1513,7 @@ export class TraceSqliteEngine {
     const tables: Record<string, Record<string, unknown>[]> = {}
 
     for (const tbl of schema) {
-      const quoted = `"${tbl.name.replace(/"/g, '""')}"`
+      const quoted = quoteIdent(tbl.name)
       const res = this.runQueryInternal(`SELECT * FROM ${quoted}`, [], 100000)
       tables[tbl.name] = res.rows
     }
@@ -1009,7 +1523,7 @@ export class TraceSqliteEngine {
       exportedAt: new Date().toISOString(),
       sqliteBase64: bytesToBase64(this.exportSqliteBytes()),
       tables,
-      // Explicitly includes ONLY non-secret profile & currency preferences — NEVER apiKey!
+      // Explicitly includes ONLY non-secret profile & currency preferences — NEVER apiKey or tursoAuthToken!
       profile: { ...settings.profile },
       defaultCurrency: settings.defaultCurrency,
       chatMessages,
@@ -1017,6 +1531,7 @@ export class TraceSqliteEngine {
   }
 
   async importFullJsonBackup(rawJson: string): Promise<{ restoredMessages: number }> {
+    this.assertWritable()
     let parsed: FullJsonBackup
     try {
       parsed = JSON.parse(rawJson) as FullJsonBackup
@@ -1029,7 +1544,6 @@ export class TraceSqliteEngine {
     }
 
     const sqliteBytes = base64ToBytes(parsed.sqliteBase64)
-    await this.importSqliteBytes(sqliteBytes, "Trace JSON backup")
 
     if (parsed.profile || parsed.defaultCurrency !== undefined) {
       updateSettings({
@@ -1044,15 +1558,20 @@ export class TraceSqliteEngine {
       restoredMessages = parsed.chatMessages.length
     }
 
+    await this.importSqliteBytes(sqliteBytes, "Trace JSON backup")
     return { restoredMessages }
   }
 
   async factoryResetDatabase(): Promise<void> {
+    this.assertWritable()
     if (!this.SQL) throw new Error("SQLite engine not initialized")
+    const preBytes = this.requireDb().export()
     const oldDb = this.db
     this.db = new this.SQL.Database()
     this.db.run(INITIAL_SCHEMA_SQL)
     oldDb?.close()
+
+    await this.pushFullStateToCloudOrRollback(preBytes)
     await this.persistence.clearAllSqliteAndSnapshots()
     await this.persist()
   }
@@ -1061,6 +1580,7 @@ export class TraceSqliteEngine {
     this.db?.close()
     this.db = null
     this.initPromise = null
+    this.syncedRevision = null
   }
 }
 

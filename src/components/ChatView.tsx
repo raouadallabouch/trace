@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Database,
   Loader2,
+  Lock,
   RotateCcw,
   Send,
   Settings,
@@ -30,6 +31,7 @@ interface ChatViewProps {
   accounts: AccountRow[]
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
   messages: ChatMessage[]
+  readOnlyOffline?: boolean
   onMessagesChange: (next: ChatMessage[]) => void
   onOpenSettings: () => void
   onOpenDatabase: () => void
@@ -334,6 +336,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   accounts,
   balancesByCurrency,
   messages,
+  readOnlyOffline = false,
   onMessagesChange,
   onOpenSettings,
   onOpenDatabase,
@@ -396,7 +399,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const sendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim()
-    if (!text || isStreaming) return
+    if (!text || isStreaming || readOnlyOffline) return
+
+    // Pull latest cloud revision before starting a turn when Cloud Sync is enabled
+    if (engine.isCloudEnabled() && engine.isOnline()) {
+      try {
+        await engine.syncWithCloud("auto")
+      } catch {
+        // Proceed or let write guard surface any cloud error
+      }
+    }
 
     const userMsg: ChatMessage = {
       id: `msg_${Date.now().toString(36)}_u`,
@@ -690,7 +702,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <ThinkingTraceBlock
                       reasoningText={msg.reasoningContent}
                       toolReceipts={msg.toolReceipts}
-                      onUndo={handleUndoReceipt}
+                      onUndo={readOnlyOffline ? undefined : handleUndoReceipt}
                       undoingId={undoingId}
                     />
                   )}
@@ -742,7 +754,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* Architectural Sticky Composer with integrated `Think` toggle button inside input box */}
       <div className="sticky bottom-0 z-20 pt-2 pb-3 safe-pb bg-gradient-to-t from-white via-white to-white/90">
-        <div className="border border-neutral-950 focus-within:border-[#0052ff] bg-white transition-colors">
+        {readOnlyOffline && (
+          <div className="mb-2 px-3 py-1.5 border border-amber-500/60 bg-amber-50 text-amber-800 flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>OFFLINE READ-ONLY · RECONNECT TO CHAT OR MODIFY YOUR LEDGER</span>
+          </div>
+        )}
+        <div
+          className={`border bg-white transition-colors ${
+            readOnlyOffline
+              ? "border-neutral-300 bg-neutral-50/70"
+              : "border-neutral-950 focus-within:border-[#0052ff]"
+          }`}
+        >
           <textarea
             ref={textareaRef}
             rows={1}
@@ -750,9 +774,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            disabled={isStreaming}
-            placeholder="Message Trace in English or العربية — e.g. 'Spent 85 dh on groceries' or 'My cash is 400'..."
-            className={`w-full px-3.5 pt-3 pb-2 bg-transparent text-sm sm:text-[15px] text-neutral-950 placeholder:text-neutral-400 outline-none resize-none leading-relaxed max-h-40 ${
+            disabled={isStreaming || readOnlyOffline}
+            placeholder={
+              readOnlyOffline
+                ? "Offline — you can read your cached history and browse Database offline, reconnect to chat..."
+                : "Message Trace in English or العربية — e.g. 'Spent 85 dh on groceries' or 'My cash is 400'..."
+            }
+            className={`w-full px-3.5 pt-3 pb-2 bg-transparent text-sm sm:text-[15px] text-neutral-950 placeholder:text-neutral-400 outline-none resize-none leading-relaxed max-h-40 disabled:cursor-not-allowed ${
               inputHasArabic ? "font-cairo" : "font-sans"
             }`}
           />
@@ -788,7 +816,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 />
               </button>
 
-              {messages.length > 0 && !isStreaming && (
+              {messages.length > 0 && !isStreaming && !readOnlyOffline && (
                 confirmClear ? (
                   <div className="inline-flex items-center gap-1 border border-red-300 bg-red-50 px-2 h-8">
                     <span className="font-departure text-[10px] uppercase text-red-700">CLEAR?</span>
@@ -838,7 +866,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <GlyphButton
                   variant="reversed"
                   onClick={() => void sendMessage()}
-                  disabled={!input.trim()}
+                  disabled={!input.trim() || readOnlyOffline}
                   className="h-8 px-4 text-[11px]"
                 >
                   <span>SEND</span>
