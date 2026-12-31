@@ -15,6 +15,7 @@ export function createDefaultSettings(): AppSettings {
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
     tursoUrl: "",
     tursoAuthToken: "",
+    tursoEncryptionKey: "",
     tursoLastSyncedAt: null,
     profile: {
       fullName: null,
@@ -27,6 +28,12 @@ export function createDefaultSettings(): AppSettings {
 
 export function isTursoConfigured(settings: Pick<AppSettings, "tursoUrl" | "tursoAuthToken">): boolean {
   return Boolean(settings.tursoUrl.trim() && settings.tursoAuthToken.trim())
+}
+
+export function isTursoE2eeEnabled(
+  settings: Pick<AppSettings, "tursoUrl" | "tursoAuthToken" | "tursoEncryptionKey">
+): boolean {
+  return isTursoConfigured(settings) && settings.tursoEncryptionKey.trim().length > 0
 }
 
 export function validateGender(value: unknown): GenderOption {
@@ -157,6 +164,8 @@ export function loadSettings(): AppSettings {
       defaultCurrency,
       tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl.trim() : "",
       tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken.trim() : "",
+      tursoEncryptionKey:
+        typeof parsed.tursoEncryptionKey === "string" ? parsed.tursoEncryptionKey.trim() : "",
       tursoLastSyncedAt:
         typeof parsed.tursoLastSyncedAt === "string" && parsed.tursoLastSyncedAt.trim()
           ? parsed.tursoLastSyncedAt.trim()
@@ -185,6 +194,7 @@ export function saveSettings(next: AppSettings): AppSettings {
     defaultCurrency: validateCurrencyOrNull(next.defaultCurrency),
     tursoUrl: (next.tursoUrl ?? "").trim(),
     tursoAuthToken: (next.tursoAuthToken ?? "").trim(),
+    tursoEncryptionKey: (next.tursoEncryptionKey ?? "").trim(),
     tursoLastSyncedAt: next.tursoLastSyncedAt?.trim() || null,
     profile: {
       fullName: next.profile.fullName?.trim() || null,

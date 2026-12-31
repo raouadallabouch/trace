@@ -15,6 +15,7 @@ export interface AppSettings {
   defaultCurrency: string | null // Strictly unset (null) until user sets or confirms
   tursoUrl: string
   tursoAuthToken: string
+  tursoEncryptionKey: string // Client-side E2EE secret (never sent to cloud, never exported)
   tursoLastSyncedAt: string | null
   profile: UserProfile
 }

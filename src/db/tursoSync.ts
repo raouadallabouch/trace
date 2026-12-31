@@ -1,5 +1,21 @@
 import { INITIAL_SCHEMA_SQL } from "./schema"
+import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
 import type { ChatMessage, UserProfile } from "@/types"
+
+export interface DecryptedVaultBundle {
+  format: "trace-e2ee-v1"
+  sqliteBase64: string
+  profile: UserProfile
+  defaultCurrency: string | null
+  chatMessages: ChatMessage[]
+}
+
+export const TURSO_VAULT_TABLE_SQL = `CREATE TABLE IF NOT EXISTS _trace_vault (
+  id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`
 
 export interface TursoConfig {
   url: string
@@ -589,4 +605,174 @@ export async function pushChatMessagesToTurso(
     })
   })
   return executeTursoWriteTransaction(config, stmts, fetchImpl)
+}
+
+/**
+ * Inspects whether a Turso database already stores a zero-knowledge encrypted
+ * `_trace_vault` blob and whether any plaintext tables still exist remotely.
+ */
+export async function inspectTursoVaultMode(
+  config: TursoConfig,
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  hasVault: boolean
+  vaultRevision: number
+  plaintextTables: string[]
+}> {
+  const [tblRes] = await executeTursoPipeline(
+    config,
+    [
+      {
+        sql: `SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+      },
+    ],
+    fetchImpl
+  )
+
+  const tableNames = tblRes.rows.map((r) => String(r.name ?? "")).filter(Boolean)
+  const hasVaultTable = tableNames.includes("_trace_vault")
+  const plaintextTables = tableNames.filter((n) => n !== "_trace_vault")
+
+  if (!hasVaultTable) {
+    return { hasVault: false, vaultRevision: 0, plaintextTables }
+  }
+
+  const [rowRes] = await executeTursoPipeline(
+    config,
+    [{ sql: `SELECT revision FROM _trace_vault WHERE id = 'main' LIMIT 1` }],
+    fetchImpl
+  )
+
+  if (rowRes.rows.length === 0) {
+    return { hasVault: false, vaultRevision: 0, plaintextTables }
+  }
+
+  return {
+    hasVault: true,
+    vaultRevision: Number(rowRes.rows[0]?.revision ?? 0) || 0,
+    plaintextTables,
+  }
+}
+
+export async function pullEncryptedVaultFromTurso(
+  config: TursoConfig,
+  encryptionKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ revision: number; bundle: DecryptedVaultBundle }> {
+  const [res] = await executeTursoPipeline(
+    config,
+    [{ sql: `SELECT revision, payload FROM _trace_vault WHERE id = 'main' LIMIT 1` }],
+    fetchImpl
+  )
+
+  const row = res.rows[0]
+  if (!row || typeof row.payload !== "string") {
+    throw new Error("Encrypted cloud vault row not found in Turso.")
+  }
+
+  const plaintextJson = await decryptVaultPayload(row.payload, encryptionKey)
+  let bundle: DecryptedVaultBundle
+  try {
+    bundle = JSON.parse(plaintextJson) as DecryptedVaultBundle
+  } catch {
+    throw new Error("Decrypted cloud vault payload is not valid JSON.")
+  }
+
+  if (bundle.format !== "trace-e2ee-v1" || typeof bundle.sqliteBase64 !== "string") {
+    throw new Error("Unrecognized decrypted Trace vault format.")
+  }
+
+  return {
+    revision: Number(row.revision ?? 0) || 0,
+    bundle,
+  }
+}
+
+/**
+ * Encrypts the entire SQLite database + profile + chat locally with AES-256-GCM,
+ * writes the scrambled ciphertext into `_trace_vault`, checks optimistic revision
+ * to prevent cross-device clobbering, and drops all legacy plaintext tables from Turso.
+ */
+export async function pushEncryptedVaultToTurso(
+  config: TursoConfig,
+  bundle: DecryptedVaultBundle,
+  encryptionKey: string,
+  options: {
+    expectedRevision?: number | null
+    scrubPlaintextTables?: boolean
+  } = {},
+  fetchImpl: typeof fetch = fetch
+): Promise<{ nextRevision: number; scrubbedTables: string[] }> {
+  const encryptedEnvelope = await encryptVaultPayload(JSON.stringify(bundle), encryptionKey)
+  const inspect = await inspectTursoVaultMode(config, fetchImpl)
+  const now = new Date().toISOString()
+
+  const shouldScrub = options.scrubPlaintextTables !== false && inspect.plaintextTables.length > 0
+  const useOptimisticLock =
+    inspect.hasVault &&
+    typeof options.expectedRevision === "number" &&
+    options.expectedRevision > 0
+
+  const nextRevision = useOptimisticLock
+    ? options.expectedRevision! + 1
+    : Math.max(inspect.vaultRevision, options.expectedRevision ?? 0) + 1
+
+  const stmts: TursoStatement[] = [
+    { sql: "PRAGMA foreign_keys = OFF" },
+    { sql: "BEGIN IMMEDIATE" },
+    { sql: TURSO_VAULT_TABLE_SQL },
+  ]
+
+  let writeStmtIdx = -1
+  if (useOptimisticLock) {
+    writeStmtIdx = stmts.length
+    stmts.push({
+      sql: `UPDATE _trace_vault
+            SET revision = ?, payload = ?, updated_at = ?
+            WHERE id = 'main' AND revision = ?`,
+      args: [nextRevision, encryptedEnvelope, now, options.expectedRevision!],
+    })
+  } else {
+    writeStmtIdx = stmts.length
+    stmts.push({
+      sql: `INSERT INTO _trace_vault (id, revision, payload, updated_at)
+            VALUES ('main', ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              revision = excluded.revision,
+              payload = excluded.payload,
+              updated_at = excluded.updated_at`,
+      args: [nextRevision, encryptedEnvelope, now],
+    })
+  }
+
+  if (shouldScrub) {
+    for (const tbl of inspect.plaintextTables) {
+      stmts.push({ sql: `DROP TABLE IF EXISTS ${quoteIdent(tbl)}` })
+    }
+  }
+
+  stmts.push({ sql: "COMMIT" }, { sql: "PRAGMA foreign_keys = ON" })
+
+  const results = await executeTursoPipeline(config, stmts, fetchImpl)
+
+  if (useOptimisticLock && results[writeStmtIdx]?.affectedRowCount === 0) {
+    throw new Error(
+      "Cloud vault was updated from another device (revision conflict). Tap Sync to fetch the latest encrypted state before making changes."
+    )
+  }
+
+  // Best-effort VACUUM outside transaction when plaintext tables were dropped
+  if (shouldScrub) {
+    try {
+      await executeTursoPipeline(config, [{ sql: "VACUUM" }], fetchImpl)
+    } catch {
+      // Some hosted SQLite tiers disallow manual VACUUM; tables are already dropped
+    }
+  }
+
+  return {
+    nextRevision,
+    scrubbedTables: shouldScrub ? inspect.plaintextTables : [],
+  }
 }

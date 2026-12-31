@@ -328,4 +328,123 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
 
     engine.close()
   })
+
+  it("upgrades plaintext Turso DB to Zero-Knowledge E2EE, scrubs all plaintext tables, and decrypts only with the exact key", async () => {
+    // 1. Device 1 starts in plaintext Turso mode
+    const iphone = new TraceSqliteEngine({
+      persistence: new MemoryPersistence(),
+      wasmLocateFile: () => wasmPath,
+      fetchImpl: server.mockFetch,
+    })
+    await iphone.init()
+
+    updateSettings({
+      tursoUrl: "libsql://trace-test.turso.io",
+      tursoAuthToken: "valid-turso-jwt",
+      defaultCurrency: "MAD",
+    })
+    await iphone.syncWithCloud("auto")
+
+    const { account } = await iphone.createAccount({
+      name: "Secret Savings",
+      account_type: "savings",
+      currency: "MAD",
+      initial_balance: 7125.56,
+      reason: "Opening balance for confidential savings account.",
+    })
+    await iphone.getPersistence().saveChatMessages([
+      {
+        id: "chat_1",
+        role: "user",
+        content: "My secret balance is 7125.56 MAD",
+        createdAt: "2026-12-31T17:00:00Z",
+      },
+    ])
+
+    // Confirm plaintext accounts table exists on remote Turso before enabling E2EE
+    const beforeTables = server.remoteDb
+      .exec(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)[0]
+      .values.map((r) => String(r[0]))
+    expect(beforeTables).toContain("accounts")
+
+    // 2. Enable Zero-Knowledge E2EE on iPhone
+    const secretKey = "k7m4-x9p2-r3w8-n6q5-v2t9"
+    updateSettings({ tursoEncryptionKey: secretKey })
+    const upgradeRes = await iphone.syncWithCloud("auto")
+
+    expect(upgradeRes.action).toBe("pushed")
+    expect(upgradeRes.encrypted).toBe(true)
+    expect(upgradeRes.scrubbedTables).toContain("accounts")
+    expect(upgradeRes.scrubbedTables).toContain("transactions")
+
+    // Verify directly on remote Turso DB: ONLY _trace_vault remains, ZERO plaintext leaks!
+    const afterTables = server.remoteDb
+      .exec(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)[0]
+      .values.map((r) => String(r[0]))
+    expect(afterTables).toEqual(["_trace_vault"])
+
+    const rawVaultPayload = String(
+      server.remoteDb.exec(`SELECT payload FROM _trace_vault WHERE id = 'main'`)[0].values[0][0]
+    )
+    expect(rawVaultPayload).toContain('"alg":"AES-256-GCM"')
+    expect(rawVaultPayload).not.toContain("Secret Savings")
+    expect(rawVaultPayload).not.toContain("7125.56")
+    expect(rawVaultPayload).not.toContain("confidential")
+
+    // 3. Mac connects WITHOUT encryption key -> refused (never clobbers vault!)
+    const mac = new TraceSqliteEngine({
+      persistence: new MemoryPersistence(),
+      wasmLocateFile: () => wasmPath,
+      fetchImpl: server.mockFetch,
+    })
+    await mac.init()
+
+    updateSettings({ tursoEncryptionKey: "" })
+    await expect(mac.syncWithCloud("auto")).rejects.toThrow(/End-to-End Encrypted/i)
+
+    // 4. Mac enters WRONG key -> refused loudly!
+    updateSettings({ tursoEncryptionKey: "wrong-key-9999" })
+    await expect(mac.syncWithCloud("auto")).rejects.toThrow(/Incorrect Secret Encryption Key/i)
+
+    // 5. Mac enters EXACT key -> decrypts & restores accounts + chat cleanly!
+    updateSettings({ tursoEncryptionKey: secretKey })
+    const macSync = await mac.syncWithCloud("auto")
+    expect(macSync.action).toBe("pulled")
+    expect(macSync.encrypted).toBe(true)
+    expect(mac.listAccounts()).toHaveLength(1)
+    expect(mac.listAccounts()[0].name).toBe("Secret Savings")
+    expect(mac.listAccounts()[0].balance).toBe(7125.56)
+    expect(await mac.getPersistence().loadChatMessages()).toHaveLength(1)
+
+    // 6. Optimistic cross-device lock: iPhone writes (+100), stale Mac write fails cleanly without clobbering!
+    await iphone.recordTransaction({
+      account_id: account.id,
+      type: "income",
+      amount: 100,
+      reason: "Freelance deposit recorded on iPhone.",
+    })
+    expect(iphone.getAccountById(account.id)?.balance).toBe(7225.56)
+
+    await expect(
+      mac.recordTransaction({
+        account_id: account.id,
+        type: "expense",
+        amount: 50,
+        reason: "Stale write attempted on Mac before syncing.",
+      })
+    ).rejects.toThrow(/revision conflict/i)
+    // Mac rolled back its local balance cleanly to pre-write 7125.56
+    expect(mac.getAccountById(account.id)?.balance).toBe(7125.56)
+
+    // After Mac syncs, it gets iPhone's 7225.56 cleanly!
+    await mac.syncWithCloud("auto")
+    expect(mac.getAccountById(account.id)?.balance).toBe(7225.56)
+
+    // Backup export NEVER leaks tursoEncryptionKey!
+    const backupJson = JSON.stringify(await mac.exportFullJsonBackup())
+    expect(backupJson).not.toContain(secretKey)
+
+    iphone.close()
+    mac.close()
+  })
 })

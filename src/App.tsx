@@ -9,6 +9,7 @@ import {
   MessageSquare,
   RefreshCw,
   Settings,
+  ShieldCheck,
   WifiOff,
 } from "lucide-react"
 import { dbEngine, type CloudSyncStatusInfo } from "@/db/sqliteEngine"
@@ -230,8 +231,8 @@ export default function App() {
               ) : cloudStatus.state === "error" ? (
                 <button
                   type="button"
-                  onClick={() => void runCloudSync("auto")}
-                  title={cloudStatus.error ?? "Cloud sync error — click to retry"}
+                  onClick={() => setActiveView("settings")}
+                  title={cloudStatus.error ?? "Cloud sync error — click to inspect Settings"}
                   className="inline-flex items-center gap-1.5 px-2 py-1 border border-red-400 bg-red-50 text-red-700 cursor-pointer"
                 >
                   <CloudOff className="w-3 h-3" />
@@ -241,11 +242,19 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void runCloudSync("auto")}
-                  title="Cloud synced with Turso — click to check for updates"
+                  title={
+                    cloudStatus.encrypted
+                      ? "End-to-End Encrypted (AES-256-GCM) with Turso — click to sync"
+                      : "Cloud synced with Turso — click to check for updates"
+                  }
                   className="inline-flex items-center gap-1.5 text-neutral-600 hover:text-[#0052ff] transition-colors cursor-pointer"
                 >
-                  <Cloud className="w-3.5 h-3.5 text-[#16a34a]" />
-                  <span>TURSO SYNCED</span>
+                  {cloudStatus.encrypted ? (
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#16a34a]" />
+                  ) : (
+                    <Cloud className="w-3.5 h-3.5 text-[#16a34a]" />
+                  )}
+                  <span>{cloudStatus.encrypted ? "E2EE SYNCED" : "TURSO SYNCED"}</span>
                   <RefreshCw className="w-3 h-3 text-neutral-400" />
                 </button>
               )

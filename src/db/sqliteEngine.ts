@@ -9,10 +9,14 @@ import {
 import {
   executeTursoWriteTransaction,
   fetchTursoRevisionAndStats,
+  inspectTursoVaultMode,
+  pullEncryptedVaultFromTurso,
   pullFullStateFromTurso,
   pushChatMessagesToTurso,
+  pushEncryptedVaultToTurso,
   pushFullStateToTurso,
   pushMetaToTurso,
+  type DecryptedVaultBundle,
   type TursoConfig,
   type TursoFullState,
   type TursoStatement,
@@ -33,7 +37,7 @@ import type {
   TransactionRow,
   TransactionType,
 } from "@/types"
-import { isTursoConfigured, loadSettings, updateSettings } from "@/lib/storage"
+import { isTursoConfigured, isTursoE2eeEnabled, loadSettings, updateSettings } from "@/lib/storage"
 
 const MAX_QUERY_ROWS = 500
 const SQLITE_HEADER = "SQLite format 3\0"
@@ -169,7 +173,7 @@ function extractAffectedTables(sql: string): string[] {
 }
 
 function hasProtectedAuditMutation(sql: string): boolean {
-  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages)\b/i.test(
+  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages|_trace_vault)\b/i.test(
     sql
   )
 }
@@ -261,6 +265,7 @@ export interface RecordTransferInput {
 
 export interface CloudSyncStatusInfo {
   enabled: boolean
+  encrypted: boolean
   state: CloudSyncState
   readOnlyOffline: boolean
   error: string | null
@@ -283,6 +288,16 @@ export class TraceSqliteEngine {
   private cloudState: CloudSyncState = "local_only"
   private cloudError: string | null = null
   private syncedRevision: number | null = null
+  private cloudOpChain: Promise<unknown> = Promise.resolve()
+
+  private enqueueCloudOp<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.cloudOpChain.then(fn, fn)
+    this.cloudOpChain = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
 
   constructor(options?: {
     persistence?: PersistenceAdapter
@@ -339,6 +354,14 @@ export class TraceSqliteEngine {
     return this.getTursoConfig() !== null
   }
 
+  isE2eeEnabled(): boolean {
+    return isTursoE2eeEnabled(loadSettings())
+  }
+
+  private getEncryptionKey(): string {
+    return loadSettings().tursoEncryptionKey.trim()
+  }
+
   isReadOnlyOffline(): boolean {
     return this.isCloudEnabled() && !this.isOnline()
   }
@@ -367,6 +390,7 @@ export class TraceSqliteEngine {
   getCloudSyncStatus(): CloudSyncStatusInfo {
     const settings = loadSettings()
     const enabled = isTursoConfigured(settings)
+    const encrypted = isTursoE2eeEnabled(settings)
     const readOnlyOffline = enabled && !this.isOnline()
     const state: CloudSyncState = !enabled
       ? "local_only"
@@ -378,6 +402,7 @@ export class TraceSqliteEngine {
 
     return {
       enabled,
+      encrypted,
       state,
       readOnlyOffline,
       error: this.cloudError,
@@ -464,8 +489,64 @@ export class TraceSqliteEngine {
     return { snapshotId, preBytes }
   }
 
+  private async buildEncryptedVaultBundle(chatMessagesOverride?: ChatMessage[]): Promise<DecryptedVaultBundle> {
+    const settings = loadSettings()
+    const chatMessages = chatMessagesOverride ?? (await this.persistence.loadChatMessages())
+    return {
+      format: "trace-e2ee-v1",
+      sqliteBase64: bytesToBase64(this.requireDb().export()),
+      profile: { ...settings.profile },
+      defaultCurrency: settings.defaultCurrency,
+      chatMessages,
+    }
+  }
+
+  private async applyDecryptedVaultBundle(
+    bundle: DecryptedVaultBundle,
+    revision: number
+  ): Promise<void> {
+    if (!this.SQL) throw new Error("SQLite engine not initialized")
+    const bytes = base64ToBytes(bundle.sqliteBase64)
+    if (!isValidSqliteHeader(bytes)) {
+      throw new Error("Decrypted vault does not contain a valid SQLite 3 database.")
+    }
+
+    const candidate = new this.SQL.Database(bytes)
+    try {
+      candidate.run("PRAGMA foreign_keys = ON;")
+      candidate.run(INITIAL_SCHEMA_SQL)
+    } catch (err) {
+      candidate.close()
+      throw err
+    }
+
+    const oldDb = this.db
+    this.db = candidate
+    oldDb?.close()
+
+    await this.persistence.saveSqliteBytes(this.db.export())
+    await this.persistence.saveChatMessages(
+      Array.isArray(bundle.chatMessages) ? bundle.chatMessages : []
+    )
+
+    const currentSettings = loadSettings()
+    updateSettings({
+      tursoLastSyncedAt: new Date().toISOString(),
+      defaultCurrency: bundle.defaultCurrency ?? null,
+      profile: bundle.profile ? { ...currentSettings.profile, ...bundle.profile } : currentSettings.profile,
+    })
+
+    this.syncedRevision = revision
+    this.cloudState = "synced"
+    this.cloudError = null
+    this.emitChange()
+  }
+
   /**
    * Commits incremental SQLite statements to Turso when Cloud Sync is enabled.
+   * - In E2EE mode: encrypts the full local DB+profile+chat into AES-256-GCM `_trace_vault`
+   *   with optimistic revision locking so Turso never sees plaintext SQL or values.
+   * - In standard mode: runs incremental SQL transaction directly on Turso.
    * If cloud write fails, immediately restores local SQLite from `preBytes` so local never diverges.
    */
   private async commitIncrementalToCloudOrRollback(
@@ -475,31 +556,44 @@ export class TraceSqliteEngine {
     const config = this.getTursoConfig()
     if (!config) return
 
-    this.cloudState = "syncing"
-    this.cloudError = null
-    this.emitChange()
-
-    try {
-      const { nextRevision } = await executeTursoWriteTransaction(
-        config,
-        statements,
-        this.fetchImpl
-      )
-      this.syncedRevision = nextRevision
-      this.cloudState = "synced"
+    return this.enqueueCloudOp(async () => {
+      this.cloudState = "syncing"
       this.cloudError = null
-      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-    } catch (err) {
-      // Roll back local in-memory SQLite cleanly so local cache matches cloud
-      this.restoreLocalBytesInMemory(preBytes)
-      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
-      const message = err instanceof Error ? err.message : "Cloud sync failed."
-      this.cloudError = message
       this.emitChange()
-      throw new Error(
-        `Cloud sync failed — no changes were saved locally or remotely. (${message})`
-      )
-    }
+
+      try {
+        if (this.isE2eeEnabled()) {
+          const bundle = await this.buildEncryptedVaultBundle()
+          const { nextRevision } = await pushEncryptedVaultToTurso(
+            config,
+            bundle,
+            this.getEncryptionKey(),
+            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+        } else {
+          const { nextRevision } = await executeTursoWriteTransaction(
+            config,
+            statements,
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+        }
+        this.cloudState = "synced"
+        this.cloudError = null
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+      } catch (err) {
+        this.restoreLocalBytesInMemory(preBytes)
+        this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+        const message = err instanceof Error ? err.message : "Cloud sync failed."
+        this.cloudError = message
+        this.emitChange()
+        throw new Error(
+          `Cloud sync failed — no changes were saved locally or remotely. (${message})`
+        )
+      }
+    })
   }
 
   private buildLocalFullSnapshotPayload(chatMessages: ChatMessage[]): {
@@ -545,26 +639,40 @@ export class TraceSqliteEngine {
     const config = this.getTursoConfig()
     if (!config) return
 
-    this.cloudState = "syncing"
-    this.cloudError = null
-    this.emitChange()
-
-    try {
-      const chatMessages = await this.persistence.loadChatMessages()
-      const payload = this.buildLocalFullSnapshotPayload(chatMessages)
-      const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
-      this.syncedRevision = nextRevision
-      this.cloudState = "synced"
+    return this.enqueueCloudOp(async () => {
+      this.cloudState = "syncing"
       this.cloudError = null
-      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-    } catch (err) {
-      this.restoreLocalBytesInMemory(preBytes)
-      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
-      const message = err instanceof Error ? err.message : "Cloud full sync failed."
-      this.cloudError = message
       this.emitChange()
-      throw new Error(`Cloud sync failed — local state was restored. (${message})`)
-    }
+
+      try {
+        if (this.isE2eeEnabled()) {
+          const bundle = await this.buildEncryptedVaultBundle()
+          const { nextRevision } = await pushEncryptedVaultToTurso(
+            config,
+            bundle,
+            this.getEncryptionKey(),
+            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+        } else {
+          const chatMessages = await this.persistence.loadChatMessages()
+          const payload = this.buildLocalFullSnapshotPayload(chatMessages)
+          const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
+          this.syncedRevision = nextRevision
+        }
+        this.cloudState = "synced"
+        this.cloudError = null
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+      } catch (err) {
+        this.restoreLocalBytesInMemory(preBytes)
+        this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+        const message = err instanceof Error ? err.message : "Cloud full sync failed."
+        this.cloudError = message
+        this.emitChange()
+        throw new Error(`Cloud sync failed — local state was restored. (${message})`)
+      }
+    })
   }
 
   private async applyPulledTursoState(state: TursoFullState): Promise<void> {
@@ -631,6 +739,8 @@ export class TraceSqliteEngine {
   async syncWithCloud(mode: "auto" | "pull" | "push" = "auto"): Promise<{
     action: "local_only" | "offline_readonly" | "up_to_date" | "pulled" | "pushed"
     revision: number | null
+    encrypted?: boolean
+    scrubbedTables?: string[]
   }> {
     const config = this.getTursoConfig()
     if (!config) {
@@ -652,6 +762,86 @@ export class TraceSqliteEngine {
     this.emitChange()
 
     try {
+      const vaultInfo = await inspectTursoVaultMode(config, this.fetchImpl)
+      const e2ee = this.isE2eeEnabled()
+
+      // Guard: never overwrite an encrypted cloud vault from a device without the key!
+      if (vaultInfo.hasVault && !e2ee) {
+        throw new Error(
+          "This Turso database contains an End-to-End Encrypted vault. Enter your Secret Encryption Key in Settings to unlock and sync."
+        )
+      }
+
+      if (e2ee) {
+        const key = this.getEncryptionKey()
+
+        if (mode === "push") {
+          const bundle = await this.buildEncryptedVaultBundle()
+          const { nextRevision, scrubbedTables } = await pushEncryptedVaultToTurso(
+            config,
+            bundle,
+            key,
+            { expectedRevision: null, scrubPlaintextTables: true },
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+          this.cloudState = "synced"
+          updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+          this.emitChange()
+          return { action: "pushed", revision: nextRevision, encrypted: true, scrubbedTables }
+        }
+
+        if (mode === "pull") {
+          if (!vaultInfo.hasVault) {
+            throw new Error("No encrypted vault exists on Turso yet. Push your local ledger first.")
+          }
+          const pulled = await pullEncryptedVaultFromTurso(config, key, this.fetchImpl)
+          await this.applyDecryptedVaultBundle(pulled.bundle, pulled.revision)
+          return { action: "pulled", revision: pulled.revision, encrypted: true }
+        }
+
+        // E2EE mode === "auto"
+        if (!vaultInfo.hasVault) {
+          const chatMessages = await this.persistence.loadChatMessages()
+          const localHasData =
+            this.listAccounts(true).length > 0 ||
+            this.getSchemaInfo().filter((t) => !t.isCore).length > 0 ||
+            chatMessages.length > 0
+
+          // If local is empty but Turso had legacy plaintext data, migrate it cleanly into local first
+          if (!localHasData && vaultInfo.plaintextTables.length > 0) {
+            const legacy = await pullFullStateFromTurso(config, this.fetchImpl)
+            await this.applyPulledTursoState(legacy)
+          }
+
+          const bundle = await this.buildEncryptedVaultBundle()
+          const { nextRevision, scrubbedTables } = await pushEncryptedVaultToTurso(
+            config,
+            bundle,
+            key,
+            { expectedRevision: null, scrubPlaintextTables: true },
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+          this.cloudState = "synced"
+          updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+          this.emitChange()
+          return { action: "pushed", revision: nextRevision, encrypted: true, scrubbedTables }
+        }
+
+        if (this.syncedRevision !== null && vaultInfo.vaultRevision === this.syncedRevision) {
+          this.cloudState = "synced"
+          updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+          this.emitChange()
+          return { action: "up_to_date", revision: vaultInfo.vaultRevision, encrypted: true }
+        }
+
+        const pulled = await pullEncryptedVaultFromTurso(config, key, this.fetchImpl)
+        await this.applyDecryptedVaultBundle(pulled.bundle, pulled.revision)
+        return { action: "pulled", revision: pulled.revision, encrypted: true }
+      }
+
+      // Standard (non-E2EE) Turso mode
       const chatMessages = await this.persistence.loadChatMessages()
 
       if (mode === "push") {
@@ -661,16 +851,15 @@ export class TraceSqliteEngine {
         this.cloudState = "synced"
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
-        return { action: "pushed", revision: nextRevision }
+        return { action: "pushed", revision: nextRevision, encrypted: false }
       }
 
       if (mode === "pull") {
         const state = await pullFullStateFromTurso(config, this.fetchImpl)
         await this.applyPulledTursoState(state)
-        return { action: "pulled", revision: state.revision }
+        return { action: "pulled", revision: state.revision, encrypted: false }
       }
 
-      // mode === "auto"
       const remoteStats = await fetchTursoRevisionAndStats(config, this.fetchImpl)
       const cloudIsEmpty =
         remoteStats.revision === 0 &&
@@ -701,19 +890,19 @@ export class TraceSqliteEngine {
         this.cloudState = "synced"
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
-        return { action: "pushed", revision: nextRevision }
+        return { action: "pushed", revision: nextRevision, encrypted: false }
       }
 
       if (this.syncedRevision !== null && remoteStats.revision === this.syncedRevision) {
         this.cloudState = "synced"
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
-        return { action: "up_to_date", revision: remoteStats.revision }
+        return { action: "up_to_date", revision: remoteStats.revision, encrypted: false }
       }
 
       const state = await pullFullStateFromTurso(config, this.fetchImpl)
       await this.applyPulledTursoState(state)
-      return { action: "pulled", revision: state.revision }
+      return { action: "pulled", revision: state.revision, encrypted: false }
     } catch (err) {
       this.cloudState = this.isOnline() ? "error" : "offline_readonly"
       this.cloudError = err instanceof Error ? err.message : "Cloud sync error."
@@ -726,36 +915,64 @@ export class TraceSqliteEngine {
     const config = this.getTursoConfig()
     if (!config) return
     this.assertWritable()
-    const settings = loadSettings()
-    const { nextRevision } = await pushMetaToTurso(
-      config,
-      settings.profile,
-      settings.defaultCurrency,
-      this.fetchImpl
-    )
-    this.syncedRevision = nextRevision
-    this.cloudState = "synced"
-    this.cloudError = null
-    updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-    this.emitChange()
+    return this.enqueueCloudOp(async () => {
+      if (this.isE2eeEnabled()) {
+        const bundle = await this.buildEncryptedVaultBundle()
+        const { nextRevision } = await pushEncryptedVaultToTurso(
+          config,
+          bundle,
+          this.getEncryptionKey(),
+          { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
+          this.fetchImpl
+        )
+        this.syncedRevision = nextRevision
+      } else {
+        const settings = loadSettings()
+        const { nextRevision } = await pushMetaToTurso(
+          config,
+          settings.profile,
+          settings.defaultCurrency,
+          this.fetchImpl
+        )
+        this.syncedRevision = nextRevision
+      }
+      this.cloudState = "synced"
+      this.cloudError = null
+      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+      this.emitChange()
+    })
   }
 
   async syncChatMessagesToCloud(messages: ChatMessage[]): Promise<void> {
     const config = this.getTursoConfig()
     if (!config) return
     if (!this.isOnline()) return
-    try {
-      const { nextRevision } = await pushChatMessagesToTurso(config, messages, this.fetchImpl)
-      this.syncedRevision = nextRevision
-      this.cloudState = "synced"
-      this.cloudError = null
-      updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-      this.emitChange()
-    } catch (err) {
-      this.cloudState = this.isOnline() ? "error" : "offline_readonly"
-      this.cloudError = err instanceof Error ? err.message : "Failed to sync chat history."
-      this.emitChange()
-    }
+    return this.enqueueCloudOp(async () => {
+      try {
+        if (this.isE2eeEnabled()) {
+          const bundle = await this.buildEncryptedVaultBundle(messages)
+          const { nextRevision } = await pushEncryptedVaultToTurso(
+            config,
+            bundle,
+            this.getEncryptionKey(),
+            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
+            this.fetchImpl
+          )
+          this.syncedRevision = nextRevision
+        } else {
+          const { nextRevision } = await pushChatMessagesToTurso(config, messages, this.fetchImpl)
+          this.syncedRevision = nextRevision
+        }
+        this.cloudState = "synced"
+        this.cloudError = null
+        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+        this.emitChange()
+      } catch (err) {
+        this.cloudState = this.isOnline() ? "error" : "offline_readonly"
+        this.cloudError = err instanceof Error ? err.message : "Failed to sync chat history."
+        this.emitChange()
+      }
+    })
   }
 
   private runQueryInternal(

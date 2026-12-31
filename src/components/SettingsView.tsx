@@ -8,6 +8,7 @@ import {
   CloudDownload,
   CloudOff,
   CloudUpload,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -17,6 +18,7 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   User,
@@ -24,6 +26,7 @@ import {
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
+import { generateStrongVaultKey } from "@/lib/crypto"
 import {
   DEFAULT_API_BASE_URL,
   DEFAULT_MODEL_ID,
@@ -80,7 +83,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Turso Cloud SQLite Sync drafts
   const [tursoUrlDraft, setTursoUrlDraft] = useState(settings.tursoUrl)
   const [tursoTokenDraft, setTursoTokenDraft] = useState(settings.tursoAuthToken)
+  const [tursoKeyDraft, setTursoKeyDraft] = useState(settings.tursoEncryptionKey)
   const [showTursoToken, setShowTursoToken] = useState(false)
+  const [showTursoKey, setShowTursoKey] = useState(false)
+  const [copiedKey, setCopiedKey] = useState(false)
   const [showTursoGuide, setShowTursoGuide] = useState(!settings.tursoUrl)
   const [testingTurso, setTestingTurso] = useState(false)
   const [syncingAction, setSyncingAction] = useState<string | null>(null)
@@ -110,6 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setCurrencyDraft(settings.defaultCurrency ?? "")
     setTursoUrlDraft(settings.tursoUrl)
     setTursoTokenDraft(settings.tursoAuthToken)
+    setTursoKeyDraft(settings.tursoEncryptionKey)
     setFullNameDraft(settings.profile.fullName ?? "")
     setGenderDraft(settings.profile.gender ?? "")
     setDobDraft(settings.profile.dateOfBirth ?? "")
@@ -192,8 +199,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault()
     const url = tursoUrlDraft.trim()
     const token = tursoTokenDraft.trim()
+    const encKey = tursoKeyDraft.trim()
     if (!url || !token) {
       setTursoResult({ ok: false, text: "Enter both your Turso Database URL and Auth Token." })
+      return
+    }
+    if (encKey && encKey.length < 6) {
+      setTursoResult({
+        ok: false,
+        text: "Secret Encryption Key must be at least 6 characters (or leave empty for non-E2EE mode).",
+      })
       return
     }
     setTestingTurso(true)
@@ -209,20 +224,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     updateSettings({
       tursoUrl: url,
       tursoAuthToken: token,
+      tursoEncryptionKey: encKey,
     })
 
     try {
       const syncRes = await engine.syncWithCloud("auto")
       await onDatabaseRestored()
+      const scrubbedNote =
+        syncRes.scrubbedTables && syncRes.scrubbedTables.length > 0
+          ? ` Scrubbed ${syncRes.scrubbedTables.length} plaintext table(s) from Turso.`
+          : ""
+      const encPrefix = syncRes.encrypted ? "[E2EE AES-256-GCM] " : ""
       const actionMsg =
         syncRes.action === "pushed"
-          ? "Connected & uploaded your existing local data to Turso!"
+          ? `${encPrefix}Connected & uploaded your data to Turso!${scrubbedNote}`
           : syncRes.action === "pulled"
-            ? "Connected & restored your cloud ledger from Turso!"
-            : "Connected & already up to date with Turso."
+            ? `${encPrefix}Connected & decrypted/restored your cloud ledger from Turso!`
+            : `${encPrefix}Connected & already up to date with Turso.`
       setTursoResult({
         ok: true,
-        text: `${actionMsg} (SQLite ${test.sqliteVersion}, rev #${syncRes.revision ?? 0})`,
+        text: `${actionMsg} (rev #${syncRes.revision ?? 0})`,
       })
       setShowTursoGuide(false)
     } catch (err) {
@@ -232,6 +253,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       })
     } finally {
       setTestingTurso(false)
+    }
+  }
+
+  const handleGenerateKey = () => {
+    const key = generateStrongVaultKey()
+    setTursoKeyDraft(key)
+    setShowTursoKey(true)
+  }
+
+  const handleCopyKey = () => {
+    if (!tursoKeyDraft.trim()) return
+    try {
+      void navigator.clipboard.writeText(tursoKeyDraft.trim())
+      setCopiedKey(true)
+      setTimeout(() => setCopiedKey(false), 2000)
+    } catch {
+      // ignore
     }
   }
 
@@ -264,6 +302,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     updateSettings({
       tursoUrl: "",
       tursoAuthToken: "",
+      tursoEncryptionKey: "",
       tursoLastSyncedAt: null,
     })
     setTursoResult(null)
@@ -429,7 +468,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ? "SYNCING..."
                   : cloudStatus.state === "error"
                     ? "SYNC ERROR"
-                    : `SYNCED${cloudStatus.revision !== null ? ` · REV #${cloudStatus.revision}` : ""}`
+                    : `${cloudStatus.encrypted ? "E2EE AES-256 · " : ""}SYNCED${
+                        cloudStatus.revision !== null ? ` · REV #${cloudStatus.revision}` : ""
+                      }`
               : "NOT CONFIGURED (LOCAL ONLY)"}
           </span>
         </div>
@@ -490,6 +531,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {/* Client-Side Zero-Knowledge E2EE Key */}
+        <div className="p-3.5 border border-neutral-950 bg-neutral-50/70 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="turso-e2ee-key"
+              className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-900 font-bold"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#0052ff]" />
+              <span>Secret Encryption Key (Zero-Knowledge E2EE)</span>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleGenerateKey}
+                className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
+                title="Generate a strong random vault key"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>GENERATE</span>
+              </button>
+              {tursoKeyDraft.trim() && (
+                <button
+                  type="button"
+                  onClick={handleCopyKey}
+                  className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
+                >
+                  {copiedKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey ? "COPIED" : "COPY"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="relative">
+            <input
+              id="turso-e2ee-key"
+              type={showTursoKey ? "text" : "password"}
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              value={tursoKeyDraft}
+              onChange={(e) => setTursoKeyDraft(e.target.value)}
+              placeholder="Enter or generate your secret passphrase (put the exact same key on iPhone & Mac)"
+              className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowTursoKey((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
+              aria-label={showTursoKey ? "Hide encryption key" : "Show encryption key"}
+            >
+              {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          <p className="text-[11px] text-neutral-600 leading-relaxed">
+            When set, Trace encrypts your entire database, profile, and chat locally using <strong>AES-256-GCM (PBKDF2 250k)</strong> before sending it to Turso as a single unreadable blob (<code className="font-departure">_trace_vault</code>) and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
+            <strong className="text-neutral-900">
+              Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
+            </strong>
+          </p>
+        </div>
+
         <p className="text-xs text-neutral-500 flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           <span>
@@ -521,7 +625,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ) : (
               <Cloud className="w-3.5 h-3.5" />
             )}
-            <span>{cloudStatus.enabled ? "SAVE & SYNC" : "CONNECT & SYNC"}</span>
+            <span>
+              {tursoKeyDraft.trim()
+                ? cloudStatus.encrypted
+                  ? "SAVE & E2EE SYNC"
+                  : "ENABLE E2EE & SCRUB CLOUD"
+                : cloudStatus.enabled
+                  ? "SAVE & SYNC"
+                  : "CONNECT & SYNC"}
+            </span>
           </GlyphButton>
 
           {cloudStatus.enabled && (
@@ -658,7 +770,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {testingConn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "TEST"}
             </GlyphButton>
           </div>
-          <p className="text-xs text-neutral-500 flex items-center gap-1.5">
+          {/* Client-Side Zero-Knowledge E2EE Key */}
+        <div className="p-3.5 border border-neutral-950 bg-neutral-50/70 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="turso-e2ee-key"
+              className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-900 font-bold"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#0052ff]" />
+              <span>Secret Encryption Key (Zero-Knowledge E2EE)</span>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleGenerateKey}
+                className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
+                title="Generate a strong random vault key"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>GENERATE</span>
+              </button>
+              {tursoKeyDraft.trim() && (
+                <button
+                  type="button"
+                  onClick={handleCopyKey}
+                  className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
+                >
+                  {copiedKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey ? "COPIED" : "COPY"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="relative">
+            <input
+              id="turso-e2ee-key"
+              type={showTursoKey ? "text" : "password"}
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              value={tursoKeyDraft}
+              onChange={(e) => setTursoKeyDraft(e.target.value)}
+              placeholder="Enter or generate your secret passphrase (put the exact same key on iPhone & Mac)"
+              className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowTursoKey((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
+              aria-label={showTursoKey ? "Hide encryption key" : "Show encryption key"}
+            >
+              {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          <p className="text-[11px] text-neutral-600 leading-relaxed">
+            When set, Trace encrypts your entire database, profile, and chat locally using <strong>AES-256-GCM (PBKDF2 250k)</strong> before sending it to Turso as a single unreadable blob (<code className="font-departure">_trace_vault</code>) and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
+            <strong className="text-neutral-900">
+              Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
+            </strong>
+          </p>
+        </div>
+
+        <p className="text-xs text-neutral-500 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>
               Stored exclusively in localStorage on this device and sent only to DeepSeek API. Never exported in backups.

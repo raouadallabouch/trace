@@ -431,7 +431,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               {cloudStatus?.enabled
                 ? readOnlyOffline
                   ? "OFFLINE MIRROR · READ-ONLY"
-                  : "TURSO CLOUD + LOCAL MIRROR"
+                  : cloudStatus.encrypted
+                    ? "E2EE AES-256 CLOUD + LOCAL MIRROR"
+                    : "TURSO CLOUD + LOCAL MIRROR"
                 : "100% OFFLINE · ON-DEVICE SQLITE 3"}
             </p>
             {cloudStatus?.enabled && !readOnlyOffline && onSyncNow && (
