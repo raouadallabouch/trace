@@ -205,33 +205,123 @@ const ToolReceiptCard: React.FC<{
   )
 }
 
-const ReasoningDisclosure: React.FC<{ text: string; isLive?: boolean }> = ({ text, isLive }) => {
+const ThinkingTraceBlock: React.FC<{
+  reasoningText?: string
+  toolReceipts?: ToolExecutionReceipt[]
+  isLive?: boolean
+  liveToolStatus?: string | null
+  onUndo?: (snapshotId: string, receiptId: string) => Promise<void>
+  undoingId?: string | null
+}> = ({
+  reasoningText,
+  toolReceipts = [],
+  isLive = false,
+  liveToolStatus = null,
+  onUndo,
+  undoingId = null,
+}) => {
   const [open, setOpen] = useState(false)
-  if (!text.trim()) return null
+  const hasReasoning = Boolean(reasoningText && reasoningText.trim().length > 0)
+  const hasTools = toolReceipts.length > 0
+
+  if (!hasReasoning && !hasTools && !liveToolStatus) return null
+
+  const writeCount = toolReceipts.filter((r) => r.mutatedDb && r.status === "success" && !r.undone).length
+  const errorCount = toolReceipts.filter((r) => r.status === "error").length
+  const profileUpdated = toolReceipts.some(
+    (r) => r.toolName === "update_user_profile" && r.status === "success"
+  )
 
   return (
     <div className="border border-neutral-200 bg-neutral-50/60">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-neutral-100/70 transition-colors"
       >
-        <span className="inline-flex items-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-neutral-600">
-          <Brain className="w-3 h-3 text-[#0052ff]" />
-          <span>{isLive ? "THINKING..." : "THINKING TRACE"}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <span className="inline-flex items-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-neutral-700">
+            <Brain className="w-3 h-3 text-[#0052ff] shrink-0" />
+            <span>{isLive ? "THINKING..." : "THINKING"}</span>
+          </span>
+
+          {hasTools && (
+            <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500">
+              · {toolReceipts.length} {toolReceipts.length === 1 ? "TOOL" : "TOOLS"}
+            </span>
+          )}
+
+          {writeCount > 0 && (
+            <span className="font-departure text-[10px] uppercase tracking-wider text-emerald-700 inline-flex items-center gap-0.5">
+              <Check className="w-2.5 h-2.5" />
+              {writeCount} WRITTEN
+            </span>
+          )}
+
+          {profileUpdated && (
+            <span className="font-departure text-[10px] uppercase tracking-wider text-[#0052ff] inline-flex items-center gap-0.5">
+              <UserCheck className="w-2.5 h-2.5" />
+              SETTINGS SYNCED
+            </span>
+          )}
+
+          {errorCount > 0 && (
+            <span className="font-departure text-[10px] uppercase tracking-wider text-red-600">
+              · {errorCount} {errorCount === 1 ? "ERROR" : "ERRORS"}
+            </span>
+          )}
+
+          {isLive && liveToolStatus && (
+            <span className="font-departure text-[10px] uppercase tracking-wider text-[#0052ff] inline-flex items-center gap-1">
+              <Terminal className="w-2.5 h-2.5" />
+              {liveToolStatus}
+            </span>
+          )}
+        </div>
+
         {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-neutral-500" />
+          <ChevronDown className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+          <ChevronRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
         )}
       </button>
+
       {open && (
-        <div
-          dir={detectDirection(text)}
-          className="px-3 py-2 border-t border-neutral-200 text-xs text-neutral-600 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto bg-white"
-        >
-          {text}
+        <div className="p-2.5 border-t border-neutral-200 bg-white space-y-3">
+          {hasReasoning && (
+            <div
+              dir={detectDirection(reasoningText!)}
+              className="text-xs text-neutral-600 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto px-1"
+            >
+              {reasoningText}
+            </div>
+          )}
+
+          {hasTools && (
+            <div className={hasReasoning ? "pt-2.5 border-t border-neutral-200 space-y-1.5" : "space-y-1.5"}>
+              {hasReasoning && (
+                <p className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
+                  TOOLS &amp; CALCULATIONS ({toolReceipts.length})
+                </p>
+              )}
+              {toolReceipts.map((rcpt) => (
+                <ToolReceiptCard
+                  key={rcpt.id}
+                  receipt={rcpt}
+                  onUndo={onUndo}
+                  undoingId={undoingId}
+                />
+              ))}
+            </div>
+          )}
+
+          {isLive && liveToolStatus && (
+            <div className="flex items-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-[#0052ff] pt-1">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>{liveToolStatus}</span>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -596,21 +686,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </span>
                   </div>
 
-                  {!isUser && msg.reasoningContent && (
-                    <ReasoningDisclosure text={msg.reasoningContent} />
-                  )}
-
-                  {!isUser && msg.toolReceipts && msg.toolReceipts.length > 0 && (
-                    <div className="space-y-1.5">
-                      {msg.toolReceipts.map((rcpt) => (
-                        <ToolReceiptCard
-                          key={rcpt.id}
-                          receipt={rcpt}
-                          onUndo={handleUndoReceipt}
-                          undoingId={undoingId}
-                        />
-                      ))}
-                    </div>
+                  {!isUser && (msg.reasoningContent || (msg.toolReceipts && msg.toolReceipts.length > 0)) && (
+                    <ThinkingTraceBlock
+                      reasoningText={msg.reasoningContent}
+                      toolReceipts={msg.toolReceipts}
+                      onUndo={handleUndoReceipt}
+                      undoingId={undoingId}
+                    />
                   )}
 
                   {msg.content && <MarkdownContent content={msg.content} />}
@@ -633,22 +715,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <Loader2 className="w-3 h-3 animate-spin" />
                     <span>TRACE ACCOUNTANT</span>
                   </span>
-                  {liveToolStatus && (
-                    <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-600 inline-flex items-center gap-1">
-                      <Terminal className="w-3 h-3 text-[#0052ff]" />
-                      <span>{liveToolStatus}</span>
-                    </span>
-                  )}
                 </div>
 
-                {liveReasoning && <ReasoningDisclosure text={liveReasoning} isLive />}
-
-                {liveReceipts.length > 0 && (
-                  <div className="space-y-1.5">
-                    {liveReceipts.map((rcpt) => (
-                      <ToolReceiptCard key={rcpt.id} receipt={rcpt} undoingId={null} />
-                    ))}
-                  </div>
+                {(liveReasoning || liveReceipts.length > 0 || liveToolStatus) && (
+                  <ThinkingTraceBlock
+                    reasoningText={liveReasoning}
+                    toolReceipts={liveReceipts}
+                    isLive
+                    liveToolStatus={liveToolStatus}
+                  />
                 )}
 
                 {liveContent ? (
