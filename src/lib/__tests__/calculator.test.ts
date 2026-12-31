@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest"
+import {
+  calculateAgeFromDob,
+  estimateDobFromAge,
+  evaluateExpression,
+  exactAdd,
+  exactDiff,
+  runCalculation,
+} from "../calculator"
+
+describe("calculator (decimal.js exact math)", () => {
+  it("eliminates classic IEEE-754 floating-point drift", () => {
+    expect(evaluateExpression("0.1 + 0.2").toFixed()).toBe("0.3")
+    expect(exactAdd(0.1, 0.2)).toBe(0.3)
+    expect(exactDiff(1280.1, 1500.3)).toBe(-220.2)
+  })
+
+  it("handles operator precedence, parentheses, unary negation, and commas", () => {
+    expect(evaluateExpression("(1,250.50 - 340.25) * 2 + -10.50").toFixed()).toBe("1810")
+    expect(evaluateExpression("100 / 3").toDecimalPlaces(2).toNumber()).toBe(33.33)
+  })
+
+  it("rejects division by zero and unsafe characters / injection attempts", () => {
+    expect(() => evaluateExpression("100 / 0")).toThrow(/division by zero/i)
+    expect(() => evaluateExpression("process.exit(1)")).toThrow(/unsupported character/i)
+    expect(() => evaluateExpression("1 + alert(1)")).toThrow(/unsupported character/i)
+  })
+
+  it("computes balance discrepancy diffs accurately", () => {
+    const dec = runCalculation({
+      operation: "diff",
+      recorded_balance: 1500,
+      reported_balance: 1280.45,
+    })
+    expect(dec.rounded).toBe(-219.55)
+    expect(dec.details.direction).toBe("decrease")
+    expect(dec.details.absolute_difference).toBe(219.55)
+
+    const inc = runCalculation({
+      operation: "diff",
+      recorded_balance: 400,
+      reported_balance: 650.25,
+    })
+    expect(inc.rounded).toBe(250.25)
+    expect(inc.details.direction).toBe("increase")
+  })
+
+  it("computes sum, average, percent, and age-to-DOB estimation", () => {
+    expect(runCalculation({ operation: "sum", values: [12.34, 56.78, 0.88] }).rounded).toBe(70)
+    expect(runCalculation({ operation: "average", values: [10, 20, 30] }).rounded).toBe(20)
+    expect(runCalculation({ operation: "percent", part: 45, whole: 180 }).rounded).toBe(25)
+
+    const ref = new Date("2026-12-31T12:00:00Z")
+    expect(estimateDobFromAge(21, ref)).toBe("2005-01-01")
+    expect(calculateAgeFromDob("2005-05-15", ref)).toBe(21)
+    expect(calculateAgeFromDob("2005-12-31", ref)).toBe(21)
+  })
+})

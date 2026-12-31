@@ -1,0 +1,204 @@
+import type { AppSettings, GenderOption, UserProfile } from "@/types"
+import { normalizeCurrencyCode } from "./rtl"
+
+const STORAGE_KEY = "trace_settings_v1"
+
+export const DEFAULT_API_BASE_URL = "https://api.deepseek.com"
+export const DEFAULT_MODEL_ID = "deepseek-flash"
+
+export function createDefaultSettings(): AppSettings {
+  return {
+    apiKey: "",
+    apiBaseUrl: DEFAULT_API_BASE_URL,
+    model: DEFAULT_MODEL_ID,
+    thinkingEnabled: true,
+    defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
+    profile: {
+      fullName: null,
+      gender: null,
+      dateOfBirth: null,
+      dobIsEstimated: false,
+    },
+  }
+}
+
+export function validateGender(value: unknown): GenderOption {
+  if (value === null || value === undefined || value === "") return null
+  if (typeof value !== "string") {
+    throw new Error('Gender must be strictly "Male", "Female", or null')
+  }
+  const normalized = value.trim().toLowerCase()
+  if (normalized === "male" || normalized === "m" || normalized === "ذكر") return "Male"
+  if (normalized === "female" || normalized === "f" || normalized === "أنثى") return "Female"
+  throw new Error('Gender must be strictly "Male", "Female", or null')
+}
+
+export function validateDateOfBirth(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null
+  if (typeof value !== "string") {
+    throw new Error("Date of birth must be an ISO YYYY-MM-DD string or null")
+  }
+  const trimmed = value.trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (!match) {
+    throw new Error("Date of birth must be formatted as YYYY-MM-DD")
+  }
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new Error("Date of birth is out of valid calendar range")
+  }
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    throw new Error(`Invalid calendar date: ${trimmed}`)
+  }
+  return trimmed
+}
+
+export function validateCurrencyOrNull(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null
+  if (typeof value !== "string") {
+    throw new Error("Currency must be a currency code string (e.g. MAD, USD, EUR) or null")
+  }
+  const code = normalizeCurrencyCode(value)
+  if (!/^[A-Z]{3,5}$/.test(code)) {
+    throw new Error(`Invalid currency code "${value}". Use a 3-letter ISO code like MAD, USD, EUR.`)
+  }
+  return code
+}
+
+// Memory fallback when running in Node/Vitest without window.localStorage
+let memoryStore: string | null = null
+
+function readRaw(): string | null {
+  if (typeof window !== "undefined" && window.localStorage) {
+    return window.localStorage.getItem(STORAGE_KEY)
+  }
+  return memoryStore
+}
+
+function writeRaw(raw: string): void {
+  if (typeof window !== "undefined" && window.localStorage) {
+    window.localStorage.setItem(STORAGE_KEY, raw)
+  } else {
+    memoryStore = raw
+  }
+}
+
+type SettingsListener = (settings: AppSettings) => void
+const listeners = new Set<SettingsListener>()
+
+export function subscribeSettings(listener: SettingsListener): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function notify(settings: AppSettings): void {
+  for (const fn of listeners) {
+    try {
+      fn(settings)
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function loadSettings(): AppSettings {
+  const defaults = createDefaultSettings()
+  const raw = readRaw()
+  if (!raw) return defaults
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<AppSettings> & { profile?: Partial<UserProfile> }
+    let gender: GenderOption = null
+    try {
+      gender = validateGender(parsed.profile?.gender)
+    } catch {
+      gender = null
+    }
+
+    let dateOfBirth: string | null = null
+    try {
+      dateOfBirth = validateDateOfBirth(parsed.profile?.dateOfBirth)
+    } catch {
+      dateOfBirth = null
+    }
+
+    let defaultCurrency: string | null = null
+    try {
+      defaultCurrency = validateCurrencyOrNull(parsed.defaultCurrency)
+    } catch {
+      defaultCurrency = null
+    }
+
+    return {
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+      apiBaseUrl:
+        typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
+          ? parsed.apiBaseUrl.trim().replace(/\/+$/, "")
+          : DEFAULT_API_BASE_URL,
+      model:
+        typeof parsed.model === "string" && parsed.model.trim()
+          ? parsed.model.trim()
+          : DEFAULT_MODEL_ID,
+      thinkingEnabled: typeof parsed.thinkingEnabled === "boolean" ? parsed.thinkingEnabled : true,
+      defaultCurrency,
+      profile: {
+        fullName:
+          typeof parsed.profile?.fullName === "string" && parsed.profile.fullName.trim()
+            ? parsed.profile.fullName.trim()
+            : null,
+        gender,
+        dateOfBirth,
+        dobIsEstimated: Boolean(parsed.profile?.dobIsEstimated && dateOfBirth),
+      },
+    }
+  } catch {
+    return defaults
+  }
+}
+
+export function saveSettings(next: AppSettings): AppSettings {
+  const sanitized: AppSettings = {
+    apiKey: next.apiKey.trim(),
+    apiBaseUrl: (next.apiBaseUrl.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, ""),
+    model: next.model.trim() || DEFAULT_MODEL_ID,
+    thinkingEnabled: Boolean(next.thinkingEnabled),
+    defaultCurrency: validateCurrencyOrNull(next.defaultCurrency),
+    profile: {
+      fullName: next.profile.fullName?.trim() || null,
+      gender: validateGender(next.profile.gender),
+      dateOfBirth: validateDateOfBirth(next.profile.dateOfBirth),
+      dobIsEstimated: Boolean(next.profile.dobIsEstimated && next.profile.dateOfBirth),
+    },
+  }
+  writeRaw(JSON.stringify(sanitized))
+  notify(sanitized)
+  return sanitized
+}
+
+export function updateSettings(partial: Partial<Omit<AppSettings, "profile">> & { profile?: Partial<UserProfile> }): AppSettings {
+  const current = loadSettings()
+  const merged: AppSettings = {
+    ...current,
+    ...partial,
+    profile: {
+      ...current.profile,
+      ...(partial.profile ?? {}),
+    },
+  }
+  return saveSettings(merged)
+}
+
+export function resetSettingsForTests(): void {
+  memoryStore = null
+  if (typeof window !== "undefined" && window.localStorage) {
+    window.localStorage.removeItem(STORAGE_KEY)
+  }
+  notify(createDefaultSettings())
+}

@@ -1,0 +1,452 @@
+import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { buildAccountantSystemPrompt } from "./systemPrompt"
+import { executeToolCall, TRACE_TOOLS } from "./tools"
+import type {
+  AppSettings,
+  ChatMessage,
+  DeepSeekApiMessage,
+  DeepSeekToolCall,
+  ToolExecutionReceipt,
+} from "@/types"
+
+const MAX_TOOL_ROUNDS = 12
+const MAX_HISTORY_MESSAGES = 24
+
+export interface StreamCallbacks {
+  onContentDelta?: (fullContent: string) => void
+  onReasoningDelta?: (fullReasoning: string) => void
+  onToolStart?: (toolName: string) => void
+  onToolReceipt?: (receipt: ToolExecutionReceipt) => void
+}
+
+export interface RunAgentTurnResult {
+  content: string
+  reasoningContent: string
+  toolReceipts: ToolExecutionReceipt[]
+  apiTurnMessages: DeepSeekApiMessage[]
+}
+
+export interface DeepSeekConnectionResult {
+  ok: boolean
+  models: string[]
+  hasFlashModel: boolean
+  error?: string
+}
+
+export async function testDeepSeekConnection(
+  apiKey: string,
+  apiBaseUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<DeepSeekConnectionResult> {
+  const key = apiKey.trim()
+  if (!key) {
+    return { ok: false, models: [], hasFlashModel: false, error: "API key is empty." }
+  }
+  const base = apiBaseUrl.trim().replace(/\/+$/, "")
+
+  try {
+    const res = await fetchImpl(`${base}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${key}`,
+      },
+    })
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}))
+      const msg =
+        (errBody as { error?: { message?: string } })?.error?.message ||
+        `HTTP ${res.status} ${res.statusText}`
+      return { ok: false, models: [], hasFlashModel: false, error: msg }
+    }
+
+    const data = (await res.json()) as { data?: Array<{ id: string }> }
+    const models = Array.isArray(data.data) ? data.data.map((m) => m.id) : []
+    return {
+      ok: true,
+      models,
+      hasFlashModel: models.includes("deepseek-flash"),
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      hasFlashModel: false,
+      error: err instanceof Error ? err.message : "Network error reaching DeepSeek API.",
+    }
+  }
+}
+
+interface ParsedCompletion {
+  content: string
+  reasoningContent: string
+  toolCalls: DeepSeekToolCall[]
+  finishReason: string | null
+}
+
+async function readCompletionResponse(
+  res: Response,
+  callbacks: {
+    onContentChunk?: (chunk: string) => void
+    onReasoningChunk?: (chunk: string) => void
+  }
+): Promise<ParsedCompletion> {
+  const contentType = res.headers.get("content-type") ?? ""
+
+  // Non-streaming JSON fallback
+  if (contentType.includes("application/json")) {
+    const json = (await res.json()) as {
+      choices?: Array<{
+        finish_reason?: string | null
+        message?: {
+          content?: string | null
+          reasoning_content?: string | null
+          tool_calls?: DeepSeekToolCall[]
+        }
+      }>
+    }
+    const choice = json.choices?.[0]
+    const content = choice?.message?.content ?? ""
+    const reasoningContent = choice?.message?.reasoning_content ?? ""
+    if (reasoningContent) callbacks.onReasoningChunk?.(reasoningContent)
+    if (content) callbacks.onContentChunk?.(content)
+    return {
+      content,
+      reasoningContent,
+      toolCalls: choice?.message?.tool_calls ?? [],
+      finishReason: choice?.finish_reason ?? null,
+    }
+  }
+
+  // Standard OpenAI / DeepSeek SSE streaming
+  if (!res.body) {
+    throw new Error("Empty response body from DeepSeek API.")
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder("utf-8")
+  let buffer = ""
+  let content = ""
+  let reasoningContent = ""
+  let finishReason: string | null = null
+
+  const toolCallsByIndex = new Map<
+    number,
+    { id: string; type: "function"; function: { name: string; arguments: string } }
+  >()
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim()
+    if (!line || !line.startsWith("data:")) return
+    const payload = line.slice(5).trim()
+    if (!payload || payload === "[DONE]") return
+
+    let parsed: {
+      choices?: Array<{
+        finish_reason?: string | null
+        delta?: {
+          content?: string | null
+          reasoning_content?: string | null
+          tool_calls?: Array<{
+            index?: number
+            id?: string
+            type?: "function"
+            function?: {
+              name?: string
+              arguments?: string
+            }
+          }>
+        }
+      }>
+    }
+
+    try {
+      parsed = JSON.parse(payload)
+    } catch {
+      return
+    }
+
+    const choice = parsed.choices?.[0]
+    if (!choice) return
+    if (choice.finish_reason) {
+      finishReason = choice.finish_reason
+    }
+
+    const delta = choice.delta
+    if (!delta) return
+
+    if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
+      reasoningContent += delta.reasoning_content
+      callbacks.onReasoningChunk?.(delta.reasoning_content)
+    }
+
+    if (typeof delta.content === "string" && delta.content.length > 0) {
+      content += delta.content
+      callbacks.onContentChunk?.(delta.content)
+    }
+
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = typeof tc.index === "number" ? tc.index : 0
+        const existing = toolCallsByIndex.get(idx) ?? {
+          id: tc.id ?? `call_${idx}`,
+          type: "function" as const,
+          function: { name: "", arguments: "" },
+        }
+        if (tc.id) existing.id = tc.id
+        if (tc.function?.name) existing.function.name += tc.function.name
+        if (tc.function?.arguments) existing.function.arguments += tc.function.arguments
+        toolCallsByIndex.set(idx, existing)
+      }
+    }
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() ?? ""
+    for (const line of lines) {
+      processLine(line)
+    }
+  }
+
+  if (buffer.trim()) {
+    processLine(buffer)
+  }
+
+  const orderedToolCalls = Array.from(toolCallsByIndex.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, tc]) => tc)
+    .filter((tc) => tc.function.name.length > 0)
+
+  return {
+    content,
+    reasoningContent,
+    toolCalls: orderedToolCalls,
+    finishReason,
+  }
+}
+
+/**
+ * Reconstructs API history from stored ChatMessages, preserving exact DeepSeek
+ * assistant reasoning_content & tool_calls blocks across turns.
+ */
+export function buildApiHistory(
+  priorMessages: ChatMessage[],
+  thinkingEnabled: boolean
+): DeepSeekApiMessage[] {
+  const recent = priorMessages.slice(-MAX_HISTORY_MESSAGES)
+  const out: DeepSeekApiMessage[] = []
+
+  for (const msg of recent) {
+    if (msg.error && !msg.content) continue
+    if (msg.role === "user") {
+      out.push({ role: "user", content: msg.content })
+    } else if (msg.role === "assistant") {
+      if (msg.apiTurnMessages && msg.apiTurnMessages.length > 0) {
+        for (const turnMsg of msg.apiTurnMessages) {
+          if (turnMsg.role === "assistant") {
+            const copy: DeepSeekApiMessage = {
+              role: "assistant",
+              content: turnMsg.content,
+              ...(turnMsg.tool_calls ? { tool_calls: turnMsg.tool_calls } : {}),
+            }
+            // Crucial DeepSeek Thinking+Tools rule: always preserve reasoning_content when thinking is enabled
+            if (thinkingEnabled) {
+              copy.reasoning_content = turnMsg.reasoning_content ?? ""
+            }
+            out.push(copy)
+          } else {
+            out.push({ ...turnMsg })
+          }
+        }
+      } else {
+        const assistantMsg: DeepSeekApiMessage = {
+          role: "assistant",
+          content: msg.content,
+        }
+        if (thinkingEnabled) {
+          assistantMsg.reasoning_content = msg.reasoningContent ?? ""
+        }
+        out.push(assistantMsg)
+      }
+    }
+  }
+
+  return out
+}
+
+function classifyApiError(status: number, bodyText: string): string {
+  let detail = ""
+  try {
+    const parsed = JSON.parse(bodyText) as { error?: { message?: string } }
+    detail = parsed.error?.message ?? ""
+  } catch {
+    detail = bodyText.slice(0, 200)
+  }
+
+  if (status === 401) {
+    return `Authentication failed (401). Check your DeepSeek API key in Settings. ${detail}`.trim()
+  }
+  if (status === 402) {
+    return `Insufficient DeepSeek account balance (402). Please top up your DeepSeek API credits. ${detail}`.trim()
+  }
+  if (status === 429) {
+    return `DeepSeek rate limit reached (429). Please wait a moment and try again. ${detail}`.trim()
+  }
+  return `DeepSeek API error (${status}): ${detail || "Request failed"}`
+}
+
+export async function runAccountantTurn(params: {
+  userInput: string
+  priorMessages: ChatMessage[]
+  settings: AppSettings
+  engine: TraceSqliteEngine
+  callbacks?: StreamCallbacks
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+  now?: Date
+}): Promise<RunAgentTurnResult> {
+  const {
+    userInput,
+    priorMessages,
+    settings,
+    engine,
+    callbacks = {},
+    signal,
+    fetchImpl = fetch,
+    now = new Date(),
+  } = params
+
+  const apiKey = settings.apiKey.trim()
+  if (!apiKey) {
+    throw new Error("No DeepSeek API key configured. Paste your API key in Settings first.")
+  }
+
+  const baseUrl = settings.apiBaseUrl.trim().replace(/\/+$/, "")
+  const thinkingEnabled = settings.thinkingEnabled
+
+  // Refresh dynamic context right before starting the turn
+  const buildSystemMsg = (): DeepSeekApiMessage => ({
+    role: "system",
+    content: buildAccountantSystemPrompt({
+      settings: {
+        ...settings,
+        // Ensure latest profile/currency changes mid-loop are visible if needed
+      },
+      accounts: engine.listAccounts(false),
+      schema: engine.getSchemaInfo(),
+      now,
+    }),
+  })
+
+  const messages: DeepSeekApiMessage[] = [
+    buildSystemMsg(),
+    ...buildApiHistory(priorMessages, thinkingEnabled),
+    { role: "user", content: userInput },
+  ]
+
+  const allReceipts: ToolExecutionReceipt[] = []
+  const turnMessages: DeepSeekApiMessage[] = []
+  let combinedReasoning = ""
+  let finalContent = ""
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const requestBody: Record<string, unknown> = {
+      model: settings.model || "deepseek-flash",
+      messages,
+      tools: TRACE_TOOLS,
+      tool_choice: "auto",
+      stream: true,
+      thinking: { type: thinkingEnabled ? "enabled" : "disabled" },
+    }
+
+    const res = await fetchImpl(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(requestBody),
+      signal,
+    })
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "")
+      throw new Error(classifyApiError(res.status, errText))
+    }
+
+    let roundContent = ""
+    let roundReasoning = ""
+
+    const completion = await readCompletionResponse(res, {
+      onReasoningChunk: (chunk) => {
+        roundReasoning += chunk
+        const preview = combinedReasoning
+          ? `${combinedReasoning}\n\n${roundReasoning}`
+          : roundReasoning
+        callbacks.onReasoningDelta?.(preview)
+      },
+      onContentChunk: (chunk) => {
+        roundContent += chunk
+        callbacks.onContentDelta?.(roundContent)
+      },
+    })
+
+    if (completion.reasoningContent) {
+      combinedReasoning = combinedReasoning
+        ? `${combinedReasoning}\n\n${completion.reasoningContent}`
+        : completion.reasoningContent
+    }
+
+    const assistantMsg: DeepSeekApiMessage = {
+      role: "assistant",
+      content: completion.content || null,
+      ...(completion.toolCalls.length > 0 ? { tool_calls: completion.toolCalls } : {}),
+    }
+    // Preserve reasoning_content verbatim on EVERY assistant turn when Thinking is enabled
+    if (thinkingEnabled) {
+      assistantMsg.reasoning_content = completion.reasoningContent
+    }
+
+    messages.push(assistantMsg)
+    turnMessages.push(assistantMsg)
+
+    if (completion.toolCalls.length === 0) {
+      finalContent = completion.content
+      break
+    }
+
+    // Execute every requested tool sequentially so dependent SQL statements stay deterministic
+    for (const tc of completion.toolCalls) {
+      callbacks.onToolStart?.(tc.function.name)
+      const { toolResultJson, receipt } = await executeToolCall(tc, engine, now)
+      allReceipts.push(receipt)
+      callbacks.onToolReceipt?.(receipt)
+
+      const toolMsg: DeepSeekApiMessage = {
+        role: "tool",
+        tool_call_id: tc.id,
+        content: toolResultJson,
+      }
+      messages.push(toolMsg)
+      turnMessages.push(toolMsg)
+    }
+
+    // Safety fallback if the model kept calling tools up to the cap
+    if (round === MAX_TOOL_ROUNDS - 1 && !finalContent) {
+      finalContent =
+        completion.content ||
+        "Completed the requested database steps (reached tool-call step limit for a single turn)."
+    }
+  }
+
+  return {
+    content: finalContent,
+    reasoningContent: combinedReasoning,
+    toolReceipts: allReceipts,
+    apiTurnMessages: turnMessages,
+  }
+}

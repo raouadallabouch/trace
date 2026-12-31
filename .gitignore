@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dev-dist/
+
+# Environment & secrets — NEVER commit keys or personal data
+.env
+.env.*
+!.env.example
+
+# Local database backups or exports — NEVER commit personal financial data
+*.sqlite
+*.sqlite3
+*.db
+*-backup*.json
+trace-backup*.json
+
+# Generated WASM binary copied from node_modules/sql.js on postinstall/build
+public/wasm/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+coverage/

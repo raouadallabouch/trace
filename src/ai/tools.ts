@@ -1,0 +1,642 @@
+import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { runCalculation, type CalculateToolInput } from "@/lib/calculator"
+import { normalizeCurrencyCode } from "@/lib/rtl"
+import {
+  loadSettings,
+  updateSettings,
+  validateCurrencyOrNull,
+  validateDateOfBirth,
+  validateGender,
+} from "@/lib/storage"
+import type { DeepSeekToolCall, ToolExecutionReceipt } from "@/types"
+
+export interface OpenAiToolDefinition {
+  type: "function"
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+}
+
+export const TRACE_TOOLS: OpenAiToolDefinition[] = [
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description:
+        "Exact high-precision decimal calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, or estimating birth year/DOB from an age.",
+      parameters: {
+        type: "object",
+        properties: {
+          operation: {
+            type: "string",
+            enum: ["evaluate", "diff", "sum", "average", "percent", "age_to_dob"],
+            description:
+              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', or 'age_to_dob'.",
+          },
+          expression: {
+            type: "string",
+            description: "Arithmetic expression for operation='evaluate', e.g. '(1250.50 - 340.25) / 2'.",
+          },
+          recorded_balance: {
+            type: "number",
+            description: "Current balance recorded in SQLite (for operation='diff').",
+          },
+          reported_balance: {
+            type: "number",
+            description: "New balance reported by the user (for operation='diff').",
+          },
+          values: {
+            type: "array",
+            items: { type: "number" },
+            description: "List of numbers for operation='sum' or 'average'.",
+          },
+          part: {
+            type: "number",
+            description: "Numerator for operation='percent'.",
+          },
+          whole: {
+            type: "number",
+            description: "Denominator for operation='percent'.",
+          },
+          age: {
+            type: "number",
+            description: "User-stated age in years for operation='age_to_dob'.",
+          },
+          decimals: {
+            type: "integer",
+            description: "Decimal places for rounded output (default 2).",
+          },
+        },
+        required: ["operation"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_database_schema",
+      description:
+        "Inspect all tables, columns, foreign keys, CREATE TABLE SQL, and row counts in the local SQLite database.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "query_sql",
+      description:
+        "Execute a single read-only SQLite query (SELECT, WITH, PRAGMA, EXPLAIN) to inspect accounts, transactions, custom tables, or compute exact SQL aggregations.",
+      parameters: {
+        type: "object",
+        properties: {
+          sql: {
+            type: "string",
+            description: "Read-only SQL query string.",
+          },
+          params: {
+            type: "array",
+            items: { type: ["string", "number", "null"] },
+            description: "Optional positional parameter bindings for '?' placeholders.",
+          },
+        },
+        required: ["sql"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_account",
+      description:
+        "Create a new financial account (cash, checking, savings, passbook, credit, investment, wallet, etc.). If initial_balance is non-zero, atomically records an opening_balance transaction with an audit note. NEVER guess currency if Default Currency is unset and user has not specified one.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: {
+            type: "string",
+            description: "Clear account name, e.g. 'Main Cash' or 'Bank Passbook Savings'.",
+          },
+          institution: {
+            type: "string",
+            description: "Bank or institution name if applicable, e.g. 'National Bank' or 'Local Savings Bank'.",
+          },
+          account_type: {
+            type: "string",
+            enum: ["checking", "savings", "passbook", "cash", "credit", "investment", "wallet", "other"],
+            description: "Account category.",
+          },
+          currency: {
+            type: "string",
+            description: "Explicit ISO currency code, e.g. 'MAD', 'USD', 'EUR'. Never guess if unknown.",
+          },
+          initial_balance: {
+            type: "number",
+            description: "Opening balance amount (default 0).",
+          },
+          notes: {
+            type: "string",
+            description: "Optional clean notes about account details.",
+          },
+          reason: {
+            type: "string",
+            description:
+              "Required paraphrased accountant audit note explaining account creation/opening balance. Never copy raw chat verbatim.",
+          },
+        },
+        required: ["name", "account_type", "currency", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "record_transaction",
+      description:
+        "Atomically record an income, expense, opening_balance, or reconciliation_adjustment transaction and update the account balance. For 'reconciliation_adjustment', you MUST first question the user about any discrepancy and ONLY set user_confirmed_unexplained=true after explicit confirmation.",
+      parameters: {
+        type: "object",
+        properties: {
+          account_id: {
+            type: "string",
+            description: "Exact account id from the accounts table.",
+          },
+          type: {
+            type: "string",
+            enum: ["income", "expense", "opening_balance", "reconciliation_adjustment"],
+            description: "Transaction classification.",
+          },
+          amount: {
+            type: "number",
+            description:
+              "For income/expense: positive amount (sign is applied automatically). For reconciliation_adjustment or opening_balance: signed delta (+ for increase, - for decrease).",
+          },
+          category: {
+            type: "string",
+            description: "Normalized accounting category, e.g. 'Groceries', 'Transport', 'Bank Fee', 'Salary', 'Reconciliation'.",
+          },
+          merchant_or_party: {
+            type: "string",
+            description: "Merchant, bank, person, or counterparty if known.",
+          },
+          reason: {
+            type: "string",
+            description:
+              "Required concise paraphrased accountant audit note describing the transaction. Never paste raw chat verbatim.",
+          },
+          occurred_at: {
+            type: "string",
+            description: "Optional ISO 8601 date/timestamp when transaction occurred (defaults to current time).",
+          },
+          user_confirmed_unexplained: {
+            type: "boolean",
+            description:
+              "MUST be true ONLY when type='reconciliation_adjustment' AND the user has already been questioned and explicitly confirmed the discrepancy is unexplained.",
+          },
+        },
+        required: ["account_id", "type", "amount", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "record_transfer",
+      description:
+        "Atomically transfer money between two accounts, logging linked transfer_out and transfer_in entries and updating both balances.",
+      parameters: {
+        type: "object",
+        properties: {
+          from_account_id: {
+            type: "string",
+            description: "Source account id.",
+          },
+          to_account_id: {
+            type: "string",
+            description: "Destination account id.",
+          },
+          amount: {
+            type: "number",
+            description: "Positive amount debited from source account (in source currency).",
+          },
+          destination_amount: {
+            type: "number",
+            description: "Required only for cross-currency transfers: positive amount credited to destination account.",
+          },
+          reason: {
+            type: "string",
+            description: "Required paraphrased accountant audit note for the transfer.",
+          },
+          occurred_at: {
+            type: "string",
+            description: "Optional ISO 8601 date/timestamp.",
+          },
+        },
+        required: ["from_account_id", "to_account_id", "amount", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "execute_sql_write",
+      description:
+        "Execute full SQLite DDL or DML (CREATE TABLE, ALTER TABLE, CREATE INDEX, INSERT, UPDATE, DELETE) for creating custom tables, altering schema, updating account metadata/notes, or managing custom records. Every call captures a pre-write Undo snapshot and logs to audit_log. Do NOT use this to directly overwrite accounts.balance — use record_transaction or record_transfer instead.",
+      parameters: {
+        type: "object",
+        properties: {
+          sql: {
+            type: "string",
+            description: "SQLite DDL or DML statement to execute inside a transaction.",
+          },
+          params: {
+            type: "array",
+            items: { type: ["string", "number", "null"] },
+            description: "Optional positional parameter bindings.",
+          },
+          summary: {
+            type: "string",
+            description: "Short human-readable summary of the database change.",
+          },
+          reason: {
+            type: "string",
+            description: "Required paraphrased accountant audit note explaining why this schema or data change was made.",
+          },
+        },
+        required: ["sql", "summary", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_user_profile",
+      description:
+        "Update local on-device Settings fields directly: user's Full Name, Gender (strictly 'Male', 'Female', or null), Date of Birth (YYYY-MM-DD, with dob_is_estimated=true if derived from stated age), and Default Currency (ONLY after the user explicitly confirms they want that currency saved as their default!).",
+      parameters: {
+        type: "object",
+        properties: {
+          full_name: {
+            type: ["string", "null"],
+            description: "User's full name (omit to leave unchanged, null to clear).",
+          },
+          gender: {
+            type: ["string", "null"],
+            enum: ["Male", "Female", null],
+            description: "Strictly 'Male', 'Female', or null (omit to leave unchanged).",
+          },
+          date_of_birth: {
+            type: ["string", "null"],
+            description: "ISO YYYY-MM-DD date of birth (omit to leave unchanged, null to clear).",
+          },
+          dob_is_estimated: {
+            type: "boolean",
+            description: "Set true when date_of_birth was estimated from a stated age rather than an exact birthday.",
+          },
+          default_currency: {
+            type: ["string", "null"],
+            description:
+              "ISO currency code (e.g. 'MAD', 'USD', 'EUR'). ONLY provide this field AFTER the user explicitly confirms they want it saved as their default currency in Settings.",
+          },
+        },
+      },
+    },
+  },
+]
+
+function makeReceiptId(): string {
+  return `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+}
+
+export async function executeToolCall(
+  toolCall: DeepSeekToolCall,
+  engine: TraceSqliteEngine,
+  referenceDate: Date = new Date()
+): Promise<{
+  toolResultJson: string
+  receipt: ToolExecutionReceipt
+}> {
+  const toolName = toolCall.function.name
+  let args: Record<string, unknown> = {}
+
+  try {
+    args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
+  } catch (err) {
+    const message = `Invalid JSON arguments for ${toolName}: ${(err as Error).message}`
+    return {
+      toolResultJson: JSON.stringify({ ok: false, error: message }),
+      receipt: {
+        id: makeReceiptId(),
+        toolName,
+        status: "error",
+        mutatedDb: false,
+        summary: `Failed to parse arguments for ${toolName}`,
+        errorMessage: message,
+      },
+    }
+  }
+
+  try {
+    switch (toolName) {
+      case "calculate": {
+        const result = runCalculation(args as unknown as CalculateToolInput, referenceDate)
+        return {
+          toolResultJson: JSON.stringify({ ok: true, ...result }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary: `Calculated (${result.operation}) = ${result.exactString}`,
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "get_database_schema": {
+        const tables = engine.getSchemaInfo()
+        return {
+          toolResultJson: JSON.stringify({ ok: true, tables }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary: `Inspected SQLite schema (${tables.length} tables)`,
+          },
+        }
+      }
+
+      case "query_sql": {
+        const sql = String(args.sql ?? "")
+        const params = Array.isArray(args.params)
+          ? (args.params as Array<string | number | null>)
+          : []
+        const result = engine.queryReadOnly(sql, params)
+        return {
+          toolResultJson: JSON.stringify({ ok: true, ...result }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary: `Queried database (${result.rowCount} row${result.rowCount === 1 ? "" : "s"})`,
+            sql,
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "create_account": {
+        const res = await engine.createAccount({
+          name: String(args.name ?? ""),
+          institution: typeof args.institution === "string" ? args.institution : null,
+          account_type: typeof args.account_type === "string" ? args.account_type : "checking",
+          currency: normalizeCurrencyCode(String(args.currency ?? "")),
+          initial_balance: typeof args.initial_balance === "number" ? args.initial_balance : 0,
+          notes: typeof args.notes === "string" ? args.notes : null,
+          reason: String(args.reason ?? ""),
+          actor: "ai",
+          toolName: "create_account",
+        })
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            account: res.account,
+            opening_transaction: res.openingTransaction,
+            batch_id: res.batchId,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary: `Created account "${res.account.name}" (${res.account.balance.toFixed(2)} ${res.account.currency})`,
+            reason: String(args.reason ?? ""),
+            snapshotId: res.snapshotId,
+            affectedTables: res.openingTransaction ? ["accounts", "transactions"] : ["accounts"],
+            balanceChange: {
+              accountName: res.account.name,
+              currency: res.account.currency,
+              before: 0,
+              after: res.account.balance,
+              delta: res.account.balance,
+            },
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "record_transaction": {
+        const res = await engine.recordTransaction({
+          account_id: String(args.account_id ?? ""),
+          type: args.type as "income" | "expense" | "opening_balance" | "reconciliation_adjustment",
+          amount: Number(args.amount),
+          category: typeof args.category === "string" ? args.category : null,
+          merchant_or_party: typeof args.merchant_or_party === "string" ? args.merchant_or_party : null,
+          reason: String(args.reason ?? ""),
+          occurred_at: typeof args.occurred_at === "string" ? args.occurred_at : undefined,
+          user_confirmed_unexplained: args.user_confirmed_unexplained === true,
+          actor: "ai",
+          toolName: "record_transaction",
+        })
+
+        const sign = res.delta >= 0 ? `+${res.delta.toFixed(2)}` : res.delta.toFixed(2)
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            transaction: res.transaction,
+            account: res.account,
+            balance_before: res.balanceBefore,
+            balance_after: res.balanceAfter,
+            delta: res.delta,
+            batch_id: res.batchId,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary: `${res.transaction.type.replace(/_/g, " ")}: ${sign} ${res.account.currency} on "${res.account.name}"`,
+            reason: res.transaction.reason,
+            snapshotId: res.snapshotId,
+            affectedTables: ["transactions", "accounts"],
+            balanceChange: {
+              accountName: res.account.name,
+              currency: res.account.currency,
+              before: res.balanceBefore,
+              after: res.balanceAfter,
+              delta: res.delta,
+            },
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "record_transfer": {
+        const res = await engine.recordTransfer({
+          from_account_id: String(args.from_account_id ?? ""),
+          to_account_id: String(args.to_account_id ?? ""),
+          amount: Number(args.amount),
+          destination_amount:
+            typeof args.destination_amount === "number" ? args.destination_amount : undefined,
+          reason: String(args.reason ?? ""),
+          occurred_at: typeof args.occurred_at === "string" ? args.occurred_at : undefined,
+          actor: "ai",
+          toolName: "record_transfer",
+        })
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            from_account: res.fromAccount,
+            to_account: res.toAccount,
+            out_transaction: res.outTransaction,
+            in_transaction: res.inTransaction,
+            batch_id: res.batchId,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary: `Transferred ${Math.abs(res.outTransaction.amount).toFixed(2)} ${res.fromAccount.currency} from "${res.fromAccount.name}" to "${res.toAccount.name}"`,
+            reason: res.outTransaction.reason,
+            snapshotId: res.snapshotId,
+            affectedTables: ["transactions", "accounts"],
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "execute_sql_write": {
+        const sql = String(args.sql ?? "")
+        const params = Array.isArray(args.params)
+          ? (args.params as Array<string | number | null>)
+          : []
+        const summary = String(args.summary ?? "Executed SQL write")
+        const reason = String(args.reason ?? "")
+        const res = await engine.executeWriteSql({
+          sql,
+          params,
+          summary,
+          reason,
+          actor: "ai",
+          toolName: "execute_sql_write",
+        })
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            rows_modified: res.rowsModified,
+            affected_tables: res.affectedTables,
+            batch_id: res.batchId,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary,
+            reason,
+            sql,
+            snapshotId: res.snapshotId,
+            affectedTables: res.affectedTables,
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "update_user_profile": {
+        const current = loadSettings()
+        const changes: Record<string, unknown> = {}
+        const profilePatch: Partial<typeof current.profile> = {}
+        let currencyPatch: string | null | undefined = undefined
+
+        if ("full_name" in args) {
+          const val =
+            args.full_name === null || args.full_name === ""
+              ? null
+              : String(args.full_name).trim()
+          profilePatch.fullName = val
+          changes.full_name = val
+        }
+
+        if ("gender" in args) {
+          const val = validateGender(args.gender)
+          profilePatch.gender = val
+          changes.gender = val
+        }
+
+        if ("date_of_birth" in args) {
+          const val = validateDateOfBirth(args.date_of_birth)
+          profilePatch.dateOfBirth = val
+          profilePatch.dobIsEstimated =
+            val !== null && typeof args.dob_is_estimated === "boolean"
+              ? args.dob_is_estimated
+              : false
+          changes.date_of_birth = val
+          if (profilePatch.dobIsEstimated) {
+            changes.dob_is_estimated = true
+          }
+        }
+
+        if ("default_currency" in args) {
+          const val = validateCurrencyOrNull(args.default_currency)
+          currencyPatch = val
+          changes.default_currency = val
+        }
+
+        if (Object.keys(changes).length === 0) {
+          throw new Error("No profile or settings fields provided to update_user_profile.")
+        }
+
+        const updated = updateSettings({
+          ...(currencyPatch !== undefined ? { defaultCurrency: currencyPatch } : {}),
+          profile: profilePatch,
+        })
+
+        const summaryParts = Object.entries(changes).map(([k, v]) => `${k}: ${v ?? "cleared"}`)
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            updated_fields: changes,
+            profile: updated.profile,
+            default_currency: updated.defaultCurrency,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary: `Updated local Settings (${summaryParts.join(", ")})`,
+            profileChanges: changes,
+            rawArgs: args,
+          },
+        }
+      }
+
+      default:
+        throw new Error(`Unknown tool "${toolName}"`)
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return {
+      toolResultJson: JSON.stringify({ ok: false, error: message }),
+      receipt: {
+        id: makeReceiptId(),
+        toolName,
+        status: "error",
+        mutatedDb: false,
+        summary: `${toolName} failed`,
+        errorMessage: message,
+        rawArgs: args,
+      },
+    }
+  }
+}
