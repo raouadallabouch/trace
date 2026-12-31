@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { MemoryPersistence } from "@/db/persistence"
 import { TraceSqliteEngine } from "@/db/sqliteEngine"
 import { buildAccountantSystemPrompt } from "../systemPrompt"
-import { executeToolCall } from "../tools"
+import { executeToolCall, TRACE_TOOLS } from "../tools"
 import { runAccountantTurn, testDeepSeekConnection } from "../deepseekClient"
 import { loadSettings, resetSettingsForTests, updateSettings } from "@/lib/storage"
 
@@ -56,11 +56,17 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
 
     expect(prompt).toContain("NOT SET")
     expect(prompt).toContain("NEVER guess or assume")
+    expect(prompt).toContain("EXACT DATE & TIME PRECISION")
     expect(prompt).toContain("STRICT BALANCE DISCREPANCY RULE")
     expect(prompt).toContain("PARAPHRASED AUDIT REASONS")
+
+    // Strictly verify ZERO concrete "e.g." / "Example:" bias in system prompt or tool descriptions
+    expect(prompt).not.toMatch(/\be\.g\.|Example:/i)
+    const toolsText = JSON.stringify(TRACE_TOOLS)
+    expect(toolsText).not.toMatch(/\be\.g\.|Example:/i)
   })
 
-  it("syncs user profile & confirmed default currency directly via update_user_profile while strictly validating Gender", async () => {
+  it("syncs user profile (including partial YYYY birth year without -01-01) & confirmed default currency while strictly validating Gender", async () => {
     const okRes = await executeToolCall(
       {
         id: "call_prof_1",
@@ -70,7 +76,7 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
           arguments: JSON.stringify({
             full_name: "Alex Mercer",
             gender: "Male",
-            date_of_birth: "2005-01-01",
+            date_of_birth: "2007",
             dob_is_estimated: true,
             default_currency: "dh",
           }),
@@ -83,7 +89,7 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     const updated = loadSettings()
     expect(updated.profile.fullName).toBe("Alex Mercer")
     expect(updated.profile.gender).toBe("Male")
-    expect(updated.profile.dateOfBirth).toBe("2005-01-01")
+    expect(updated.profile.dateOfBirth).toBe("2007")
     expect(updated.profile.dobIsEstimated).toBe(true)
     expect(updated.defaultCurrency).toBe("MAD")
 

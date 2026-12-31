@@ -50,12 +50,32 @@ export function validateGender(value: unknown): GenderOption {
 export function validateDateOfBirth(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null
   if (typeof value !== "string") {
-    throw new Error("Date of birth must be an ISO YYYY-MM-DD string or null")
+    throw new Error("Date of birth must be formatted as YYYY, YYYY-MM, YYYY-MM-DD, or null")
   }
   const trimmed = value.trim()
+
+  const yearOnly = /^(\d{4})$/.exec(trimmed)
+  if (yearOnly) {
+    const year = Number(yearOnly[1])
+    if (year < 1900 || year > 2100) {
+      throw new Error("Birth year is out of valid calendar range")
+    }
+    return trimmed
+  }
+
+  const yearMonth = /^(\d{4})-(\d{2})$/.exec(trimmed)
+  if (yearMonth) {
+    const year = Number(yearMonth[1])
+    const month = Number(yearMonth[2])
+    if (year < 1900 || year > 2100 || month < 1 || month > 12) {
+      throw new Error("Birth year-month is out of valid calendar range")
+    }
+    return trimmed
+  }
+
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
   if (!match) {
-    throw new Error("Date of birth must be formatted as YYYY-MM-DD")
+    throw new Error("Date of birth must be formatted as YYYY, YYYY-MM, or YYYY-MM-DD")
   }
   const year = Number(match[1])
   const month = Number(match[2])

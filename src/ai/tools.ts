@@ -25,19 +25,19 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "calculate",
       description:
-        "Exact high-precision decimal calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, or estimating birth year/DOB from an age.",
+        "Exact high-precision decimal calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, or computing a birth year from an age.",
       parameters: {
         type: "object",
         properties: {
           operation: {
             type: "string",
-            enum: ["evaluate", "diff", "sum", "average", "percent", "age_to_dob"],
+            enum: ["evaluate", "diff", "sum", "average", "percent", "age_to_birth_year"],
             description:
-              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', or 'age_to_dob'.",
+              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', or 'age_to_birth_year'.",
           },
           expression: {
             type: "string",
-            description: "Arithmetic expression for operation='evaluate', e.g. '(1250.50 - 340.25) / 2'.",
+            description: "Arithmetic expression string for operation='evaluate'.",
           },
           recorded_balance: {
             type: "number",
@@ -62,7 +62,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           age: {
             type: "number",
-            description: "User-stated age in years for operation='age_to_dob'.",
+            description: "User-stated age in years for operation='age_to_birth_year' (returns YYYY only).",
           },
           decimals: {
             type: "integer",
@@ -113,17 +113,17 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "create_account",
       description:
-        "Create a new financial account (cash, checking, savings, passbook, credit, investment, wallet, etc.). If initial_balance is non-zero, atomically records an opening_balance transaction with an audit note. NEVER guess currency if Default Currency is unset and user has not specified one.",
+        "Create a new financial account. If initial_balance is non-zero, atomically records an opening_balance transaction with an audit note. NEVER guess currency if Default Currency is unset and the user has not specified one.",
       parameters: {
         type: "object",
         properties: {
           name: {
             type: "string",
-            description: "Clear account name, e.g. 'Main Cash' or 'Bank Passbook Savings'.",
+            description: "Clear account name.",
           },
           institution: {
             type: "string",
-            description: "Bank or institution name if applicable, e.g. 'National Bank' or 'Local Savings Bank'.",
+            description: "Bank or financial institution name if applicable.",
           },
           account_type: {
             type: "string",
@@ -132,11 +132,16 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           currency: {
             type: "string",
-            description: "Explicit ISO currency code, e.g. 'MAD', 'USD', 'EUR'. Never guess if unknown.",
+            description: "Explicit ISO 4217 currency code. Never guess if unknown.",
           },
           initial_balance: {
             type: "number",
             description: "Opening balance amount (default 0).",
+          },
+          occurred_at: {
+            type: "string",
+            description:
+              "Optional opening date matching ONLY known precision: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate unknown month, day, or time components.",
           },
           notes: {
             type: "string",
@@ -145,7 +150,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           reason: {
             type: "string",
             description:
-              "Required paraphrased accountant audit note explaining account creation/opening balance. Never copy raw chat verbatim.",
+              "Required paraphrased accountant audit note explaining account creation or opening balance. Never copy raw chat verbatim.",
           },
         },
         required: ["name", "account_type", "currency", "reason"],
@@ -177,11 +182,11 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           category: {
             type: "string",
-            description: "Normalized accounting category, e.g. 'Groceries', 'Transport', 'Bank Fee', 'Salary', 'Reconciliation'.",
+            description: "Normalized accounting category.",
           },
           merchant_or_party: {
             type: "string",
-            description: "Merchant, bank, person, or counterparty if known.",
+            description: "Merchant, institution, person, or counterparty if known.",
           },
           reason: {
             type: "string",
@@ -190,7 +195,8 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           occurred_at: {
             type: "string",
-            description: "Optional ISO 8601 date/timestamp when transaction occurred (defaults to current time).",
+            description:
+              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never pad or fabricate missing month, day, hour, or minute components. Omit only when the event occurs right now.",
           },
           user_confirmed_unexplained: {
             type: "boolean",
@@ -233,7 +239,8 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           occurred_at: {
             type: "string",
-            description: "Optional ISO 8601 date/timestamp.",
+            description:
+              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate missing date or time components.",
           },
         },
         required: ["from_account_id", "to_account_id", "amount", "reason"],
@@ -276,7 +283,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "update_user_profile",
       description:
-        "Update local on-device Settings fields directly: user's Full Name, Gender (strictly 'Male', 'Female', or null), Date of Birth (YYYY-MM-DD, with dob_is_estimated=true if derived from stated age), and Default Currency (ONLY after the user explicitly confirms they want that currency saved as their default!).",
+        "Update local on-device Settings fields directly: Full Name, Gender (strictly 'Male', 'Female', or null), Date of Birth (ONLY exact known precision: YYYY, YYYY-MM, or YYYY-MM-DD — never pad unknown month or day), and Default Currency (ONLY after explicit user confirmation).",
       parameters: {
         type: "object",
         properties: {
@@ -291,16 +298,17 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           date_of_birth: {
             type: ["string", "null"],
-            description: "ISO YYYY-MM-DD date of birth (omit to leave unchanged, null to clear).",
+            description:
+              "ISO date matching ONLY known precision: YYYY (when only age or birth year is known), YYYY-MM, or YYYY-MM-DD (only when exact calendar birthday is known). Never pad unknown month or day. Omit to leave unchanged, null to clear.",
           },
           dob_is_estimated: {
             type: "boolean",
-            description: "Set true when date_of_birth was estimated from a stated age rather than an exact birthday.",
+            description: "Set true when date_of_birth was derived from a stated age rather than an explicit birthday.",
           },
           default_currency: {
             type: ["string", "null"],
             description:
-              "ISO currency code (e.g. 'MAD', 'USD', 'EUR'). ONLY provide this field AFTER the user explicitly confirms they want it saved as their default currency in Settings.",
+              "ISO 4217 currency code. ONLY provide this field AFTER the user explicitly confirms they want it saved as their default currency in Settings.",
           },
         },
       },
@@ -398,6 +406,7 @@ export async function executeToolCall(
           account_type: typeof args.account_type === "string" ? args.account_type : "checking",
           currency: normalizeCurrencyCode(String(args.currency ?? "")),
           initial_balance: typeof args.initial_balance === "number" ? args.initial_balance : 0,
+          occurred_at: typeof args.occurred_at === "string" ? args.occurred_at : undefined,
           notes: typeof args.notes === "string" ? args.notes : null,
           reason: String(args.reason ?? ""),
           actor: "ai",

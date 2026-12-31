@@ -206,16 +206,33 @@ export function exactSum(values: Array<number | string>, decimals = 2): number {
 }
 
 export function calculateAgeFromDob(dobIso: string, referenceDate: Date = new Date()): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dobIso.trim())
+  const trimmed = dobIso.trim()
+  const refYear = referenceDate.getFullYear()
+  const refMonth = referenceDate.getMonth() + 1
+  const refDay = referenceDate.getDate()
+
+  const yearOnly = /^(\d{4})$/.exec(trimmed)
+  if (yearOnly) {
+    const age = refYear - Number(yearOnly[1])
+    return age >= 0 && age <= 130 ? age : null
+  }
+
+  const yearMonth = /^(\d{4})-(\d{2})$/.exec(trimmed)
+  if (yearMonth) {
+    const year = Number(yearMonth[1])
+    const month = Number(yearMonth[2])
+    if (month < 1 || month > 12) return null
+    let age = refYear - year
+    if (refMonth < month) age -= 1
+    return age >= 0 && age <= 130 ? age : null
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
   if (!match) return null
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
   if (month < 1 || month > 12 || day < 1 || day > 31) return null
-
-  const refYear = referenceDate.getFullYear()
-  const refMonth = referenceDate.getMonth() + 1
-  const refDay = referenceDate.getDate()
 
   let age = refYear - year
   if (refMonth < month || (refMonth === month && refDay < day)) {
@@ -225,19 +242,23 @@ export function calculateAgeFromDob(dobIso: string, referenceDate: Date = new Da
 }
 
 /**
- * Estimates a YYYY-01-01 date of birth from a user-stated age (flagged as estimated).
+ * Computes ONLY the 4-digit birth year ("YYYY") from a user-stated age —
+ * NEVER fabricates a month or day like "-01-01".
  */
-export function estimateDobFromAge(ageYears: number, referenceDate: Date = new Date()): string {
+export function estimateBirthYearFromAge(ageYears: number, referenceDate: Date = new Date()): string {
   if (!Number.isFinite(ageYears) || ageYears < 1 || ageYears > 120) {
     throw new Error("Age must be between 1 and 120")
   }
   const birthYear = referenceDate.getFullYear() - Math.floor(ageYears)
-  return `${birthYear}-01-01`
+  return String(birthYear)
 }
+
+/** Alias kept for backwards compatibility; returns YYYY only (no fabricated month/day). */
+export const estimateDobFromAge = estimateBirthYearFromAge
 
 export interface CalculateToolInput {
   expression?: string
-  operation?: "evaluate" | "diff" | "sum" | "average" | "percent" | "age_to_dob"
+  operation?: "evaluate" | "diff" | "sum" | "average" | "percent" | "age_to_birth_year" | "age_to_dob"
   values?: number[]
   recorded_balance?: number
   reported_balance?: number
@@ -338,19 +359,19 @@ export function runCalculation(
       }
     }
 
+    case "age_to_birth_year":
     case "age_to_dob": {
       if (typeof input.age !== "number") {
-        throw new Error("age_to_dob requires numeric age")
+        throw new Error("age_to_birth_year requires numeric age")
       }
-      const estimatedDob = estimateDobFromAge(input.age, referenceDate)
+      const birthYear = estimateBirthYearFromAge(input.age, referenceDate)
       return {
-        operation: "age_to_dob",
-        exactString: estimatedDob,
-        rounded: Number(estimatedDob.slice(0, 4)),
+        operation: "age_to_birth_year",
+        exactString: birthYear,
+        rounded: Number(birthYear),
         details: {
           age: input.age,
-          estimated_dob: estimatedDob,
-          estimated_birth_year: Number(estimatedDob.slice(0, 4)),
+          birth_year: birthYear,
         },
       }
     }

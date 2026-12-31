@@ -58,6 +58,16 @@ function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`
 }
 
+function formatOccurredPrecision(raw: string): string {
+  const s = (raw ?? "").trim()
+  if (/^\d{4}$/.test(s) || /^\d{4}-\d{2}$/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return s
+  }
+  const dt = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(s)
+  if (dt) return `${dt[1]} ${dt[2]}`
+  return s.slice(0, 16)
+}
+
 const NOTE_COLUMN_REGEX =
   /(?:^|_)(?:notes?|reason|body|summary|description|details|memo|comments?|sql_executed)$/i
 
@@ -848,7 +858,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     >
                       <div className="sm:col-span-3 space-y-0.5">
                         <span className="font-departure text-[11px] text-neutral-500 block">
-                          {tx.occurred_at.slice(0, 10)}
+                          {formatOccurredPrecision(tx.occurred_at)}
                         </span>
                         <span className="text-xs font-medium text-neutral-900 block">
                           {acc?.name ?? tx.account_id}

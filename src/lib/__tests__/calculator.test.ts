@@ -45,13 +45,17 @@ describe("calculator (decimal.js exact math)", () => {
     expect(inc.details.direction).toBe("increase")
   })
 
-  it("computes sum, average, percent, and age-to-DOB estimation", () => {
+  it("computes sum, average, percent, and birth-year-only estimation without fabricating month/day", () => {
     expect(runCalculation({ operation: "sum", values: [12.34, 56.78, 0.88] }).rounded).toBe(70)
     expect(runCalculation({ operation: "average", values: [10, 20, 30] }).rounded).toBe(20)
     expect(runCalculation({ operation: "percent", part: 45, whole: 180 }).rounded).toBe(25)
 
     const ref = new Date("2026-12-31T12:00:00Z")
-    expect(estimateDobFromAge(21, ref)).toBe("2005-01-01")
+    expect(estimateDobFromAge(19, ref)).toBe("2007")
+    expect(estimateDobFromAge(21, ref)).toBe("2005")
+    expect(runCalculation({ operation: "age_to_birth_year", age: 19 }, ref).exactString).toBe("2007")
+    expect(calculateAgeFromDob("2007", ref)).toBe(19)
+    expect(calculateAgeFromDob("2005-05", ref)).toBe(21)
     expect(calculateAgeFromDob("2005-05-15", ref)).toBe(21)
     expect(calculateAgeFromDob("2005-12-31", ref)).toBe(21)
   })

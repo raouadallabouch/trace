@@ -239,6 +239,7 @@ export interface CreateAccountInput {
   account_type?: AccountType | string
   currency: string
   initial_balance?: number
+  occurred_at?: string
   notes?: string | null
   reason: string
   actor?: "ai" | "user"
@@ -1409,6 +1410,7 @@ export class TraceSqliteEngine {
 
       if (initialBalance !== 0) {
         const txId = makeId("tx")
+        const occurredAt = input.occurred_at?.trim() || now
         const insertTxSql = `INSERT INTO transactions
             (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
            VALUES (?, ?, NULL, 'opening_balance', ?, ?, ?, 'Opening Balance', ?, ?, ?, ?, ?)`
@@ -1420,7 +1422,7 @@ export class TraceSqliteEngine {
           currency,
           input.institution?.trim() || null,
           reason,
-          now,
+          occurredAt,
           now,
           batchId,
         ]

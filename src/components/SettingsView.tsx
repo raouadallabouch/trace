@@ -318,13 +318,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const nextGender: GenderOption =
         genderDraft === "Male" || genderDraft === "Female" ? genderDraft : null
-      const dobChanged = (dobDraft || null) !== settings.profile.dateOfBirth
+      const trimmedDob = dobDraft.trim() || null
+      const dobChanged = trimmedDob !== settings.profile.dateOfBirth
+      const isPartialDob = trimmedDob !== null && trimmedDob.length < 10
       updateSettings({
         profile: {
           fullName: fullNameDraft.trim() || null,
           gender: nextGender,
-          dateOfBirth: dobDraft.trim() || null,
-          dobIsEstimated: dobChanged ? false : settings.profile.dobIsEstimated,
+          dateOfBirth: trimmedDob,
+          dobIsEstimated: dobChanged ? isPartialDob : settings.profile.dobIsEstimated,
         },
       })
       if (engine.isCloudEnabled() && engine.isOnline()) {
@@ -1016,21 +1018,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 Date of Birth
               </label>
-              {settings.profile.dobIsEstimated && settings.profile.dateOfBirth && (
-                <span className="font-departure text-[9px] uppercase px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
-                  EST. FROM AGE
+              {dobDraft && dobDraft.length < 10 ? (
+                <span className="font-departure text-[9px] uppercase px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-700">
+                  {dobDraft.length === 4 ? `YEAR: ${dobDraft}` : `SAVED: ${dobDraft}`}
                 </span>
+              ) : settings.profile.dobIsEstimated && settings.profile.dateOfBirth ? (
+                <span className="font-departure text-[9px] uppercase px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
+                  ESTIMATED
+                </span>
+              ) : null}
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                id="profile-dob"
+                type="date"
+                dir="ltr"
+                disabled={readOnlyOffline}
+                value={/^\d{4}-\d{2}-\d{2}$/.test(dobDraft) ? dobDraft : ""}
+                onChange={(e) => setDobDraft(e.target.value)}
+                className="flex-1 h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm outline-none disabled:bg-neutral-50"
+              />
+              {dobDraft && !readOnlyOffline && (
+                <button
+                  type="button"
+                  onClick={() => setDobDraft("")}
+                  className="h-11 px-2.5 border border-neutral-200 hover:border-red-500 text-neutral-500 hover:text-red-600 font-departure text-[10px] uppercase cursor-pointer"
+                  title="Clear saved date / birth year"
+                >
+                  CLEAR
+                </button>
               )}
             </div>
-            <input
-              id="profile-dob"
-              type="date"
-              dir="ltr"
-              disabled={readOnlyOffline}
-              value={dobDraft}
-              onChange={(e) => setDobDraft(e.target.value)}
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm outline-none disabled:bg-neutral-50"
-            />
+            {dobDraft && dobDraft.length < 10 && (
+              <p className="text-[10px] text-neutral-500 font-departure">
+                Exact day unknown — saved as {dobDraft} without fabricating month/day. Pick a date above to set exact birthday.
+              </p>
+            )}
           </div>
         </div>
 
