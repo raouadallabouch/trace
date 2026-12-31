@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { motion } from "motion/react"
 import {
   Cloud,
@@ -50,6 +50,7 @@ export default function App() {
     Array<{ currency: string; total: number; accountCount: number }>
   >([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const isStreamingRef = useRef(false)
 
   const syncLedgerState = useCallback(() => {
     try {
@@ -67,10 +68,11 @@ export default function App() {
   const runCloudSync = useCallback(
     async (mode: "auto" | "pull" | "push" = "auto") => {
       if (!dbEngine.isCloudEnabled()) return
+      if (mode === "auto" && isStreamingRef.current) return
       try {
         const res = await dbEngine.syncWithCloud(mode)
         syncLedgerState()
-        if (res.action === "pulled") {
+        if (res.action === "pulled" && !isStreamingRef.current) {
           const reloaded = await dbEngine.getPersistence().loadChatMessages()
           setMessages(reloaded)
           setSettings(loadSettings())
@@ -133,14 +135,21 @@ export default function App() {
     }
   }, [syncLedgerState, runCloudSync])
 
-  const handleMessagesChange = useCallback((next: ChatMessage[]) => {
-    setMessages(next)
-    void (async () => {
-      await dbEngine.getPersistence().saveChatMessages(next)
-      if (dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
-        await dbEngine.syncChatMessagesToCloud(next)
-      }
-    })()
+  const handleMessagesChange = useCallback(
+    (next: ChatMessage[], options?: { skipCloudSync?: boolean }) => {
+      setMessages(next)
+      void (async () => {
+        await dbEngine.getPersistence().saveChatMessages(next)
+        if (!options?.skipCloudSync && dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
+          await dbEngine.syncChatMessagesToCloud(next)
+        }
+      })()
+    },
+    []
+  )
+
+  const handleStreamingChange = useCallback((streaming: boolean) => {
+    isStreamingRef.current = streaming
   }, [])
 
   const handleClearChat = useCallback(async () => {
@@ -304,6 +313,7 @@ export default function App() {
             messages={messages}
             readOnlyOffline={readOnlyOffline}
             onMessagesChange={handleMessagesChange}
+            onStreamingChange={handleStreamingChange}
             onOpenSettings={() => setActiveView("settings")}
             onOpenDatabase={() => setActiveView("database")}
           />

@@ -19,8 +19,8 @@ import {
 } from "lucide-react"
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
 import { runAccountantTurn } from "@/ai/deepseekClient"
-import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
-import { updateSettings } from "@/lib/storage"
+import { formatMoney, hasArabic } from "@/lib/rtl"
+import { loadSettings, updateSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatMessage, ToolExecutionReceipt } from "@/types"
 import GlyphButton from "./GlyphButton"
 import MarkdownContent from "./MarkdownContent"
@@ -32,7 +32,8 @@ interface ChatViewProps {
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
   messages: ChatMessage[]
   readOnlyOffline?: boolean
-  onMessagesChange: (next: ChatMessage[]) => void
+  onMessagesChange: (next: ChatMessage[], options?: { skipCloudSync?: boolean }) => void
+  onStreamingChange?: (streaming: boolean) => void
   onOpenSettings: () => void
   onOpenDatabase: () => void
 }
@@ -208,14 +209,12 @@ const ToolReceiptCard: React.FC<{
 }
 
 const ThinkingTraceBlock: React.FC<{
-  reasoningText?: string
   toolReceipts?: ToolExecutionReceipt[]
   isLive?: boolean
   liveToolStatus?: string | null
   onUndo?: (snapshotId: string, receiptId: string) => Promise<void>
   undoingId?: string | null
 }> = ({
-  reasoningText,
   toolReceipts = [],
   isLive = false,
   liveToolStatus = null,
@@ -223,10 +222,9 @@ const ThinkingTraceBlock: React.FC<{
   undoingId = null,
 }) => {
   const [open, setOpen] = useState(false)
-  const hasReasoning = Boolean(reasoningText && reasoningText.trim().length > 0)
   const hasTools = toolReceipts.length > 0
 
-  if (!hasReasoning && !hasTools && !liveToolStatus) return null
+  if (!hasTools && !liveToolStatus) return null
 
   const writeCount = toolReceipts.filter((r) => r.mutatedDb && r.status === "success" && !r.undone).length
   const errorCount = toolReceipts.filter((r) => r.status === "error").length
@@ -290,23 +288,9 @@ const ThinkingTraceBlock: React.FC<{
       </button>
 
       {open && (
-        <div className="p-2.5 border-t border-neutral-200 bg-white space-y-3">
-          {hasReasoning && (
-            <div
-              dir={detectDirection(reasoningText!)}
-              className="text-xs text-neutral-600 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto px-1"
-            >
-              {reasoningText}
-            </div>
-          )}
-
+        <div className="p-2.5 border-t border-neutral-200 bg-white space-y-2">
           {hasTools && (
-            <div className={hasReasoning ? "pt-2.5 border-t border-neutral-200 space-y-1.5" : "space-y-1.5"}>
-              {hasReasoning && (
-                <p className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                  TOOLS &amp; CALCULATIONS ({toolReceipts.length})
-                </p>
-              )}
+            <div className="space-y-1.5">
               {toolReceipts.map((rcpt) => (
                 <ToolReceiptCard
                   key={rcpt.id}
@@ -338,13 +322,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   messages,
   readOnlyOffline = false,
   onMessagesChange,
+  onStreamingChange,
   onOpenSettings,
   onOpenDatabase,
 }) => {
   const [input, setInput] = useState("")
   const [isStreaming, setIsStreaming] = useState(false)
   const [liveContent, setLiveContent] = useState("")
-  const [liveReasoning, setLiveReasoning] = useState("")
   const [liveToolStatus, setLiveToolStatus] = useState<string | null>(null)
   const [liveReceipts, setLiveReceipts] = useState<ToolExecutionReceipt[]>([])
   const [undoingId, setUndoingId] = useState<string | null>(null)
@@ -401,15 +385,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const text = (overrideText ?? input).trim()
     if (!text || isStreaming || readOnlyOffline) return
 
-    // Pull latest cloud revision before starting a turn when Cloud Sync is enabled
-    if (engine.isCloudEnabled() && engine.isOnline()) {
-      try {
-        await engine.syncWithCloud("auto")
-      } catch {
-        // Proceed or let write guard surface any cloud error
-      }
-    }
-
     const userMsg: ChatMessage = {
       id: `msg_${Date.now().toString(36)}_u`,
       role: "user",
@@ -417,13 +392,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
       createdAt: new Date().toISOString(),
     }
 
-    const nextMessages = [...messages, userMsg]
-    onMessagesChange(nextMessages)
+    // Show user message and clear composer immediately (0ms delay),
+    // before any cloud sync or AI network request runs.
+    const optimisticMessages = [...messages, userMsg]
     if (!overrideText) setInput("")
+    onMessagesChange(optimisticMessages, { skipCloudSync: true })
 
     setIsStreaming(true)
+    onStreamingChange?.(true)
     setLiveContent("")
-    setLiveReasoning("")
     setLiveToolStatus(null)
     setLiveReceipts([])
 
@@ -433,18 +410,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const accumulatedReceipts: ToolExecutionReceipt[] = []
     let streamedContent = ""
     let streamedReasoning = ""
+    let basePriorMessages = messages
+    let currentMessages = optimisticMessages
+    let effectiveSettings = settings
 
     try {
+      // Quietly check for newer cloud updates from another device before invoking the AI
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        try {
+          const syncRes = await engine.syncWithCloud("auto")
+          if (syncRes.action === "pulled") {
+            const pulledMessages = await engine.getPersistence().loadChatMessages()
+            const withoutCurrent = pulledMessages.filter((m) => m.id !== userMsg.id)
+            basePriorMessages = withoutCurrent
+            currentMessages = [...withoutCurrent, userMsg]
+            onMessagesChange(currentMessages, { skipCloudSync: true })
+            effectiveSettings = loadSettings()
+          }
+        } catch {
+          // Proceed or let write guard surface any cloud error
+        }
+      }
+
       const result = await runAccountantTurn({
         userInput: text,
-        priorMessages: messages,
-        settings,
+        priorMessages: basePriorMessages,
+        settings: effectiveSettings,
         engine,
         signal: controller.signal,
         callbacks: {
           onReasoningDelta: (full) => {
             streamedReasoning = full
-            setLiveReasoning(full)
           },
           onContentDelta: (full) => {
             streamedContent = full
@@ -468,7 +464,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         apiTurnMessages: result.apiTurnMessages,
         createdAt: new Date().toISOString(),
       }
-      onMessagesChange([...nextMessages, assistantMsg])
+      onMessagesChange([...currentMessages, assistantMsg])
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError"
       const errText = isAbort
@@ -486,12 +482,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
         error: errText,
         createdAt: new Date().toISOString(),
       }
-      onMessagesChange([...nextMessages, errorMsg])
+      onMessagesChange([...currentMessages, errorMsg])
     } finally {
       abortRef.current = null
       setIsStreaming(false)
+      onStreamingChange?.(false)
       setLiveContent("")
-      setLiveReasoning("")
       setLiveToolStatus(null)
       setLiveReceipts([])
     }
@@ -698,9 +694,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </span>
                   </div>
 
-                  {!isUser && (msg.reasoningContent || (msg.toolReceipts && msg.toolReceipts.length > 0)) && (
+                  {!isUser && msg.toolReceipts && msg.toolReceipts.length > 0 && (
                     <ThinkingTraceBlock
-                      reasoningText={msg.reasoningContent}
                       toolReceipts={msg.toolReceipts}
                       onUndo={readOnlyOffline ? undefined : handleUndoReceipt}
                       undoingId={undoingId}
@@ -729,9 +724,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </span>
                 </div>
 
-                {(liveReasoning || liveReceipts.length > 0 || liveToolStatus) && (
+                {(liveReceipts.length > 0 || liveToolStatus) && (
                   <ThinkingTraceBlock
-                    reasoningText={liveReasoning}
                     toolReceipts={liveReceipts}
                     isLive
                     liveToolStatus={liveToolStatus}
@@ -742,7 +736,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <MarkdownContent content={liveContent} />
                 ) : (
                   <div className="flex items-center gap-2 text-xs font-departure uppercase tracking-wider text-neutral-400">
-                    <span>{settings.thinkingEnabled ? "ANALYZING LEDGER..." : "COMPOSING..."}</span>
+                    <span>{settings.thinkingEnabled ? "THINKING..." : "COMPOSING..."}</span>
                   </div>
                 )}
               </article>
