@@ -20,6 +20,7 @@ export default defineConfig(({ command }) => {
           "icons/icon-192.png",
           "icons/icon-512.png",
           "icons/icon-maskable-512.png",
+          "wasm/sql-wasm-browser.wasm",
           "wasm/sql-wasm.wasm",
         ],
         manifest: {

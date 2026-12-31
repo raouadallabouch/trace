@@ -3,15 +3,23 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const srcWasm = path.join(rootDir, "node_modules", "sql.js", "dist", "sql-wasm.wasm")
+const sqlDistDir = path.join(rootDir, "node_modules", "sql.js", "dist")
 const destDir = path.join(rootDir, "public", "wasm")
-const destWasm = path.join(destDir, "sql-wasm.wasm")
 
-if (!fs.existsSync(srcWasm)) {
-  console.warn("[copy-wasm] sql-wasm.wasm not found yet, skipping.")
+const wasmFiles = ["sql-wasm-browser.wasm", "sql-wasm.wasm"]
+
+if (!fs.existsSync(sqlDistDir)) {
+  console.warn("[copy-wasm] node_modules/sql.js/dist not found yet, skipping.")
   process.exit(0)
 }
 
 fs.mkdirSync(destDir, { recursive: true })
-fs.copyFileSync(srcWasm, destWasm)
-console.log("[copy-wasm] Copied sql-wasm.wasm -> public/wasm/sql-wasm.wasm")
+
+for (const filename of wasmFiles) {
+  const src = path.join(sqlDistDir, filename)
+  const dest = path.join(destDir, filename)
+  if (fs.existsSync(src)) {
+    fs.copyFileSync(src, dest)
+    console.log(`[copy-wasm] Copied ${filename} -> public/wasm/${filename}`)
+  }
+}

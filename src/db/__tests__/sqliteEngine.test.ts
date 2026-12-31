@@ -1,5 +1,7 @@
+import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import initBrowserSqlJs from "sql.js/dist/sql-wasm-browser.js"
 import { MemoryPersistence } from "../persistence"
 import { TraceSqliteEngine } from "../sqliteEngine"
 import { resetSettingsForTests, updateSettings } from "@/lib/storage"
@@ -249,5 +251,24 @@ describe("TraceSqliteEngine (sql.js + snapshots + guardrails)", () => {
     const restoredAccounts = engine.listAccounts()
     expect(restoredAccounts).toHaveLength(1)
     expect(restoredAccounts[0].balance).toBe(4200)
+  })
+
+  it("ships and instantiates sql-wasm-browser.wasm cleanly for browser/PWA builds", async () => {
+    const publicBrowserWasm = path.resolve(process.cwd(), "public/wasm/sql-wasm-browser.wasm")
+    expect(fs.existsSync(publicBrowserWasm)).toBe(true)
+
+    const wasmBytes = fs.readFileSync(publicBrowserWasm)
+    const wasmBinary = wasmBytes.buffer.slice(
+      wasmBytes.byteOffset,
+      wasmBytes.byteOffset + wasmBytes.byteLength
+    )
+    const SQL = await initBrowserSqlJs({ wasmBinary })
+    const db = new SQL.Database()
+    try {
+      const res = db.exec("SELECT 1 + 1 AS sum;")
+      expect(res[0]?.values?.[0]?.[0]).toBe(2)
+    } finally {
+      db.close()
+    }
   })
 })

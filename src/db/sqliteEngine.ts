@@ -224,17 +224,19 @@ export class TraceSqliteEngine {
   }
 
   private async _initInternal(): Promise<void> {
-    const locateFile =
-      this.wasmLocateFile ??
-      ((file: string) => {
-        if (typeof window !== "undefined") {
-          const base = (import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/")
-          return `${base}wasm/${file}`
-        }
-        return file
-      })
-
-    this.SQL = await initSqlJs({ locateFile })
+    if (typeof window !== "undefined" && !this.wasmLocateFile) {
+      const base = (import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/")
+      const wasmUrl = new URL(`${base}wasm/sql-wasm-browser.wasm`, window.location.origin).href
+      const res = await fetch(wasmUrl)
+      if (!res.ok) {
+        throw new Error(`Failed to fetch SQLite WASM (${res.status}) from ${wasmUrl}`)
+      }
+      const wasmBinary = await res.arrayBuffer()
+      this.SQL = await initSqlJs({ wasmBinary })
+    } else {
+      const locateFile = this.wasmLocateFile ?? ((file: string) => file)
+      this.SQL = await initSqlJs({ locateFile })
+    }
     await requestPersistentStorage()
 
     const savedBytes = await this.persistence.loadSqliteBytes()
