@@ -587,7 +587,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <p className="text-[11px] text-neutral-600 leading-relaxed">
-            When set, Trace encrypts your entire database, profile, and chat locally using <strong>AES-256-GCM (PBKDF2 250k)</strong> before sending it to Turso as a single unreadable blob (<code className="font-departure">_trace_vault</code>) and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
+            When set, Trace uses an append-only <strong>AES-256-GCM encrypted WAL</strong> (<code className="font-departure">_trace_vault_ops</code> + rolling checkpoints in <code className="font-departure">_trace_vault_checkpoints</code>). Each change uploads only a tiny encrypted delta, keeps the last 5 encrypted checkpoints as cloud backups, and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
             <strong className="text-neutral-900">
               Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
             </strong>
@@ -826,7 +826,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <p className="text-[11px] text-neutral-600 leading-relaxed">
-            When set, Trace encrypts your entire database, profile, and chat locally using <strong>AES-256-GCM (PBKDF2 250k)</strong> before sending it to Turso as a single unreadable blob (<code className="font-departure">_trace_vault</code>) and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
+            When set, Trace uses an append-only <strong>AES-256-GCM encrypted WAL</strong> (<code className="font-departure">_trace_vault_ops</code> + rolling checkpoints in <code className="font-departure">_trace_vault_checkpoints</code>). Each change uploads only a tiny encrypted delta, keeps the last 5 encrypted checkpoints as cloud backups, and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
             <strong className="text-neutral-900">
               Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
             </strong>

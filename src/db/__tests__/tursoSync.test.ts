@@ -329,10 +329,11 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
     engine.close()
   })
 
-  it("upgrades plaintext Turso DB to Zero-Knowledge E2EE, scrubs all plaintext tables, and decrypts only with the exact key", async () => {
-    // 1. Device 1 starts in plaintext Turso mode
+  it("upgrades plaintext Turso DB to E2EE Append-Only WAL, appends tiny ops without full re-uploads, replays incrementally, and guards conflicts", async () => {
+    // 1. iPhone starts in plaintext Turso mode
+    const iphonePersist = new MemoryPersistence()
     const iphone = new TraceSqliteEngine({
-      persistence: new MemoryPersistence(),
+      persistence: iphonePersist,
       wasmLocateFile: () => wasmPath,
       fetchImpl: server.mockFetch,
     })
@@ -361,13 +362,12 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
       },
     ])
 
-    // Confirm plaintext accounts table exists on remote Turso before enabling E2EE
     const beforeTables = server.remoteDb
       .exec(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)[0]
       .values.map((r) => String(r[0]))
     expect(beforeTables).toContain("accounts")
 
-    // 2. Enable Zero-Knowledge E2EE on iPhone
+    // 2. Enable Zero-Knowledge E2EE WAL on iPhone -> scrubs all plaintext tables!
     const secretKey = "k7m4-x9p2-r3w8-n6q5-v2t9"
     updateSettings({ tursoEncryptionKey: secretKey })
     const upgradeRes = await iphone.syncWithCloud("auto")
@@ -377,23 +377,25 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
     expect(upgradeRes.scrubbedTables).toContain("accounts")
     expect(upgradeRes.scrubbedTables).toContain("transactions")
 
-    // Verify directly on remote Turso DB: ONLY _trace_vault remains, ZERO plaintext leaks!
+    // Remote Turso has ONLY _trace_vault_checkpoints + _trace_vault_ops, ZERO plaintext leaks!
     const afterTables = server.remoteDb
       .exec(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)[0]
       .values.map((r) => String(r[0]))
-    expect(afterTables).toEqual(["_trace_vault"])
+      .sort()
+    expect(afterTables).toEqual(["_trace_vault_checkpoints", "_trace_vault_ops"])
 
-    const rawVaultPayload = String(
-      server.remoteDb.exec(`SELECT payload FROM _trace_vault WHERE id = 'main'`)[0].values[0][0]
+    const rawCkptPayload = String(
+      server.remoteDb.exec(`SELECT payload FROM _trace_vault_checkpoints ORDER BY seq DESC LIMIT 1`)[0]
+        .values[0][0]
     )
-    expect(rawVaultPayload).toContain('"alg":"AES-256-GCM"')
-    expect(rawVaultPayload).not.toContain("Secret Savings")
-    expect(rawVaultPayload).not.toContain("7125.56")
-    expect(rawVaultPayload).not.toContain("confidential")
+    expect(rawCkptPayload).toContain('"alg":"AES-256-GCM"')
+    expect(rawCkptPayload).not.toContain("Secret Savings")
+    expect(rawCkptPayload).not.toContain("7125.56")
 
-    // 3. Mac connects WITHOUT encryption key -> refused (never clobbers vault!)
+    // 3. Mac connects WITHOUT key -> refused; WRONG key -> refused; EXACT key -> decrypts checkpoint!
+    const macPersist = new MemoryPersistence()
     const mac = new TraceSqliteEngine({
-      persistence: new MemoryPersistence(),
+      persistence: macPersist,
       wasmLocateFile: () => wasmPath,
       fetchImpl: server.mockFetch,
     })
@@ -402,29 +404,60 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
     updateSettings({ tursoEncryptionKey: "" })
     await expect(mac.syncWithCloud("auto")).rejects.toThrow(/End-to-End Encrypted/i)
 
-    // 4. Mac enters WRONG key -> refused loudly!
     updateSettings({ tursoEncryptionKey: "wrong-key-9999" })
     await expect(mac.syncWithCloud("auto")).rejects.toThrow(/Incorrect Secret Encryption Key/i)
 
-    // 5. Mac enters EXACT key -> decrypts & restores accounts + chat cleanly!
     updateSettings({ tursoEncryptionKey: secretKey })
-    const macSync = await mac.syncWithCloud("auto")
-    expect(macSync.action).toBe("pulled")
-    expect(macSync.encrypted).toBe(true)
-    expect(mac.listAccounts()).toHaveLength(1)
-    expect(mac.listAccounts()[0].name).toBe("Secret Savings")
+    const macBootSync = await mac.syncWithCloud("auto")
+    expect(macBootSync.action).toBe("pulled")
     expect(mac.listAccounts()[0].balance).toBe(7125.56)
     expect(await mac.getPersistence().loadChatMessages()).toHaveLength(1)
 
-    // 6. Optimistic cross-device lock: iPhone writes (+100), stale Mac write fails cleanly without clobbering!
+    // 4. iPhone logs 1 income + 1 custom table + 1 new chat message -> ONLY appends tiny ops to _trace_vault_ops (ZERO full checkpoint re-upload!)
+    const ckptCountBefore = Number(
+      server.remoteDb.exec(`SELECT COUNT(*) FROM _trace_vault_checkpoints`)[0].values[0][0]
+    )
+    expect(ckptCountBefore).toBe(1)
+
     await iphone.recordTransaction({
       account_id: account.id,
       type: "income",
       amount: 100,
       reason: "Freelance deposit recorded on iPhone.",
     })
-    expect(iphone.getAccountById(account.id)?.balance).toBe(7225.56)
+    await iphone.executeWriteSql({
+      sql: `CREATE TABLE goals (id TEXT PRIMARY KEY, name TEXT NOT NULL, target REAL NOT NULL)`,
+      summary: "Created savings goals table",
+      reason: "User wants to track savings targets.",
+    })
+    const twoMessages = [
+      ...(await iphone.getPersistence().loadChatMessages()),
+      {
+        id: "chat_2",
+        role: "assistant" as const,
+        content: "Recorded +100.00 MAD and created goals table.",
+        createdAt: "2026-12-31T17:05:00Z",
+      },
+    ]
+    await iphone.getPersistence().saveChatMessages(twoMessages)
+    await iphone.syncChatMessagesToCloud(twoMessages)
 
+    // Verify NO extra checkpoint was written (still 1), and 3 tiny encrypted ops were appended!
+    const ckptCountAfter = Number(
+      server.remoteDb.exec(`SELECT COUNT(*) FROM _trace_vault_checkpoints`)[0].values[0][0]
+    )
+    const opRows = server.remoteDb.exec(`SELECT seq, payload FROM _trace_vault_ops ORDER BY seq ASC`)[0].values
+    expect(ckptCountAfter).toBe(1)
+    expect(opRows).toHaveLength(3)
+    for (const [, payload] of opRows) {
+      const str = String(payload)
+      expect(str).toContain('"alg":"AES-256-GCM"')
+      expect(str).not.toContain("Freelance")
+      expect(str).not.toContain("goals")
+      expect(str.length).toBeLessThan(3500) // tiny encrypted delta, NOT the whole SQLite DB!
+    }
+
+    // 5. Optimistic cross-device lock: stale Mac attempt before syncing fails cleanly & rolls back!
     await expect(
       mac.recordTransaction({
         account_id: account.id,
@@ -432,19 +465,34 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
         amount: 50,
         reason: "Stale write attempted on Mac before syncing.",
       })
-    ).rejects.toThrow(/revision conflict/i)
-    // Mac rolled back its local balance cleanly to pre-write 7125.56
+    ).rejects.toThrow(/sequence conflict/i)
     expect(mac.getAccountById(account.id)?.balance).toBe(7125.56)
 
-    // After Mac syncs, it gets iPhone's 7225.56 cleanly!
-    await mac.syncWithCloud("auto")
+    // 6. Mac runs incremental sync -> replays ONLY the 3 encrypted WAL ops (no checkpoint re-download!)
+    const incSync = await mac.syncWithCloud("auto")
+    expect(incSync.action).toBe("pulled")
+    expect(incSync.incrementalOpsReplayed).toBe(3)
     expect(mac.getAccountById(account.id)?.balance).toBe(7225.56)
+    expect(mac.getSchemaInfo().some((t) => t.name === "goals")).toBe(true)
+    expect(await mac.getPersistence().loadChatMessages()).toHaveLength(2)
+
+    // 7. Reopening Mac from persisted IndexedDB remembers syncedSeq -> ZERO bytes downloaded!
+    mac.close()
+    const macReloaded = new TraceSqliteEngine({
+      persistence: macPersist,
+      wasmLocateFile: () => wasmPath,
+      fetchImpl: server.mockFetch,
+    })
+    await macReloaded.init()
+    const reloadSync = await macReloaded.syncWithCloud("auto")
+    expect(reloadSync.action).toBe("up_to_date")
+    expect(reloadSync.incrementalOpsReplayed).toBe(0)
 
     // Backup export NEVER leaks tursoEncryptionKey!
-    const backupJson = JSON.stringify(await mac.exportFullJsonBackup())
+    const backupJson = JSON.stringify(await macReloaded.exportFullJsonBackup())
     expect(backupJson).not.toContain(secretKey)
 
     iphone.close()
-    mac.close()
+    macReloaded.close()
   })
 })

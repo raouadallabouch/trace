@@ -11,6 +11,7 @@ interface TraceIdbSchema extends DBSchema {
     value: {
       key: string
       bytes: Uint8Array
+      syncedSeq?: number | null
       updatedAt: string
     }
   }
@@ -29,6 +30,8 @@ interface TraceIdbSchema extends DBSchema {
 export interface PersistenceAdapter {
   loadSqliteBytes(): Promise<Uint8Array | null>
   saveSqliteBytes(bytes: Uint8Array): Promise<void>
+  loadSyncedSeq(): Promise<number | null>
+  saveSyncedSeq(seq: number | null): Promise<void>
   saveSnapshot(record: SnapshotRecord): Promise<void>
   getSnapshot(id: string): Promise<SnapshotRecord | null>
   listSnapshots(): Promise<SnapshotRecord[]>
@@ -74,9 +77,28 @@ class IndexedDbPersistence implements PersistenceAdapter {
 
   async saveSqliteBytes(bytes: Uint8Array): Promise<void> {
     const db = await this.getDb()
+    const existing = await db.get("sqlite_files", "main")
     await db.put("sqlite_files", {
       key: "main",
       bytes: new Uint8Array(bytes),
+      syncedSeq: existing?.syncedSeq ?? null,
+      updatedAt: new Date().toISOString(),
+    })
+  }
+
+  async loadSyncedSeq(): Promise<number | null> {
+    const db = await this.getDb()
+    const entry = await db.get("sqlite_files", "main")
+    return typeof entry?.syncedSeq === "number" ? entry.syncedSeq : null
+  }
+
+  async saveSyncedSeq(seq: number | null): Promise<void> {
+    const db = await this.getDb()
+    const existing = await db.get("sqlite_files", "main")
+    if (!existing) return
+    await db.put("sqlite_files", {
+      ...existing,
+      syncedSeq: seq,
       updatedAt: new Date().toISOString(),
     })
   }
@@ -166,6 +188,7 @@ class IndexedDbPersistence implements PersistenceAdapter {
 /** In-memory adapter used seamlessly in Node/Vitest tests */
 export class MemoryPersistence implements PersistenceAdapter {
   private sqliteBytes: Uint8Array | null = null
+  private syncedSeq: number | null = null
   private snapshots = new Map<string, SnapshotRecord>()
   private messages: ChatMessage[] = []
 
@@ -175,6 +198,14 @@ export class MemoryPersistence implements PersistenceAdapter {
 
   async saveSqliteBytes(bytes: Uint8Array): Promise<void> {
     this.sqliteBytes = new Uint8Array(bytes)
+  }
+
+  async loadSyncedSeq(): Promise<number | null> {
+    return this.syncedSeq
+  }
+
+  async saveSyncedSeq(seq: number | null): Promise<void> {
+    this.syncedSeq = seq
   }
 
   async saveSnapshot(record: SnapshotRecord): Promise<void> {
@@ -212,6 +243,7 @@ export class MemoryPersistence implements PersistenceAdapter {
 
   async clearAllSqliteAndSnapshots(): Promise<void> {
     this.sqliteBytes = null
+    this.syncedSeq = null
     this.snapshots.clear()
   }
 

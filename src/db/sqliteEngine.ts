@@ -7,16 +7,22 @@ import {
   type PersistenceAdapter,
 } from "./persistence"
 import {
+  appendEncryptedWalOpToTurso,
   executeTursoWriteTransaction,
   fetchTursoRevisionAndStats,
-  inspectTursoVaultMode,
-  pullEncryptedVaultFromTurso,
+  inspectTursoWalStatus,
+  pullEncryptedWalOpsSince,
   pullFullStateFromTurso,
+  pullLatestEncryptedCheckpointAndOps,
+  pullLegacyV1VaultFromTurso,
   pushChatMessagesToTurso,
-  pushEncryptedVaultToTurso,
   pushFullStateToTurso,
   pushMetaToTurso,
-  type DecryptedVaultBundle,
+  WAL_COMPACTION_THRESHOLD,
+  writeEncryptedWalCheckpointToTurso,
+  type EncryptedCheckpointBundle,
+  type EncryptedWalOp,
+  type LegacyV1VaultBundle,
   type TursoConfig,
   type TursoFullState,
   type TursoStatement,
@@ -173,7 +179,7 @@ function extractAffectedTables(sql: string): string[] {
 }
 
 function hasProtectedAuditMutation(sql: string): boolean {
-  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages|_trace_vault)\b/i.test(
+  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages|_trace_vault|_trace_vault_checkpoints|_trace_vault_ops)\b/i.test(
     sql
   )
 }
@@ -288,6 +294,8 @@ export class TraceSqliteEngine {
   private cloudState: CloudSyncState = "local_only"
   private cloudError: string | null = null
   private syncedRevision: number | null = null
+  private opsSinceLastCheckpoint = 0
+  private syncedChatHashes = new Map<string, string>()
   private cloudOpChain: Promise<unknown> = Promise.resolve()
 
   private enqueueCloudOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -297,6 +305,18 @@ export class TraceSqliteEngine {
       () => undefined
     )
     return run
+  }
+
+  private async setSyncedSeq(seq: number | null): Promise<void> {
+    this.syncedRevision = seq
+    await this.persistence.saveSyncedSeq(seq)
+  }
+
+  private snapshotChatHashes(messages: ChatMessage[]): void {
+    this.syncedChatHashes.clear()
+    for (const m of messages) {
+      this.syncedChatHashes.set(m.id, JSON.stringify(m))
+    }
   }
 
   constructor(options?: {
@@ -440,11 +460,15 @@ export class TraceSqliteEngine {
       this.db = new this.SQL.Database(savedBytes)
       this.db.run("PRAGMA foreign_keys = ON;")
       this.db.run(INITIAL_SCHEMA_SQL)
+      this.syncedRevision = await this.persistence.loadSyncedSeq()
     } else {
       this.db = new this.SQL.Database()
       this.db.run(INITIAL_SCHEMA_SQL)
       await this.persist()
     }
+
+    const existingChat = await this.persistence.loadChatMessages()
+    this.snapshotChatHashes(existingChat)
 
     this.refreshCloudStateForNetwork()
   }
@@ -489,11 +513,13 @@ export class TraceSqliteEngine {
     return { snapshotId, preBytes }
   }
 
-  private async buildEncryptedVaultBundle(chatMessagesOverride?: ChatMessage[]): Promise<DecryptedVaultBundle> {
+  private async buildEncryptedCheckpointBundle(
+    chatMessagesOverride?: ChatMessage[]
+  ): Promise<EncryptedCheckpointBundle> {
     const settings = loadSettings()
     const chatMessages = chatMessagesOverride ?? (await this.persistence.loadChatMessages())
     return {
-      format: "trace-e2ee-v1",
+      format: "trace-e2ee-checkpoint-v2",
       sqliteBase64: bytesToBase64(this.requireDb().export()),
       profile: { ...settings.profile },
       defaultCurrency: settings.defaultCurrency,
@@ -501,9 +527,9 @@ export class TraceSqliteEngine {
     }
   }
 
-  private async applyDecryptedVaultBundle(
-    bundle: DecryptedVaultBundle,
-    revision: number
+  private async applyCheckpointBundle(
+    bundle: EncryptedCheckpointBundle | LegacyV1VaultBundle,
+    seq: number | null
   ): Promise<void> {
     if (!this.SQL) throw new Error("SQLite engine not initialized")
     const bytes = base64ToBytes(bundle.sqliteBase64)
@@ -524,28 +550,155 @@ export class TraceSqliteEngine {
     this.db = candidate
     oldDb?.close()
 
+    const chatList = Array.isArray(bundle.chatMessages) ? bundle.chatMessages : []
     await this.persistence.saveSqliteBytes(this.db.export())
-    await this.persistence.saveChatMessages(
-      Array.isArray(bundle.chatMessages) ? bundle.chatMessages : []
-    )
+    await this.persistence.saveChatMessages(chatList)
+    this.snapshotChatHashes(chatList)
 
     const currentSettings = loadSettings()
     updateSettings({
       tursoLastSyncedAt: new Date().toISOString(),
       defaultCurrency: bundle.defaultCurrency ?? null,
-      profile: bundle.profile ? { ...currentSettings.profile, ...bundle.profile } : currentSettings.profile,
+      profile: bundle.profile
+        ? { ...currentSettings.profile, ...bundle.profile }
+        : currentSettings.profile,
     })
 
-    this.syncedRevision = revision
+    if (seq !== null) {
+      await this.setSyncedSeq(seq)
+    }
+    this.opsSinceLastCheckpoint = 0
+    this.cloudState = "synced"
+    this.cloudError = null
+    this.emitChange()
+  }
+
+  private async replayEncryptedWalOpsLocally(
+    ops: Array<{ seq: number; op: EncryptedWalOp }>
+  ): Promise<void> {
+    if (ops.length === 0) return
+    const db = this.requireDb()
+    let chatMessages = await this.persistence.loadChatMessages()
+    let chatMutated = false
+    let dbMutated = false
+    let lastSeq = this.syncedRevision ?? 0
+
+    for (const entry of ops) {
+      const { seq, op } = entry
+      if (op.kind === "sql_tx") {
+        db.run("BEGIN TRANSACTION;")
+        try {
+          for (const stmt of op.statements) {
+            if (stmt.args && stmt.args.length > 0) {
+              db.run(stmt.sql, stmt.args)
+            } else {
+              db.run(stmt.sql)
+            }
+          }
+          db.run("COMMIT;")
+          dbMutated = true
+        } catch (err) {
+          try {
+            db.run("ROLLBACK;")
+          } catch {
+            // ignore
+          }
+          throw err
+        }
+      } else if (op.kind === "meta_update") {
+        const currentSettings = loadSettings()
+        updateSettings({
+          defaultCurrency: op.defaultCurrency ?? null,
+          profile: { ...currentSettings.profile, ...op.profile },
+        })
+      } else if (op.kind === "chat_clear") {
+        chatMessages = []
+        chatMutated = true
+      } else if (op.kind === "chat_upsert") {
+        const byId = new Map<string, ChatMessage>(chatMessages.map((m) => [m.id, m]))
+        for (const incoming of op.messages) {
+          byId.set(incoming.id, incoming)
+        }
+        chatMessages = Array.from(byId.values()).sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt)
+        )
+        chatMutated = true
+      }
+      lastSeq = seq
+    }
+
+    if (dbMutated) {
+      await this.persistence.saveSqliteBytes(db.export())
+    }
+    if (chatMutated) {
+      await this.persistence.saveChatMessages(chatMessages)
+      this.snapshotChatHashes(chatMessages)
+    }
+
+    await this.setSyncedSeq(lastSeq)
+    this.opsSinceLastCheckpoint += ops.length
+    updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
     this.cloudState = "synced"
     this.cloudError = null
     this.emitChange()
   }
 
   /**
+   * Appends ONE tiny AES-256-GCM encrypted delta op to `_trace_vault_ops` (zero full-DB re-upload!).
+   * Automatically compacts into a rolling checkpoint every WAL_COMPACTION_THRESHOLD ops.
+   */
+  private async appendEncryptedWalOpOrBootstrap(
+    config: TursoConfig,
+    op: EncryptedWalOp,
+    chatMessagesOverride?: ChatMessage[]
+  ): Promise<number> {
+    const key = this.getEncryptionKey()
+    if (this.syncedRevision === null) {
+      const bundle = await this.buildEncryptedCheckpointBundle(chatMessagesOverride)
+      const { nextSeq } = await writeEncryptedWalCheckpointToTurso(
+        config,
+        bundle,
+        key,
+        { expectedHeadSeq: null, scrubLegacyTables: true },
+        this.fetchImpl
+      )
+      this.opsSinceLastCheckpoint = 0
+      return nextSeq
+    }
+
+    const { nextSeq } = await appendEncryptedWalOpToTurso(
+      config,
+      op,
+      this.syncedRevision,
+      key,
+      this.fetchImpl
+    )
+    this.opsSinceLastCheckpoint += 1
+
+    if (this.opsSinceLastCheckpoint >= WAL_COMPACTION_THRESHOLD) {
+      try {
+        const bundle = await this.buildEncryptedCheckpointBundle(chatMessagesOverride)
+        const compacted = await writeEncryptedWalCheckpointToTurso(
+          config,
+          bundle,
+          key,
+          { expectedHeadSeq: nextSeq, scrubLegacyTables: false },
+          this.fetchImpl
+        )
+        this.opsSinceLastCheckpoint = 0
+        return compacted.nextSeq
+      } catch {
+        // Compaction is best-effort optimization; the op itself is already durably committed
+      }
+    }
+
+    return nextSeq
+  }
+
+  /**
    * Commits incremental SQLite statements to Turso when Cloud Sync is enabled.
-   * - In E2EE mode: encrypts the full local DB+profile+chat into AES-256-GCM `_trace_vault`
-   *   with optimistic revision locking so Turso never sees plaintext SQL or values.
+   * - In E2EE mode: appends ONE tiny AES-256-GCM encrypted delta op to `_trace_vault_ops`
+   *   (zero full-DB re-upload, atomic SQLite sequence lock).
    * - In standard mode: runs incremental SQL transaction directly on Turso.
    * If cloud write fails, immediately restores local SQLite from `preBytes` so local never diverges.
    */
@@ -563,22 +716,19 @@ export class TraceSqliteEngine {
 
       try {
         if (this.isE2eeEnabled()) {
-          const bundle = await this.buildEncryptedVaultBundle()
-          const { nextRevision } = await pushEncryptedVaultToTurso(
-            config,
-            bundle,
-            this.getEncryptionKey(),
-            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
-            this.fetchImpl
-          )
-          this.syncedRevision = nextRevision
+          const nextSeq = await this.appendEncryptedWalOpOrBootstrap(config, {
+            format: "trace-e2ee-op-v2",
+            kind: "sql_tx",
+            statements,
+          })
+          await this.setSyncedSeq(nextSeq)
         } else {
           const { nextRevision } = await executeTursoWriteTransaction(
             config,
             statements,
             this.fetchImpl
           )
-          this.syncedRevision = nextRevision
+          await this.setSyncedSeq(nextRevision)
         }
         this.cloudState = "synced"
         this.cloudError = null
@@ -646,20 +796,21 @@ export class TraceSqliteEngine {
 
       try {
         if (this.isE2eeEnabled()) {
-          const bundle = await this.buildEncryptedVaultBundle()
-          const { nextRevision } = await pushEncryptedVaultToTurso(
+          const bundle = await this.buildEncryptedCheckpointBundle()
+          const { nextSeq } = await writeEncryptedWalCheckpointToTurso(
             config,
             bundle,
             this.getEncryptionKey(),
-            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
+            { expectedHeadSeq: this.syncedRevision, scrubLegacyTables: true },
             this.fetchImpl
           )
-          this.syncedRevision = nextRevision
+          this.opsSinceLastCheckpoint = 0
+          await this.setSyncedSeq(nextSeq)
         } else {
           const chatMessages = await this.persistence.loadChatMessages()
           const payload = this.buildLocalFullSnapshotPayload(chatMessages)
           const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
-          this.syncedRevision = nextRevision
+          await this.setSyncedSeq(nextRevision)
         }
         this.cloudState = "synced"
         this.cloudError = null
@@ -715,6 +866,7 @@ export class TraceSqliteEngine {
 
     await this.persistence.saveSqliteBytes(this.db.export())
     await this.persistence.saveChatMessages(state.chatMessages)
+    this.snapshotChatHashes(state.chatMessages)
 
     const currentSettings = loadSettings()
     updateSettings({
@@ -723,7 +875,7 @@ export class TraceSqliteEngine {
       ...(state.profile ? { profile: { ...currentSettings.profile, ...state.profile } } : {}),
     })
 
-    this.syncedRevision = state.revision
+    await this.setSyncedSeq(state.revision)
     this.cloudState = "synced"
     this.cloudError = null
     this.emitChange()
@@ -731,15 +883,16 @@ export class TraceSqliteEngine {
 
   /**
    * Smart Cloud Sync:
-   * - "auto": pushes local data if cloud is brand new & empty while local has data;
-   *   otherwise pulls cloud state whenever remote revision differs from local.
-   * - "push": uploads complete local DB + profile + chat to Turso.
-   * - "pull": downloads complete cloud DB + profile + chat into local cache.
+   * - E2EE v2 WAL Mode:
+   *   - Auto-migrates plaintext or v1 `_trace_vault` into `_trace_vault_checkpoints` + `_trace_vault_ops` and scrubs legacy tables.
+   *   - If local device already has the latest checkpoint (`syncedSeq >= latestCheckpointSeq`), downloads ONLY missing tiny encrypted ops (`WHERE seq > syncedSeq`).
+   *   - If brand-new device or behind a compaction checkpoint, downloads latest checkpoint + trailing ops.
    */
   async syncWithCloud(mode: "auto" | "pull" | "push" = "auto"): Promise<{
     action: "local_only" | "offline_readonly" | "up_to_date" | "pulled" | "pushed"
     revision: number | null
     encrypted?: boolean
+    incrementalOpsReplayed?: number
     scrubbedTables?: string[]
   }> {
     const config = this.getTursoConfig()
@@ -762,11 +915,11 @@ export class TraceSqliteEngine {
     this.emitChange()
 
     try {
-      const vaultInfo = await inspectTursoVaultMode(config, this.fetchImpl)
+      const walStatus = await inspectTursoWalStatus(config, this.fetchImpl)
       const e2ee = this.isE2eeEnabled()
 
       // Guard: never overwrite an encrypted cloud vault from a device without the key!
-      if (vaultInfo.hasVault && !e2ee) {
+      if ((walStatus.hasWal || walStatus.hasLegacyV1Vault) && !e2ee) {
         throw new Error(
           "This Turso database contains an End-to-End Encrypted vault. Enter your Secret Encryption Key in Settings to unlock and sync."
         )
@@ -776,69 +929,132 @@ export class TraceSqliteEngine {
         const key = this.getEncryptionKey()
 
         if (mode === "push") {
-          const bundle = await this.buildEncryptedVaultBundle()
-          const { nextRevision, scrubbedTables } = await pushEncryptedVaultToTurso(
+          const bundle = await this.buildEncryptedCheckpointBundle()
+          const { nextSeq, scrubbedTables } = await writeEncryptedWalCheckpointToTurso(
             config,
             bundle,
             key,
-            { expectedRevision: null, scrubPlaintextTables: true },
+            { expectedHeadSeq: null, scrubLegacyTables: true },
             this.fetchImpl
           )
-          this.syncedRevision = nextRevision
+          this.opsSinceLastCheckpoint = 0
+          await this.setSyncedSeq(nextSeq)
           this.cloudState = "synced"
           updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
           this.emitChange()
-          return { action: "pushed", revision: nextRevision, encrypted: true, scrubbedTables }
+          return { action: "pushed", revision: nextSeq, encrypted: true, scrubbedTables }
         }
 
         if (mode === "pull") {
-          if (!vaultInfo.hasVault) {
+          if (!walStatus.hasWal) {
+            if (walStatus.hasLegacyV1Vault) {
+              const v1 = await pullLegacyV1VaultFromTurso(config, key, this.fetchImpl)
+              await this.applyCheckpointBundle(v1, null)
+              const bundle = await this.buildEncryptedCheckpointBundle()
+              const { nextSeq, scrubbedTables } = await writeEncryptedWalCheckpointToTurso(
+                config,
+                bundle,
+                key,
+                { expectedHeadSeq: null, scrubLegacyTables: true },
+                this.fetchImpl
+              )
+              await this.setSyncedSeq(nextSeq)
+              return { action: "pulled", revision: nextSeq, encrypted: true, scrubbedTables }
+            }
             throw new Error("No encrypted vault exists on Turso yet. Push your local ledger first.")
           }
-          const pulled = await pullEncryptedVaultFromTurso(config, key, this.fetchImpl)
-          await this.applyDecryptedVaultBundle(pulled.bundle, pulled.revision)
-          return { action: "pulled", revision: pulled.revision, encrypted: true }
+          const pulled = await pullLatestEncryptedCheckpointAndOps(config, key, this.fetchImpl)
+          await this.applyCheckpointBundle(pulled.checkpoint, pulled.checkpointSeq)
+          await this.replayEncryptedWalOpsLocally(pulled.trailingOps)
+          this.opsSinceLastCheckpoint = pulled.trailingOps.length
+          return {
+            action: "pulled",
+            revision: pulled.headSeq,
+            encrypted: true,
+            incrementalOpsReplayed: pulled.trailingOps.length,
+          }
         }
 
         // E2EE mode === "auto"
-        if (!vaultInfo.hasVault) {
+        if (!walStatus.hasWal) {
           const chatMessages = await this.persistence.loadChatMessages()
           const localHasData =
             this.listAccounts(true).length > 0 ||
             this.getSchemaInfo().filter((t) => !t.isCore).length > 0 ||
             chatMessages.length > 0
 
-          // If local is empty but Turso had legacy plaintext data, migrate it cleanly into local first
-          if (!localHasData && vaultInfo.plaintextTables.length > 0) {
+          // Seamless migration from legacy v1 `_trace_vault` or legacy plaintext tables!
+          if (!localHasData && walStatus.hasLegacyV1Vault) {
+            const v1 = await pullLegacyV1VaultFromTurso(config, key, this.fetchImpl)
+            await this.applyCheckpointBundle(v1, null)
+          } else if (!localHasData && walStatus.legacyTables.length > 0) {
             const legacy = await pullFullStateFromTurso(config, this.fetchImpl)
             await this.applyPulledTursoState(legacy)
           }
 
-          const bundle = await this.buildEncryptedVaultBundle()
-          const { nextRevision, scrubbedTables } = await pushEncryptedVaultToTurso(
+          const bundle = await this.buildEncryptedCheckpointBundle()
+          const { nextSeq, scrubbedTables } = await writeEncryptedWalCheckpointToTurso(
             config,
             bundle,
             key,
-            { expectedRevision: null, scrubPlaintextTables: true },
+            { expectedHeadSeq: null, scrubLegacyTables: true },
             this.fetchImpl
           )
-          this.syncedRevision = nextRevision
+          this.opsSinceLastCheckpoint = 0
+          await this.setSyncedSeq(nextSeq)
           this.cloudState = "synced"
           updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
           this.emitChange()
-          return { action: "pushed", revision: nextRevision, encrypted: true, scrubbedTables }
+          return { action: "pushed", revision: nextSeq, encrypted: true, scrubbedTables }
         }
 
-        if (this.syncedRevision !== null && vaultInfo.vaultRevision === this.syncedRevision) {
+        // Fast-path 1: Already at exact headSeq -> ZERO download!
+        if (this.syncedRevision !== null && this.syncedRevision === walStatus.headSeq) {
+          this.opsSinceLastCheckpoint = walStatus.opsSinceCheckpoint
           this.cloudState = "synced"
           updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
           this.emitChange()
-          return { action: "up_to_date", revision: vaultInfo.vaultRevision, encrypted: true }
+          return {
+            action: "up_to_date",
+            revision: walStatus.headSeq,
+            encrypted: true,
+            incrementalOpsReplayed: 0,
+          }
         }
 
-        const pulled = await pullEncryptedVaultFromTurso(config, key, this.fetchImpl)
-        await this.applyDecryptedVaultBundle(pulled.bundle, pulled.revision)
-        return { action: "pulled", revision: pulled.revision, encrypted: true }
+        // Fast-path 2: Incremental WAL replay (ONLY missing encrypted ops, ZERO checkpoint download!)
+        if (
+          this.syncedRevision !== null &&
+          this.syncedRevision >= walStatus.latestCheckpointSeq &&
+          this.syncedRevision < walStatus.headSeq
+        ) {
+          const ops = await pullEncryptedWalOpsSince(
+            config,
+            this.syncedRevision,
+            key,
+            this.fetchImpl
+          )
+          await this.replayEncryptedWalOpsLocally(ops)
+          this.opsSinceLastCheckpoint = walStatus.opsSinceCheckpoint
+          return {
+            action: "pulled",
+            revision: walStatus.headSeq,
+            encrypted: true,
+            incrementalOpsReplayed: ops.length,
+          }
+        }
+
+        // Cold boot / new device / behind compaction checkpoint: download latest checkpoint + trailing ops
+        const pulled = await pullLatestEncryptedCheckpointAndOps(config, key, this.fetchImpl)
+        await this.applyCheckpointBundle(pulled.checkpoint, pulled.checkpointSeq)
+        await this.replayEncryptedWalOpsLocally(pulled.trailingOps)
+        this.opsSinceLastCheckpoint = pulled.trailingOps.length
+        return {
+          action: "pulled",
+          revision: pulled.headSeq,
+          encrypted: true,
+          incrementalOpsReplayed: pulled.trailingOps.length,
+        }
       }
 
       // Standard (non-E2EE) Turso mode
@@ -847,7 +1063,7 @@ export class TraceSqliteEngine {
       if (mode === "push") {
         const payload = this.buildLocalFullSnapshotPayload(chatMessages)
         const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
-        this.syncedRevision = nextRevision
+        await this.setSyncedSeq(nextRevision)
         this.cloudState = "synced"
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
@@ -886,7 +1102,7 @@ export class TraceSqliteEngine {
       if (cloudIsEmpty && localHasData) {
         const payload = this.buildLocalFullSnapshotPayload(chatMessages)
         const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
-        this.syncedRevision = nextRevision
+        await this.setSyncedSeq(nextRevision)
         this.cloudState = "synced"
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
@@ -916,25 +1132,23 @@ export class TraceSqliteEngine {
     if (!config) return
     this.assertWritable()
     return this.enqueueCloudOp(async () => {
+      const settings = loadSettings()
       if (this.isE2eeEnabled()) {
-        const bundle = await this.buildEncryptedVaultBundle()
-        const { nextRevision } = await pushEncryptedVaultToTurso(
-          config,
-          bundle,
-          this.getEncryptionKey(),
-          { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
-          this.fetchImpl
-        )
-        this.syncedRevision = nextRevision
+        const nextSeq = await this.appendEncryptedWalOpOrBootstrap(config, {
+          format: "trace-e2ee-op-v2",
+          kind: "meta_update",
+          profile: { ...settings.profile },
+          defaultCurrency: settings.defaultCurrency,
+        })
+        await this.setSyncedSeq(nextSeq)
       } else {
-        const settings = loadSettings()
         const { nextRevision } = await pushMetaToTurso(
           config,
           settings.profile,
           settings.defaultCurrency,
           this.fetchImpl
         )
-        this.syncedRevision = nextRevision
+        await this.setSyncedSeq(nextRevision)
       }
       this.cloudState = "synced"
       this.cloudError = null
@@ -950,18 +1164,38 @@ export class TraceSqliteEngine {
     return this.enqueueCloudOp(async () => {
       try {
         if (this.isE2eeEnabled()) {
-          const bundle = await this.buildEncryptedVaultBundle(messages)
-          const { nextRevision } = await pushEncryptedVaultToTurso(
-            config,
-            bundle,
-            this.getEncryptionKey(),
-            { expectedRevision: this.syncedRevision, scrubPlaintextTables: true },
-            this.fetchImpl
-          )
-          this.syncedRevision = nextRevision
+          if (messages.length === 0) {
+            if (this.syncedChatHashes.size === 0) return
+            const nextSeq = await this.appendEncryptedWalOpOrBootstrap(
+              config,
+              { format: "trace-e2ee-op-v2", kind: "chat_clear" },
+              []
+            )
+            this.syncedChatHashes.clear()
+            await this.setSyncedSeq(nextSeq)
+          } else {
+            // Compute minimal delta: ONLY newly added or modified messages (zero re-uploading old history!)
+            const changed: ChatMessage[] = []
+            for (const m of messages) {
+              const serialized = JSON.stringify(m)
+              if (this.syncedChatHashes.get(m.id) !== serialized) {
+                changed.push(m)
+              }
+            }
+            if (changed.length === 0) return
+
+            const nextSeq = await this.appendEncryptedWalOpOrBootstrap(
+              config,
+              { format: "trace-e2ee-op-v2", kind: "chat_upsert", messages: changed },
+              messages
+            )
+            this.snapshotChatHashes(messages)
+            await this.setSyncedSeq(nextSeq)
+          }
         } else {
           const { nextRevision } = await pushChatMessagesToTurso(config, messages, this.fetchImpl)
-          this.syncedRevision = nextRevision
+          this.snapshotChatHashes(messages)
+          await this.setSyncedSeq(nextRevision)
         }
         this.cloudState = "synced"
         this.cloudError = null

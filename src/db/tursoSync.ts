@@ -2,21 +2,6 @@ import { INITIAL_SCHEMA_SQL } from "./schema"
 import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
 import type { ChatMessage, UserProfile } from "@/types"
 
-export interface DecryptedVaultBundle {
-  format: "trace-e2ee-v1"
-  sqliteBase64: string
-  profile: UserProfile
-  defaultCurrency: string | null
-  chatMessages: ChatMessage[]
-}
-
-export const TURSO_VAULT_TABLE_SQL = `CREATE TABLE IF NOT EXISTS _trace_vault (
-  id TEXT PRIMARY KEY,
-  revision INTEGER NOT NULL,
-  payload TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-)`
-
 export interface TursoConfig {
   url: string
   authToken: string
@@ -48,6 +33,63 @@ export interface TursoFullState {
   chatMessages: ChatMessage[]
 }
 
+/** Legacy v1 single-row vault bundle (supported transparently for seamless auto-migration) */
+export interface LegacyV1VaultBundle {
+  format: "trace-e2ee-v1"
+  sqliteBase64: string
+  profile: UserProfile
+  defaultCurrency: string | null
+  chatMessages: ChatMessage[]
+}
+
+/** Industry-standard v2 Encrypted Checkpoint Snapshot */
+export interface EncryptedCheckpointBundle {
+  format: "trace-e2ee-checkpoint-v2"
+  sqliteBase64: string
+  profile: UserProfile
+  defaultCurrency: string | null
+  chatMessages: ChatMessage[]
+}
+
+/** Tiny (~300–1500B) encrypted append-only WAL operation */
+export type EncryptedWalOp =
+  | {
+      format: "trace-e2ee-op-v2"
+      kind: "sql_tx"
+      statements: TursoStatement[]
+    }
+  | {
+      format: "trace-e2ee-op-v2"
+      kind: "meta_update"
+      profile: UserProfile
+      defaultCurrency: string | null
+    }
+  | {
+      format: "trace-e2ee-op-v2"
+      kind: "chat_upsert"
+      messages: ChatMessage[]
+    }
+  | {
+      format: "trace-e2ee-op-v2"
+      kind: "chat_clear"
+    }
+
+export const WAL_COMPACTION_THRESHOLD = 40
+export const WAL_RETAINED_CHECKPOINTS = 5
+
+export const TURSO_WAL_SCHEMA_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS _trace_vault_checkpoints (
+    seq INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS _trace_vault_ops (
+    seq INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+]
+
 export const TURSO_META_SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS _trace_meta (
     key TEXT PRIMARY KEY,
@@ -61,6 +103,8 @@ export const TURSO_META_SCHEMA_STATEMENTS: string[] = [
     created_at TEXT NOT NULL
   )`,
 ]
+
+const E2EE_WAL_TABLES = new Set(["_trace_vault_checkpoints", "_trace_vault_ops"])
 
 /** Normalizes libsql://, wss://, https://, or bare hostname into https://<host> */
 export function normalizeTursoHttpUrl(rawUrl: string): string {
@@ -76,7 +120,6 @@ export function normalizeTursoHttpUrl(rawUrl: string): string {
     normalized = `https://${normalized}`
   }
   normalized = normalized.replace(/\/+$/, "").replace(/\/v2\/pipeline$/i, "")
-  // Basic URL validation
   const parsed = new URL(normalized)
   return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`
 }
@@ -130,6 +173,10 @@ function splitSqlStatements(script: string): string[] {
     .split(/;\s*(?:\n|$)/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && !s.startsWith("--"))
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`
 }
 
 export async function executeTursoPipeline(
@@ -248,6 +295,10 @@ export async function testTursoConnection(
   }
 }
 
+/* ============================================================================
+ * STANDARD (PLAINTEXT) TURSO SYNC HELPERS
+ * ==========================================================================*/
+
 export async function ensureTursoCoreTables(
   config: TursoConfig,
   fetchImpl: typeof fetch = fetch
@@ -300,10 +351,6 @@ export async function fetchTursoRevisionAndStats(
   }
 }
 
-function quoteIdent(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`
-}
-
 export async function pullFullStateFromTurso(
   config: TursoConfig,
   fetchImpl: typeof fetch = fetch
@@ -346,7 +393,6 @@ export async function pullFullStateFromTurso(
     }))
     .filter((t) => t.name && t.sql)
 
-  // Fetch all rows of every table in one pipelined batch
   const dataStmts: TursoStatement[] = tableDefs.map((t) => ({
     sql: `SELECT * FROM ${quoteIdent(t.name)}`,
   }))
@@ -396,7 +442,7 @@ export async function pullFullStateFromTurso(
         chatMessages.push(parsed)
       }
     } catch {
-      // ignore corrupted row
+      // ignore
     }
   }
 
@@ -411,10 +457,6 @@ export async function pullFullStateFromTurso(
   }
 }
 
-/**
- * Executes a batch of SQL statements inside an atomic transaction on Turso
- * and increments `_trace_meta.revision` in the same pipeline call.
- */
 export async function executeTursoWriteTransaction(
   config: TursoConfig,
   statements: TursoStatement[],
@@ -443,11 +485,6 @@ export async function executeTursoWriteTransaction(
   return { nextRevision }
 }
 
-/**
- * Atomically replaces all user tables, metadata, and chat history on Turso
- * from a complete local snapshot (used for initial cloud migration, 1-tap Undo,
- * Backup Import, and Factory Reset).
- */
 export async function pushFullStateToTurso(
   config: TursoConfig,
   payload: {
@@ -466,7 +503,6 @@ export async function pushFullStateToTurso(
 ): Promise<{ nextRevision: number }> {
   await ensureTursoCoreTables(config, fetchImpl)
 
-  // Inspect existing remote user tables so any removed tables are dropped cleanly
   const [remoteTablesRes] = await executeTursoPipeline(
     config,
     [
@@ -490,12 +526,10 @@ export async function pushFullStateToTurso(
     { sql: "BEGIN IMMEDIATE" },
   ]
 
-  // Drop existing remote user tables (foreign_keys is OFF outside tx)
   for (const name of remoteTableNames) {
     stmts.push({ sql: `DROP TABLE IF EXISTS ${quoteIdent(name)}` })
   }
 
-  // Recreate tables & insert all rows
   for (const tbl of payload.tables) {
     stmts.push({ sql: tbl.sql })
     if (tbl.rows.length > 0 && tbl.columns.length > 0) {
@@ -514,12 +548,10 @@ export async function pushFullStateToTurso(
     }
   }
 
-  // Recreate indexes
   for (const idxSql of payload.indexes) {
     stmts.push({ sql: idxSql })
   }
 
-  // Sync non-secret metadata (NEVER apiKey or tursoAuthToken!)
   stmts.push(
     {
       sql: `INSERT INTO _trace_meta (key, value, updated_at)
@@ -535,7 +567,6 @@ export async function pushFullStateToTurso(
     }
   )
 
-  // Sync chat messages
   stmts.push({ sql: `DELETE FROM _trace_chat_messages` })
   payload.chatMessages.forEach((msg, idx) => {
     stmts.push({
@@ -544,7 +575,6 @@ export async function pushFullStateToTurso(
     })
   })
 
-  // Bump revision
   stmts.push(
     {
       sql: `INSERT INTO _trace_meta (key, value, updated_at)
@@ -607,18 +637,26 @@ export async function pushChatMessagesToTurso(
   return executeTursoWriteTransaction(config, stmts, fetchImpl)
 }
 
+/* ============================================================================
+ * ZERO-KNOWLEDGE E2EE APPEND-ONLY WAL + ROLLING CHECKPOINTS (v2)
+ * ==========================================================================*/
+
+export interface TursoWalStatus {
+  hasWal: boolean
+  hasLegacyV1Vault: boolean
+  latestCheckpointSeq: number
+  headSeq: number
+  opsSinceCheckpoint: number
+  legacyTables: string[]
+}
+
 /**
- * Inspects whether a Turso database already stores a zero-knowledge encrypted
- * `_trace_vault` blob and whether any plaintext tables still exist remotely.
+ * Fast (~30ms) head inspection of the remote Turso database.
  */
-export async function inspectTursoVaultMode(
+export async function inspectTursoWalStatus(
   config: TursoConfig,
   fetchImpl: typeof fetch = fetch
-): Promise<{
-  hasVault: boolean
-  vaultRevision: number
-  plaintextTables: string[]
-}> {
+): Promise<TursoWalStatus> {
   const [tblRes] = await executeTursoPipeline(
     config,
     [
@@ -631,148 +669,305 @@ export async function inspectTursoVaultMode(
   )
 
   const tableNames = tblRes.rows.map((r) => String(r.name ?? "")).filter(Boolean)
-  const hasVaultTable = tableNames.includes("_trace_vault")
-  const plaintextTables = tableNames.filter((n) => n !== "_trace_vault")
+  const hasCkptTable = tableNames.includes("_trace_vault_checkpoints")
+  const hasOpsTable = tableNames.includes("_trace_vault_ops")
+  const hasLegacyV1Table = tableNames.includes("_trace_vault")
+  const legacyTables = tableNames.filter((n) => !E2EE_WAL_TABLES.has(n))
 
-  if (!hasVaultTable) {
-    return { hasVault: false, vaultRevision: 0, plaintextTables }
+  let hasLegacyV1Vault = false
+  if (hasLegacyV1Table) {
+    const [v1Res] = await executeTursoPipeline(
+      config,
+      [{ sql: `SELECT COUNT(*) AS cnt FROM _trace_vault WHERE id = 'main'` }],
+      fetchImpl
+    )
+    hasLegacyV1Vault = Number(v1Res.rows[0]?.cnt ?? 0) > 0
   }
 
-  const [rowRes] = await executeTursoPipeline(
+  if (!hasCkptTable || !hasOpsTable) {
+    return {
+      hasWal: false,
+      hasLegacyV1Vault,
+      latestCheckpointSeq: 0,
+      headSeq: 0,
+      opsSinceCheckpoint: 0,
+      legacyTables,
+    }
+  }
+
+  const [ckptRes, opRes] = await executeTursoPipeline(
     config,
-    [{ sql: `SELECT revision FROM _trace_vault WHERE id = 'main' LIMIT 1` }],
+    [
+      { sql: `SELECT COALESCE(MAX(seq), 0) AS max_seq, COUNT(*) AS cnt FROM _trace_vault_checkpoints` },
+      { sql: `SELECT COALESCE(MAX(seq), 0) AS max_seq, COUNT(*) AS cnt FROM _trace_vault_ops` },
+    ],
     fetchImpl
   )
 
-  if (rowRes.rows.length === 0) {
-    return { hasVault: false, vaultRevision: 0, plaintextTables }
+  const ckptCount = Number(ckptRes.rows[0]?.cnt ?? 0) || 0
+  const latestCheckpointSeq = Number(ckptRes.rows[0]?.max_seq ?? 0) || 0
+  const maxOpSeq = Number(opRes.rows[0]?.max_seq ?? 0) || 0
+  const headSeq = Math.max(latestCheckpointSeq, maxOpSeq)
+
+  let opsSinceCheckpoint = 0
+  if (maxOpSeq > latestCheckpointSeq) {
+    const [sinceRes] = await executeTursoPipeline(
+      config,
+      [
+        {
+          sql: `SELECT COUNT(*) AS cnt FROM _trace_vault_ops WHERE seq > ?`,
+          args: [latestCheckpointSeq],
+        },
+      ],
+      fetchImpl
+    )
+    opsSinceCheckpoint = Number(sinceRes.rows[0]?.cnt ?? 0) || 0
   }
 
   return {
-    hasVault: true,
-    vaultRevision: Number(rowRes.rows[0]?.revision ?? 0) || 0,
-    plaintextTables,
+    hasWal: ckptCount > 0,
+    hasLegacyV1Vault,
+    latestCheckpointSeq,
+    headSeq,
+    opsSinceCheckpoint,
+    legacyTables,
   }
 }
 
-export async function pullEncryptedVaultFromTurso(
+export async function pullLegacyV1VaultFromTurso(
   config: TursoConfig,
   encryptionKey: string,
   fetchImpl: typeof fetch = fetch
-): Promise<{ revision: number; bundle: DecryptedVaultBundle }> {
+): Promise<LegacyV1VaultBundle> {
   const [res] = await executeTursoPipeline(
     config,
-    [{ sql: `SELECT revision, payload FROM _trace_vault WHERE id = 'main' LIMIT 1` }],
+    [{ sql: `SELECT payload FROM _trace_vault WHERE id = 'main' LIMIT 1` }],
     fetchImpl
   )
-
-  const row = res.rows[0]
-  if (!row || typeof row.payload !== "string") {
-    throw new Error("Encrypted cloud vault row not found in Turso.")
+  const payload = res.rows[0]?.payload
+  if (typeof payload !== "string") {
+    throw new Error("Legacy v1 vault row not found.")
   }
+  const plain = await decryptVaultPayload(payload, encryptionKey)
+  const parsed = JSON.parse(plain) as LegacyV1VaultBundle
+  if (parsed.format !== "trace-e2ee-v1" || typeof parsed.sqliteBase64 !== "string") {
+    throw new Error("Invalid legacy v1 encrypted vault.")
+  }
+  return parsed
+}
 
-  const plaintextJson = await decryptVaultPayload(row.payload, encryptionKey)
-  let bundle: DecryptedVaultBundle
+/**
+ * Appends ONE tiny (~300–1500B) AES-256-GCM encrypted delta op into `_trace_vault_ops`.
+ * Uses SQLite PRIMARY KEY on `seq` as an atomic optimistic lock against concurrent writes
+ * from another device (never overwrites or re-uploads the full database!).
+ */
+export async function appendEncryptedWalOpToTurso(
+  config: TursoConfig,
+  op: EncryptedWalOp,
+  expectedHeadSeq: number,
+  encryptionKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ nextSeq: number; encryptedBytes: number }> {
+  const encryptedEnvelope = await encryptVaultPayload(JSON.stringify(op), encryptionKey)
+  const nextSeq = expectedHeadSeq + 1
+  const now = new Date().toISOString()
+
   try {
-    bundle = JSON.parse(plaintextJson) as DecryptedVaultBundle
-  } catch {
-    throw new Error("Decrypted cloud vault payload is not valid JSON.")
-  }
-
-  if (bundle.format !== "trace-e2ee-v1" || typeof bundle.sqliteBase64 !== "string") {
-    throw new Error("Unrecognized decrypted Trace vault format.")
+    await executeTursoPipeline(
+      config,
+      [
+        { sql: "BEGIN IMMEDIATE" },
+        // Guard: fail cleanly if headSeq across checkpoints & ops no longer matches expectedHeadSeq
+        {
+          sql: `INSERT INTO _trace_vault_ops (seq, payload, created_at)
+                SELECT ?, ?, ?
+                WHERE MAX(
+                  (SELECT COALESCE(MAX(seq), 0) FROM _trace_vault_checkpoints),
+                  (SELECT COALESCE(MAX(seq), 0) FROM _trace_vault_ops)
+                ) = ?`,
+          args: [nextSeq, encryptedEnvelope, now, expectedHeadSeq],
+        },
+        { sql: "COMMIT" },
+      ],
+      fetchImpl
+    ).then((results) => {
+      const insertResult = results[1]
+      if (!insertResult || insertResult.affectedRowCount !== 1) {
+        throw new Error("WAL_SEQ_CONFLICT")
+      }
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (
+      msg.includes("WAL_SEQ_CONFLICT") ||
+      /UNIQUE constraint failed|PRIMARY KEY/i.test(msg)
+    ) {
+      throw new Error(
+        "Cloud vault was updated from another device (sequence conflict). Syncing latest encrypted changes — please retry."
+      )
+    }
+    throw err
   }
 
   return {
-    revision: Number(row.revision ?? 0) || 0,
-    bundle,
+    nextSeq,
+    encryptedBytes: encryptedEnvelope.length,
   }
 }
 
 /**
- * Encrypts the entire SQLite database + profile + chat locally with AES-256-GCM,
- * writes the scrambled ciphertext into `_trace_vault`, checks optimistic revision
- * to prevent cross-device clobbering, and drops all legacy plaintext tables from Turso.
+ * Writes a new encrypted checkpoint row into `_trace_vault_checkpoints`, retains the
+ * latest `WAL_RETAINED_CHECKPOINTS` encrypted checkpoints as a cloud safety net,
+ * compacts superseded ops, and drops any legacy plaintext or v1 tables.
  */
-export async function pushEncryptedVaultToTurso(
+export async function writeEncryptedWalCheckpointToTurso(
   config: TursoConfig,
-  bundle: DecryptedVaultBundle,
+  bundle: EncryptedCheckpointBundle,
   encryptionKey: string,
   options: {
-    expectedRevision?: number | null
-    scrubPlaintextTables?: boolean
+    expectedHeadSeq?: number | null
+    scrubLegacyTables?: boolean
   } = {},
   fetchImpl: typeof fetch = fetch
-): Promise<{ nextRevision: number; scrubbedTables: string[] }> {
+): Promise<{ nextSeq: number; scrubbedTables: string[] }> {
   const encryptedEnvelope = await encryptVaultPayload(JSON.stringify(bundle), encryptionKey)
-  const inspect = await inspectTursoVaultMode(config, fetchImpl)
+  const status = await inspectTursoWalStatus(config, fetchImpl)
+
+  if (
+    typeof options.expectedHeadSeq === "number" &&
+    status.hasWal &&
+    status.headSeq !== options.expectedHeadSeq
+  ) {
+    throw new Error(
+      "Cloud vault was updated from another device (sequence conflict). Syncing latest encrypted changes — please retry."
+    )
+  }
+
+  const nextSeq = Math.max(status.headSeq, options.expectedHeadSeq ?? 0) + 1
   const now = new Date().toISOString()
-
-  const shouldScrub = options.scrubPlaintextTables !== false && inspect.plaintextTables.length > 0
-  const useOptimisticLock =
-    inspect.hasVault &&
-    typeof options.expectedRevision === "number" &&
-    options.expectedRevision > 0
-
-  const nextRevision = useOptimisticLock
-    ? options.expectedRevision! + 1
-    : Math.max(inspect.vaultRevision, options.expectedRevision ?? 0) + 1
+  const shouldScrub = options.scrubLegacyTables !== false && status.legacyTables.length > 0
 
   const stmts: TursoStatement[] = [
     { sql: "PRAGMA foreign_keys = OFF" },
     { sql: "BEGIN IMMEDIATE" },
-    { sql: TURSO_VAULT_TABLE_SQL },
+    ...TURSO_WAL_SCHEMA_STATEMENTS.map((sql) => ({ sql })),
+    {
+      sql: `INSERT INTO _trace_vault_checkpoints (seq, payload, created_at) VALUES (?, ?, ?)`,
+      args: [nextSeq, encryptedEnvelope, now],
+    },
+    // Compact ops already captured inside this checkpoint
+    {
+      sql: `DELETE FROM _trace_vault_ops WHERE seq < ?`,
+      args: [nextSeq],
+    },
+    // Keep the last N rolling encrypted checkpoints as cloud time-machine safety net
+    {
+      sql: `DELETE FROM _trace_vault_checkpoints
+            WHERE seq NOT IN (
+              SELECT seq FROM _trace_vault_checkpoints ORDER BY seq DESC LIMIT ?
+            )`,
+      args: [WAL_RETAINED_CHECKPOINTS],
+    },
   ]
 
-  let writeStmtIdx = -1
-  if (useOptimisticLock) {
-    writeStmtIdx = stmts.length
-    stmts.push({
-      sql: `UPDATE _trace_vault
-            SET revision = ?, payload = ?, updated_at = ?
-            WHERE id = 'main' AND revision = ?`,
-      args: [nextRevision, encryptedEnvelope, now, options.expectedRevision!],
-    })
-  } else {
-    writeStmtIdx = stmts.length
-    stmts.push({
-      sql: `INSERT INTO _trace_vault (id, revision, payload, updated_at)
-            VALUES ('main', ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              revision = excluded.revision,
-              payload = excluded.payload,
-              updated_at = excluded.updated_at`,
-      args: [nextRevision, encryptedEnvelope, now],
-    })
-  }
-
   if (shouldScrub) {
-    for (const tbl of inspect.plaintextTables) {
+    for (const tbl of status.legacyTables) {
       stmts.push({ sql: `DROP TABLE IF EXISTS ${quoteIdent(tbl)}` })
     }
   }
 
   stmts.push({ sql: "COMMIT" }, { sql: "PRAGMA foreign_keys = ON" })
+  await executeTursoPipeline(config, stmts, fetchImpl)
 
-  const results = await executeTursoPipeline(config, stmts, fetchImpl)
-
-  if (useOptimisticLock && results[writeStmtIdx]?.affectedRowCount === 0) {
-    throw new Error(
-      "Cloud vault was updated from another device (revision conflict). Tap Sync to fetch the latest encrypted state before making changes."
-    )
-  }
-
-  // Best-effort VACUUM outside transaction when plaintext tables were dropped
   if (shouldScrub) {
     try {
       await executeTursoPipeline(config, [{ sql: "VACUUM" }], fetchImpl)
     } catch {
-      // Some hosted SQLite tiers disallow manual VACUUM; tables are already dropped
+      // Optional best-effort VACUUM; legacy tables are already dropped
     }
   }
 
   return {
-    nextRevision,
-    scrubbedTables: shouldScrub ? inspect.plaintextTables : [],
+    nextSeq,
+    scrubbedTables: shouldScrub ? status.legacyTables : [],
   }
+}
+
+/**
+ * Fetches ONLY the missing encrypted ops (`WHERE seq > afterSeq`) — zero checkpoint download!
+ */
+export async function pullEncryptedWalOpsSince(
+  config: TursoConfig,
+  afterSeq: number,
+  encryptionKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<Array<{ seq: number; op: EncryptedWalOp }>> {
+  const [res] = await executeTursoPipeline(
+    config,
+    [
+      {
+        sql: `SELECT seq, payload FROM _trace_vault_ops WHERE seq > ? ORDER BY seq ASC`,
+        args: [afterSeq],
+      },
+    ],
+    fetchImpl
+  )
+
+  const out: Array<{ seq: number; op: EncryptedWalOp }> = []
+  for (const row of res.rows) {
+    const seq = Number(row.seq ?? 0)
+    const payload = String(row.payload ?? "")
+    const plain = await decryptVaultPayload(payload, encryptionKey)
+    const op = JSON.parse(plain) as EncryptedWalOp
+    if (op.format !== "trace-e2ee-op-v2") {
+      throw new Error(`Unsupported encrypted WAL op format at seq ${seq}.`)
+    }
+    out.push({ seq, op })
+  }
+  return out
+}
+
+/**
+ * Fetches the latest encrypted checkpoint + any trailing encrypted ops after it
+ * (used only on brand-new devices, full pull, or when local device fell behind a checkpoint).
+ */
+export async function pullLatestEncryptedCheckpointAndOps(
+  config: TursoConfig,
+  encryptionKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  checkpointSeq: number
+  checkpoint: EncryptedCheckpointBundle
+  trailingOps: Array<{ seq: number; op: EncryptedWalOp }>
+  headSeq: number
+}> {
+  const [ckptRes] = await executeTursoPipeline(
+    config,
+    [{ sql: `SELECT seq, payload FROM _trace_vault_checkpoints ORDER BY seq DESC LIMIT 1` }],
+    fetchImpl
+  )
+
+  const row = ckptRes.rows[0]
+  if (!row || typeof row.payload !== "string") {
+    throw new Error("No encrypted cloud checkpoint found in Turso.")
+  }
+
+  const checkpointSeq = Number(row.seq ?? 0)
+  const plain = await decryptVaultPayload(row.payload, encryptionKey)
+  const checkpoint = JSON.parse(plain) as EncryptedCheckpointBundle
+  if (checkpoint.format !== "trace-e2ee-checkpoint-v2" || typeof checkpoint.sqliteBase64 !== "string") {
+    throw new Error("Malformed encrypted checkpoint payload.")
+  }
+
+  const trailingOps = await pullEncryptedWalOpsSince(
+    config,
+    checkpointSeq,
+    encryptionKey,
+    fetchImpl
+  )
+
+  const headSeq =
+    trailingOps.length > 0 ? trailingOps[trailingOps.length - 1].seq : checkpointSeq
+
+  return { checkpointSeq, checkpoint, trailingOps, headSeq }
 }
