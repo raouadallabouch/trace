@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Brain,
   Check,
@@ -18,48 +19,35 @@ import {
   UserCheck,
 } from "lucide-react"
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { getMessageChannelId, type TraceChannelConfig } from "@/ai/channels"
 import { runAccountantTurn } from "@/ai/deepseekClient"
 import { formatMoney, hasArabic } from "@/lib/rtl"
 import { loadSettings, updateSettings } from "@/lib/storage"
-import type { AccountRow, AppSettings, ChatMessage, ToolExecutionReceipt } from "@/types"
+import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
+import { ChannelIcon } from "./ChannelSidebar"
 import GlyphButton from "./GlyphButton"
 import MarkdownContent from "./MarkdownContent"
 
 interface ChatViewProps {
+  channel: TraceChannelConfig
+  isVisible: boolean
   engine: TraceSqliteEngine
   settings: AppSettings
   accounts: AccountRow[]
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
   messages: ChatMessage[]
   readOnlyOffline?: boolean
-  onMessagesChange: (next: ChatMessage[], options?: { skipCloudSync?: boolean }) => void
-  onStreamingChange?: (streaming: boolean) => void
+  onChannelMessagesChange: (
+    channelId: ChatChannelId,
+    nextChannelMessages: ChatMessage[],
+    options?: { skipCloudSync?: boolean }
+  ) => void
+  onCloudPulled?: () => Promise<void>
+  onStreamingChange?: (channelId: ChatChannelId, streaming: boolean) => void
   onOpenSettings: () => void
   onOpenDatabase: () => void
+  onMobileBack?: () => void
 }
-
-const STARTER_PROMPTS = [
-  {
-    label: "SET OPENING BALANCE",
-    text: "I currently have 1,500 dh in cash. Please create my Cash account.",
-    rtl: false,
-  },
-  {
-    label: "ADD BANK PASSBOOK",
-    text: "I opened a new bank passbook savings account and deposited 2,000 dh into it.",
-    rtl: false,
-  },
-  {
-    label: "RECONCILE CHECK",
-    text: "My cash balance is now 1,280.",
-    rtl: false,
-  },
-  {
-    label: "العربية (MSA)",
-    text: "أريد أن أبدأ بتتبع مصاريفي وحساباتي المالية بدقة.",
-    rtl: true,
-  },
-]
 
 function formatTime(iso: string): string {
   try {
@@ -315,16 +303,20 @@ const ThinkingTraceBlock: React.FC<{
 }
 
 export const ChatView: React.FC<ChatViewProps> = ({
+  channel,
+  isVisible,
   engine,
   settings,
   accounts,
   balancesByCurrency,
   messages,
   readOnlyOffline = false,
-  onMessagesChange,
+  onChannelMessagesChange,
+  onCloudPulled,
   onStreamingChange,
   onOpenSettings,
   onOpenDatabase,
+  onMobileBack,
 }) => {
   const [input, setInput] = useState("")
   const [isStreaming, setIsStreaming] = useState(false)
@@ -342,10 +334,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const inputHasArabic = hasArabic(input)
 
   useEffect(() => {
+    if (!isVisible) return
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [messages.length, liveContent, liveReceipts.length, liveToolStatus])
+  }, [isVisible, messages.length, liveContent, liveReceipts.length, liveToolStatus])
 
-  // Auto-resize textarea smoothly
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
@@ -371,7 +363,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ),
         }
       })
-      onMessagesChange(updated)
+      onChannelMessagesChange(channel.id, updated)
       setUndoBanner(`Reverted: ${res.restoredSummary}`)
       setTimeout(() => setUndoBanner(null), 4000)
     } catch (err) {
@@ -386,20 +378,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!text || isStreaming || readOnlyOffline) return
 
     const userMsg: ChatMessage = {
-      id: `msg_${Date.now().toString(36)}_u`,
+      id: `msg_${Date.now().toString(36)}_${channel.id}_u`,
+      channelId: channel.id,
       role: "user",
       content: text,
       createdAt: new Date().toISOString(),
     }
 
-    // Show user message and clear composer immediately (0ms delay),
+    // Show user message and clear input immediately (0ms delay),
     // before any cloud sync or AI network request runs.
     const optimisticMessages = [...messages, userMsg]
     if (!overrideText) setInput("")
-    onMessagesChange(optimisticMessages, { skipCloudSync: true })
+    onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
 
     setIsStreaming(true)
-    onStreamingChange?.(true)
+    onStreamingChange?.(channel.id, true)
     setLiveContent("")
     setLiveToolStatus(null)
     setLiveReceipts([])
@@ -415,16 +408,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
     let effectiveSettings = settings
 
     try {
-      // Quietly check for newer cloud updates from another device before invoking the AI
       if (engine.isCloudEnabled() && engine.isOnline()) {
         try {
           const syncRes = await engine.syncWithCloud("auto")
           if (syncRes.action === "pulled") {
-            const pulledMessages = await engine.getPersistence().loadChatMessages()
-            const withoutCurrent = pulledMessages.filter((m) => m.id !== userMsg.id)
-            basePriorMessages = withoutCurrent
-            currentMessages = [...withoutCurrent, userMsg]
-            onMessagesChange(currentMessages, { skipCloudSync: true })
+            const pulledAll = await engine.getPersistence().loadChatMessages()
+            const pulledForChannel = pulledAll.filter(
+              (m) => getMessageChannelId(m) === channel.id && m.id !== userMsg.id
+            )
+            basePriorMessages = pulledForChannel
+            currentMessages = [...pulledForChannel, userMsg]
+            if (onCloudPulled) {
+              await onCloudPulled()
+            }
+            onChannelMessagesChange(channel.id, currentMessages, { skipCloudSync: true })
             effectiveSettings = loadSettings()
           }
         } catch {
@@ -433,6 +430,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
 
       const result = await runAccountantTurn({
+        channelId: channel.id,
         userInput: text,
         priorMessages: basePriorMessages,
         settings: effectiveSettings,
@@ -456,7 +454,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       })
 
       const assistantMsg: ChatMessage = {
-        id: `msg_${Date.now().toString(36)}_a`,
+        id: `msg_${Date.now().toString(36)}_${channel.id}_a`,
+        channelId: channel.id,
         role: "assistant",
         content: result.content,
         reasoningContent: result.reasoningContent || undefined,
@@ -464,7 +463,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         apiTurnMessages: result.apiTurnMessages,
         createdAt: new Date().toISOString(),
       }
-      onMessagesChange([...currentMessages, assistantMsg])
+      onChannelMessagesChange(channel.id, [...currentMessages, assistantMsg])
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError"
       const errText = isAbort
@@ -474,7 +473,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           : "Unexpected error talking to DeepSeek."
 
       const errorMsg: ChatMessage = {
-        id: `msg_${Date.now().toString(36)}_err`,
+        id: `msg_${Date.now().toString(36)}_${channel.id}_err`,
+        channelId: channel.id,
         role: "assistant",
         content: streamedContent,
         reasoningContent: streamedReasoning || undefined,
@@ -482,11 +482,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         error: errText,
         createdAt: new Date().toISOString(),
       }
-      onMessagesChange([...currentMessages, errorMsg])
+      onChannelMessagesChange(channel.id, [...currentMessages, errorMsg])
     } finally {
       abortRef.current = null
       setIsStreaming(false)
-      onStreamingChange?.(false)
+      onStreamingChange?.(channel.id, false)
       setLiveContent("")
       setLiveToolStatus(null)
       setLiveReceipts([])
@@ -504,30 +504,53 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
-  return (
-    <div className="flex flex-col flex-1 min-h-0 w-full max-w-5xl mx-auto px-4 sm:px-8">
-      {/* Compact Live Ledger Strip (100% offline, instant SQLite snapshot) */}
-      <div className="py-3 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2.5 bg-white/90">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
-          {balancesByCurrency.length === 0 ? (
-            <span className="font-departure text-[11px] uppercase tracking-wider text-neutral-500">
-              LEDGER EMPTY · 0 ACCOUNTS
-            </span>
-          ) : (
-            balancesByCurrency.map((item) => (
-              <div key={item.currency} className="flex items-baseline gap-1.5">
-                <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                  NET ({item.currency})
-                </span>
-                <span className="font-departure text-sm sm:text-base font-bold text-neutral-950 tabular-nums" dir="ltr">
-                  {formatMoney(item.total, item.currency)}
-                </span>
-              </div>
-            ))
-          )}
+  const assistantLabel = `TRACE ${channel.name.toUpperCase()}`
 
-          {accounts.length > 0 && (
-            <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto max-w-md">
+  return (
+    <div className="flex flex-col flex-1 min-h-0 w-full bg-white">
+      {/* Channel Header + Compact Live Ledger Strip */}
+      <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 bg-white/95 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onMobileBack && (
+            <button
+              type="button"
+              onClick={onMobileBack}
+              className="md:hidden inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 font-departure text-[10px] uppercase tracking-wider text-neutral-700 cursor-pointer shrink-0"
+              aria-label="Back to chats"
+            >
+              <ArrowLeft className="w-3 h-3" />
+              <span>CHATS</span>
+            </button>
+          )}
+          <div
+            className={`w-7 h-7 border flex items-center justify-center shrink-0 ${
+              channel.id === "accountant"
+                ? "border-neutral-950 bg-neutral-950 text-white"
+                : "border-neutral-300 bg-neutral-50 text-neutral-800"
+            }`}
+          >
+            <ChannelIcon channelId={channel.id} className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-sm sm:text-base font-bold text-neutral-950 truncate">
+                {channel.name}
+              </h2>
+              {channel.badge && (
+                <span className="font-departure text-[9px] uppercase tracking-wider px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
+                  {channel.badge}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-neutral-500 truncate hidden sm:block">
+              {channel.shortSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 ms-auto min-w-0">
+          {balancesByCurrency.length > 0 && (
+            <div className="hidden lg:flex items-center gap-2 overflow-x-auto max-w-md">
               {accounts.slice(0, 3).map((acc) => (
                 <button
                   key={acc.id}
@@ -545,328 +568,335 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenDatabase}
-                  className="font-departure text-[10px] uppercase text-[#0052ff] hover:underline cursor-pointer"
+                  className="font-departure text-[10px] uppercase text-[#0052ff] hover:underline cursor-pointer shrink-0"
                 >
-                  +{accounts.length - 3} MORE
+                  +{accounts.length - 3}
                 </button>
               )}
             </div>
           )}
-        </div>
 
-        <div className="flex items-center gap-2 ms-auto">
-          <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500">
-            CUR:{" "}
-            <strong className="text-neutral-900">
-              {settings.defaultCurrency ?? "UNSET"}
-            </strong>
-          </span>
-          <button
-            type="button"
-            onClick={onOpenDatabase}
-            className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 text-[10px] font-departure uppercase tracking-wider text-neutral-600 hover:text-neutral-950 transition-colors cursor-pointer"
-          >
-            <Database className="w-3 h-3" />
-            <span className="hidden xs:inline">LEDGER</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {balancesByCurrency.length > 0 && (
+              <span
+                className="md:hidden font-departure text-xs font-bold text-neutral-950 tabular-nums"
+                dir="ltr"
+              >
+                {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onOpenDatabase}
+              className="md:hidden inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 text-[10px] font-departure uppercase tracking-wider text-neutral-600 hover:text-neutral-950 transition-colors cursor-pointer"
+              title="Open Database"
+            >
+              <Database className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Undo feedback strip */}
-      {undoBanner && (
-        <div className="mt-3 px-3 py-2 border border-neutral-950 bg-neutral-50 flex items-center justify-between gap-2 text-xs">
-          <span className="font-departure text-neutral-900">{undoBanner}</span>
-          <button
-            type="button"
-            onClick={() => setUndoBanner(null)}
-            className="font-departure text-[10px] uppercase text-neutral-500 hover:text-neutral-950 cursor-pointer"
-          >
-            DISMISS
-          </button>
-        </div>
-      )}
-
-      {/* Missing API key setup notice */}
-      {!settings.apiKey && (
-        <div className="mt-4 p-4 border-s-2 border-[#0052ff] border-y border-e border-neutral-200 bg-neutral-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <p className="font-departure text-[11px] uppercase tracking-wider text-[#0052ff]">
-              SETUP REQUIRED · ON-DEVICE API KEY
-            </p>
-            <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed">
-              Paste your DeepSeek API key in Settings to activate your accountant. Your key stays strictly in local storage and talks directly to DeepSeek.
-            </p>
-          </div>
-          <GlyphButton
-            variant="reversed"
-            onClick={onOpenSettings}
-            className="h-9 px-4 text-xs shrink-0 self-start sm:self-center"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>SETTINGS</span>
-          </GlyphButton>
-        </div>
-      )}
-
       {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto py-5 space-y-6">
-        {messages.length === 0 && !isStreaming ? (
-          <div className="py-6 sm:py-10 space-y-8">
-            <div className="space-y-3 max-w-2xl">
-              <p className="font-departure text-xs uppercase tracking-[0.14em] text-[#0052ff]">
-                LOCAL-FIRST AI ACCOUNTANT · SQLITE + DEEPSEEK FLASH
-              </p>
-              <h1 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-neutral-950 leading-[1.08]">
-                Every dirham, every account, audited on your device.
-              </h1>
-              <p className="text-sm text-neutral-600 leading-relaxed max-w-[60ch]">
-                Tell Trace your balances, expenses, transfers, or new bank accounts in English or Arabic. All math and records run locally in SQLite—and Trace will always question unexplained balance gaps before touching your books.
-              </p>
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
+        <div className="max-w-4xl mx-auto space-y-6">
+          {/* Undo feedback strip */}
+          {undoBanner && (
+            <div className="px-3 py-2 border border-neutral-950 bg-neutral-50 flex items-center justify-between gap-2 text-xs">
+              <span className="font-departure text-neutral-900">{undoBanner}</span>
+              <button
+                type="button"
+                onClick={() => setUndoBanner(null)}
+                className="font-departure text-[10px] uppercase text-neutral-500 hover:text-neutral-950 cursor-pointer"
+              >
+                DISMISS
+              </button>
             </div>
+          )}
 
-            <div className="border-t-2 border-neutral-950 pt-4 space-y-3">
-              <p className="font-departure text-[11px] uppercase tracking-widest text-neutral-500">
-                QUICK STARTERS
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {STARTER_PROMPTS.map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() => {
-                      if (settings.apiKey) {
-                        void sendMessage(item.text)
-                      } else {
-                        setInput(item.text)
-                        textareaRef.current?.focus()
-                      }
-                    }}
-                    className="group p-3.5 border border-neutral-200 hover:border-[#0052ff] bg-white text-left transition-colors cursor-pointer space-y-1.5"
+          {/* Missing API key setup notice */}
+          {!settings.apiKey && (
+            <div className="p-4 border-s-2 border-[#0052ff] border-y border-e border-neutral-200 bg-neutral-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-departure text-[11px] uppercase tracking-wider text-[#0052ff]">
+                  SETUP REQUIRED · ON-DEVICE API KEY
+                </p>
+                <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed">
+                  Paste your DeepSeek API key in Settings to activate AI chats. Your key stays strictly on your device and talks directly to DeepSeek.
+                </p>
+              </div>
+              <GlyphButton
+                variant="reversed"
+                onClick={onOpenSettings}
+                className="h-9 px-4 text-xs shrink-0 self-start sm:self-center"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>SETTINGS</span>
+              </GlyphButton>
+            </div>
+          )}
+
+          {messages.length === 0 && !isStreaming ? (
+            <div className="py-6 sm:py-10 space-y-8">
+              <div className="space-y-3 max-w-2xl">
+                <p className="font-departure text-xs uppercase tracking-[0.14em] text-[#0052ff]">
+                  {channel.heroKicker}
+                </p>
+                <h1 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-neutral-950 leading-[1.08]">
+                  {channel.heroTitle}
+                </h1>
+                <p className="text-sm text-neutral-600 leading-relaxed max-w-[60ch]">
+                  {channel.heroBody}
+                </p>
+              </div>
+
+              {channel.starters.length > 0 && (
+                <div className="border-t-2 border-neutral-950 pt-4 space-y-3">
+                  <p className="font-departure text-[11px] uppercase tracking-widest text-neutral-500">
+                    QUICK STARTERS
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {channel.starters.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          if (settings.apiKey && !readOnlyOffline) {
+                            void sendMessage(item.text)
+                          } else {
+                            setInput(item.text)
+                            textareaRef.current?.focus()
+                          }
+                        }}
+                        className="group p-3.5 border border-neutral-200 hover:border-[#0052ff] bg-white text-left transition-colors cursor-pointer space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500 group-hover:text-[#0052ff]">
+                            {item.label}
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#0052ff]" />
+                        </div>
+                        <p
+                          dir={item.rtl ? "rtl" : "ltr"}
+                          className={`text-xs sm:text-sm text-neutral-800 leading-snug ${
+                            item.rtl ? "font-cairo text-right" : "font-sans"
+                          }`}
+                        >
+                          {item.text}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {messages.map((msg) => {
+                const isUser = msg.role === "user"
+                return (
+                  <article
+                    key={msg.id}
+                    className={
+                      isUser
+                        ? "ps-3.5 sm:ps-4 py-3 pe-3 border-s-2 border-neutral-950 bg-neutral-50/90 space-y-1.5"
+                        : `ps-3.5 sm:ps-4 py-1 border-s-2 ${
+                            msg.error ? "border-red-600" : "border-[#0052ff]"
+                          } space-y-2.5`
+                    }
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500 group-hover:text-[#0052ff]">
-                        {item.label}
+                      <span
+                        className={`font-departure text-[10px] uppercase tracking-[0.12em] ${
+                          isUser
+                            ? "text-neutral-600"
+                            : msg.error
+                              ? "text-red-600"
+                              : "text-[#0052ff]"
+                        }`}
+                      >
+                        {isUser ? "YOU" : assistantLabel}
                       </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#0052ff]" />
+                      <span className="font-departure text-[10px] text-neutral-400">
+                        {formatTime(msg.createdAt)}
+                      </span>
                     </div>
-                    <p
-                      dir={item.rtl ? "rtl" : "ltr"}
-                      className={`text-xs sm:text-sm text-neutral-800 leading-snug ${
-                        item.rtl ? "font-cairo text-right" : "font-sans"
-                      }`}
-                    >
-                      {item.text}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <>
-            {messages.map((msg) => {
-              const isUser = msg.role === "user"
-              return (
-                <article
-                  key={msg.id}
-                  className={
-                    isUser
-                      ? "ps-3.5 sm:ps-4 py-3 pe-3 border-s-2 border-neutral-950 bg-neutral-50/90 space-y-1.5"
-                      : `ps-3.5 sm:ps-4 py-1 border-s-2 ${
-                          msg.error ? "border-red-600" : "border-[#0052ff]"
-                        } space-y-2.5`
-                  }
-                >
+
+                    {!isUser && msg.toolReceipts && msg.toolReceipts.length > 0 && (
+                      <ThinkingTraceBlock
+                        toolReceipts={msg.toolReceipts}
+                        onUndo={readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt}
+                        undoingId={undoingId}
+                      />
+                    )}
+
+                    {msg.content && <MarkdownContent content={msg.content} />}
+
+                    {msg.error && (
+                      <div className="p-2.5 border border-red-300 bg-red-50/60 flex items-start gap-2 text-xs text-red-700">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{msg.error}</span>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+
+              {/* Live streaming assistant turn */}
+              {isStreaming && (
+                <article className="ps-3.5 sm:ps-4 py-1 border-s-2 border-[#0052ff] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`font-departure text-[10px] uppercase tracking-[0.12em] ${
-                        isUser
-                          ? "text-neutral-600"
-                          : msg.error
-                            ? "text-red-600"
-                            : "text-[#0052ff]"
-                      }`}
-                    >
-                      {isUser ? "YOU" : "TRACE ACCOUNTANT"}
-                    </span>
-                    <span className="font-departure text-[10px] text-neutral-400">
-                      {formatTime(msg.createdAt)}
+                    <span className="font-departure text-[10px] uppercase tracking-[0.12em] text-[#0052ff] inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{assistantLabel}</span>
                     </span>
                   </div>
 
-                  {!isUser && msg.toolReceipts && msg.toolReceipts.length > 0 && (
+                  {(liveReceipts.length > 0 || liveToolStatus) && (
                     <ThinkingTraceBlock
-                      toolReceipts={msg.toolReceipts}
-                      onUndo={readOnlyOffline ? undefined : handleUndoReceipt}
-                      undoingId={undoingId}
+                      toolReceipts={liveReceipts}
+                      isLive
+                      liveToolStatus={liveToolStatus}
                     />
                   )}
 
-                  {msg.content && <MarkdownContent content={msg.content} />}
-
-                  {msg.error && (
-                    <div className="p-2.5 border border-red-300 bg-red-50/60 flex items-start gap-2 text-xs text-red-700">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{msg.error}</span>
+                  {liveContent ? (
+                    <MarkdownContent content={liveContent} />
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs font-departure uppercase tracking-wider text-neutral-400">
+                      <span>{settings.thinkingEnabled ? "THINKING..." : "COMPOSING..."}</span>
                     </div>
                   )}
                 </article>
-              )
-            })}
-
-            {/* Live streaming assistant turn */}
-            {isStreaming && (
-              <article className="ps-3.5 sm:ps-4 py-1 border-s-2 border-[#0052ff] space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-departure text-[10px] uppercase tracking-[0.12em] text-[#0052ff] inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>TRACE ACCOUNTANT</span>
-                  </span>
-                </div>
-
-                {(liveReceipts.length > 0 || liveToolStatus) && (
-                  <ThinkingTraceBlock
-                    toolReceipts={liveReceipts}
-                    isLive
-                    liveToolStatus={liveToolStatus}
-                  />
-                )}
-
-                {liveContent ? (
-                  <MarkdownContent content={liveContent} />
-                ) : (
-                  <div className="flex items-center gap-2 text-xs font-departure uppercase tracking-wider text-neutral-400">
-                    <span>{settings.thinkingEnabled ? "THINKING..." : "COMPOSING..."}</span>
-                  </div>
-                )}
-              </article>
-            )}
-          </>
-        )}
-        <div ref={bottomRef} />
+              )}
+            </>
+          )}
+          <div ref={bottomRef} />
+        </div>
       </div>
 
-      {/* Architectural Sticky Composer with integrated `Think` toggle button inside input box */}
-      <div className="sticky bottom-0 z-20 pt-2 pb-3 safe-pb bg-gradient-to-t from-white via-white to-white/90">
-        {readOnlyOffline && (
-          <div className="mb-2 px-3 py-1.5 border border-amber-500/60 bg-amber-50 text-amber-800 flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
-            <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span>OFFLINE READ-ONLY · RECONNECT TO CHAT OR MODIFY YOUR LEDGER</span>
-          </div>
-        )}
-        <div
-          className={`border bg-white transition-colors ${
-            readOnlyOffline
-              ? "border-neutral-300 bg-neutral-50/70"
-              : "border-neutral-950 focus-within:border-[#0052ff]"
-          }`}
-        >
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            dir="auto"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            disabled={isStreaming || readOnlyOffline}
-            placeholder={
-              readOnlyOffline
-                ? "Offline — you can read your cached history and browse Database offline, reconnect to chat..."
-                : "Message Trace in English or العربية — e.g. 'Spent 85 dh on groceries' or 'My cash is 400'..."
-            }
-            className={`w-full px-3.5 pt-3 pb-2 bg-transparent text-sm sm:text-[15px] text-neutral-950 placeholder:text-neutral-400 outline-none resize-none leading-relaxed max-h-40 disabled:cursor-not-allowed ${
-              inputHasArabic ? "font-cairo" : "font-sans"
-            }`}
-          />
-
-          {/* Bottom control strip INSIDE the input box */}
-          <div className="px-2.5 pb-2.5 pt-1 flex items-center justify-between gap-2 border-t border-neutral-100">
-            <div className="flex items-center gap-2">
-              {/* Dedicated `Think` button inside input box — ON by default */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.thinkingEnabled}
-                onClick={handleToggleThink}
-                disabled={isStreaming}
-                title={
-                  settings.thinkingEnabled
-                    ? "DeepSeek Thinking Mode is ON (click to disable)"
-                    : "DeepSeek Thinking Mode is OFF (click to enable)"
-                }
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 border font-departure text-[11px] uppercase tracking-[0.06em] transition-colors cursor-pointer select-none disabled:opacity-50 ${
-                  settings.thinkingEnabled
-                    ? "bg-[#0052ff] border-[#0038b8] text-white"
-                    : "bg-white border-neutral-300 text-neutral-500 hover:border-neutral-950 hover:text-neutral-950"
-                }`}
-              >
-                <Brain className="w-3.5 h-3.5 shrink-0" />
-                <span>Think</span>
-                <span
-                  aria-hidden="true"
-                  className={`w-1.5 h-1.5 inline-block ${
-                    settings.thinkingEnabled ? "bg-white" : "bg-neutral-300"
-                  }`}
-                />
-              </button>
-
-              {messages.length > 0 && !isStreaming && !readOnlyOffline && (
-                confirmClear ? (
-                  <div className="inline-flex items-center gap-1 border border-red-300 bg-red-50 px-2 h-8">
-                    <span className="font-departure text-[10px] uppercase text-red-700">CLEAR?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onMessagesChange([])
-                        setConfirmClear(false)
-                      }}
-                      className="font-departure text-[10px] uppercase font-bold text-red-700 hover:underline px-1 cursor-pointer"
-                    >
-                      YES
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClear(false)}
-                      className="font-departure text-[10px] uppercase text-neutral-600 hover:underline px-1 cursor-pointer"
-                    >
-                      NO
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(true)}
-                    className="inline-flex items-center justify-center w-8 h-8 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
-                    title="Clear chat messages (keeps SQLite database intact)"
-                    aria-label="Clear chat history"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )
-              )}
+      {/* Sticky Composer with integrated `Think` toggle inside input box */}
+      <div className="px-4 sm:px-6 lg:px-8 pt-2 pb-3 safe-pb bg-white border-t border-neutral-100 shrink-0">
+        <div className="max-w-4xl mx-auto">
+          {readOnlyOffline && (
+            <div className="mb-2 px-3 py-1.5 border border-amber-500/60 bg-amber-50 text-amber-800 flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>OFFLINE READ-ONLY · RECONNECT TO CHAT (CALCULATOR WORKS OFFLINE)</span>
             </div>
+          )}
+          <div
+            className={`border bg-white transition-colors ${
+              readOnlyOffline
+                ? "border-neutral-300 bg-neutral-50/70"
+                : "border-neutral-950 focus-within:border-[#0052ff]"
+            }`}
+          >
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              dir="auto"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={isStreaming || readOnlyOffline}
+              placeholder={
+                readOnlyOffline
+                  ? "Offline — browse cached history, use Calculator, or reconnect to chat..."
+                  : channel.placeholder
+              }
+              className={`w-full px-3.5 pt-3 pb-2 bg-transparent text-sm sm:text-[15px] text-neutral-950 placeholder:text-neutral-400 outline-none resize-none leading-relaxed max-h-40 disabled:cursor-not-allowed ${
+                inputHasArabic ? "font-cairo" : "font-sans"
+              }`}
+            />
 
-            <div className="flex items-center gap-2">
-              {isStreaming ? (
+            {/* Bottom control strip INSIDE the input box */}
+            <div className="px-2.5 pb-2.5 pt-1 flex items-center justify-between gap-2 border-t border-neutral-100">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleStop}
-                  className="inline-flex items-center gap-1.5 h-8 px-3.5 bg-neutral-950 text-white font-departure text-[11px] uppercase tracking-wider hover:bg-neutral-800 transition-colors cursor-pointer"
+                  role="switch"
+                  aria-checked={settings.thinkingEnabled}
+                  onClick={handleToggleThink}
+                  disabled={isStreaming}
+                  title={
+                    settings.thinkingEnabled
+                      ? "DeepSeek Thinking Mode is ON (click to disable)"
+                      : "DeepSeek Thinking Mode is OFF (click to enable)"
+                  }
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 border font-departure text-[11px] uppercase tracking-[0.06em] transition-colors cursor-pointer select-none disabled:opacity-50 ${
+                    settings.thinkingEnabled
+                      ? "bg-[#0052ff] border-[#0038b8] text-white"
+                      : "bg-white border-neutral-300 text-neutral-500 hover:border-neutral-950 hover:text-neutral-950"
+                  }`}
                 >
-                  <Square className="w-3 h-3 fill-current" />
-                  <span>STOP</span>
+                  <Brain className="w-3.5 h-3.5 shrink-0" />
+                  <span>Think</span>
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 inline-block ${
+                      settings.thinkingEnabled ? "bg-white" : "bg-neutral-300"
+                    }`}
+                  />
                 </button>
-              ) : (
-                <GlyphButton
-                  variant="reversed"
-                  onClick={() => void sendMessage()}
-                  disabled={!input.trim() || readOnlyOffline}
-                  className="h-8 px-4 text-[11px]"
-                >
-                  <span>SEND</span>
-                  <Send className="w-3 h-3" />
-                </GlyphButton>
-              )}
+
+                {messages.length > 0 && !isStreaming && !readOnlyOffline && (
+                  confirmClear ? (
+                    <div className="inline-flex items-center gap-1 border border-red-300 bg-red-50 px-2 h-8">
+                      <span className="font-departure text-[10px] uppercase text-red-700">CLEAR?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChannelMessagesChange(channel.id, [])
+                          setConfirmClear(false)
+                        }}
+                        className="font-departure text-[10px] uppercase font-bold text-red-700 hover:underline px-1 cursor-pointer"
+                      >
+                        YES
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClear(false)}
+                        className="font-departure text-[10px] uppercase text-neutral-600 hover:underline px-1 cursor-pointer"
+                      >
+                        NO
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClear(true)}
+                      className="inline-flex items-center justify-center w-8 h-8 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
+                      title={`Clear ${channel.name} messages (keeps database and other chats intact)`}
+                      aria-label={`Clear ${channel.name} history`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="inline-flex items-center gap-1.5 h-8 px-3.5 bg-neutral-950 text-white font-departure text-[11px] uppercase tracking-wider hover:bg-neutral-800 transition-colors cursor-pointer"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>STOP</span>
+                  </button>
+                ) : (
+                  <GlyphButton
+                    variant="reversed"
+                    onClick={() => void sendMessage()}
+                    disabled={!input.trim() || readOnlyOffline}
+                    className="h-8 px-4 text-[11px]"
+                  >
+                    <span>SEND</span>
+                    <Send className="w-3 h-3" />
+                  </GlyphButton>
+                )}
+              </div>
             </div>
           </div>
         </div>

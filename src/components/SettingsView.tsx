@@ -401,7 +401,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   return (
-    <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-8 py-6 space-y-8 pb-16">
+    <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 pb-16">
       <div className="space-y-1 border-b border-neutral-200 pb-4">
         <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
           KEYS STRICTLY ON-DEVICE · ZERO BACKEND SERVER

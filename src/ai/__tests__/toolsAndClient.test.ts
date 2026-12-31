@@ -2,8 +2,9 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { MemoryPersistence } from "@/db/persistence"
 import { TraceSqliteEngine } from "@/db/sqliteEngine"
-import { buildAccountantSystemPrompt } from "../systemPrompt"
-import { executeToolCall, TRACE_TOOLS } from "../tools"
+import { buildAccountantSystemPrompt, buildChannelSystemPrompt } from "../systemPrompt"
+import { executeToolCall, getToolsForChannel, TRACE_TOOLS } from "../tools"
+import { getChannelConfig, TRACE_CHANNELS } from "../channels"
 import { runAccountantTurn, testDeepSeekConnection } from "../deepseekClient"
 import { loadSettings, resetSettingsForTests, updateSettings } from "@/lib/storage"
 
@@ -236,5 +237,138 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     })
     expect(res.ok).toBe(true)
     expect(res.hasFlashModel).toBe(true)
+  })
+
+  it("enforces fixed channel order, shared style rules, and hard read-only tool allowlists for Analyst & Advisor", async () => {
+    expect(TRACE_CHANNELS.map((c) => c.id)).toEqual([
+      "accountant",
+      "calculator",
+      "analyst",
+      "advisor",
+    ])
+
+    const settings = loadSettings()
+    for (const ch of ["accountant", "analyst", "advisor"] as const) {
+      const prompt = buildChannelSystemPrompt(ch, {
+        settings,
+        accounts: engine.listAccounts(),
+        debts: engine.listDebts(),
+        schema: engine.getSchemaInfo(),
+        now: new Date("2026-12-31T12:00:00Z"),
+      })
+      expect(prompt).toContain("Never expose technical or implementation details")
+      expect(prompt).toContain("NEVER use em dashes or emojis")
+      expect(prompt).not.toContain("—")
+      expect(prompt).not.toMatch(/\be\.g\.|Example:/i)
+    }
+
+    const analystToolNames = getToolsForChannel("analyst").map((t) => t.function.name)
+    const advisorToolNames = getToolsForChannel("advisor").map((t) => t.function.name)
+    expect(analystToolNames).toEqual(["calculate", "get_database_schema", "query_sql"])
+    expect(advisorToolNames).toEqual(["calculate", "get_database_schema", "query_sql"])
+
+    // Runtime hard allowlist blocks write tools in Analyst/Advisor even if model attempts them
+    const blocked = await executeToolCall(
+      {
+        id: "call_blocked_write",
+        type: "function",
+        function: {
+          name: "create_account",
+          arguments: JSON.stringify({
+            name: "Should Fail",
+            account_type: "cash",
+            currency: "MAD",
+            reason: "Attempted write from read-only channel.",
+          }),
+        },
+      },
+      engine,
+      new Date(),
+      getChannelConfig("analyst").allowedTools
+    )
+    expect(blocked.receipt.status).toBe("error")
+    expect(blocked.receipt.errorMessage).toMatch(/not permitted/i)
+    expect(engine.listAccounts()).toHaveLength(0)
+  })
+
+  it("supports full debt & loan lifecycle via manage_debt with atomic account balance sync", async () => {
+    const { account: cash } = await engine.createAccount({
+      name: "Cash",
+      account_type: "cash",
+      currency: "MAD",
+      initial_balance: 500,
+      reason: "Initial cash opening balance.",
+    })
+
+    // Borrow 100 MAD into Cash -> debt created (i_owe, 100 remaining) AND Cash increases to 600
+    const created = await executeToolCall(
+      {
+        id: "call_debt_1",
+        type: "function",
+        function: {
+          name: "manage_debt",
+          arguments: JSON.stringify({
+            action: "create",
+            person: "Mohamed",
+            direction: "i_owe",
+            amount: 100,
+            currency: "MAD",
+            account_id: cash.id,
+            occurred_at: "2026-12-30",
+            reason: "Borrowed 100 MAD in cash from Mohamed.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(created.receipt.status).toBe("success")
+    expect(created.receipt.mutatedDb).toBe(true)
+    expect(engine.getAccountById(cash.id)?.balance).toBe(600)
+    expect(engine.listDebts("open")).toHaveLength(1)
+    expect(engine.listDebts("open")[0].remaining_amount).toBe(100)
+
+    // Partial repayment of 40 MAD from Cash -> remaining becomes 60, Cash drops to 560
+    const repaid = await executeToolCall(
+      {
+        id: "call_debt_2",
+        type: "function",
+        function: {
+          name: "manage_debt",
+          arguments: JSON.stringify({
+            action: "repayment",
+            person: "Mohamed",
+            amount: 40,
+            account_id: cash.id,
+            reason: "Partial cash repayment of 40 MAD to Mohamed.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(repaid.receipt.status).toBe("success")
+    expect(engine.getAccountById(cash.id)?.balance).toBe(560)
+    expect(engine.listDebts("open")[0].remaining_amount).toBe(60)
+
+    // Settle remaining 60 MAD from Cash -> status becomes settled, Cash drops to 500
+    const settled = await executeToolCall(
+      {
+        id: "call_debt_3",
+        type: "function",
+        function: {
+          name: "manage_debt",
+          arguments: JSON.stringify({
+            action: "settle",
+            person: "Mohamed",
+            account_id: cash.id,
+            reason: "Final cash repayment settling remaining balance with Mohamed.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(settled.receipt.status).toBe("success")
+    expect(engine.getAccountById(cash.id)?.balance).toBe(500)
+    expect(engine.listDebts("open")).toHaveLength(0)
+    expect(engine.listDebts("settled")).toHaveLength(1)
   })
 })

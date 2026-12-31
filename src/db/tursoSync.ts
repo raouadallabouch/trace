@@ -68,6 +68,7 @@ export type EncryptedWalOp =
       format: "trace-e2ee-op-v2"
       kind: "chat_upsert"
       messages: ChatMessage[]
+      deletedIds?: string[]
     }
   | {
       format: "trace-e2ee-op-v2"
@@ -335,7 +336,7 @@ export async function fetchTursoRevisionAndStats(
               WHERE type = 'table'
                 AND name NOT LIKE 'sqlite_%'
                 AND name NOT LIKE '_trace_%'
-                AND name NOT IN ('accounts', 'transactions', 'financial_notes', 'audit_log')`,
+                AND name NOT IN ('accounts', 'transactions', 'debts', 'financial_notes', 'audit_log')`,
       },
       { sql: `SELECT COUNT(*) AS cnt FROM _trace_chat_messages` },
     ],
@@ -368,7 +369,8 @@ export async function pullFullStateFromTurso(
               ORDER BY CASE name
                 WHEN 'accounts' THEN 1
                 WHEN 'transactions' THEN 2
-                WHEN 'financial_notes' THEN 3
+                WHEN 'debts' THEN 3
+                WHEN 'financial_notes' THEN 4
                 WHEN 'audit_log' THEN 99
                 ELSE 50
               END, name ASC`,

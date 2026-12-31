@@ -1,6 +1,6 @@
 import initSqlJs, { type Database, type SqlJsStatic } from "sql.js"
 import Decimal from "decimal.js"
-import { CORE_TABLES, INITIAL_SCHEMA_SQL } from "./schema"
+import { CORE_TABLES, DEBTS_INDEX_SQL, DEBTS_TABLE_SQL, INITIAL_SCHEMA_SQL } from "./schema"
 import {
   createDefaultPersistence,
   requestPersistentStorage,
@@ -36,6 +36,9 @@ import type {
   ChatMessage,
   CloudSyncState,
   ColumnInfo,
+  DebtDirection,
+  DebtRow,
+  DebtStatus,
   ForeignKeyInfo,
   FullJsonBackup,
   SqlQueryResult,
@@ -266,6 +269,20 @@ export interface RecordTransferInput {
   destination_amount?: number
   reason: string
   occurred_at?: string
+  actor?: "ai" | "user"
+  toolName?: string
+}
+
+export interface ManageDebtInput {
+  action: "create" | "repayment" | "settle" | "delete"
+  debt_id?: string
+  person?: string
+  direction?: DebtDirection
+  amount?: number
+  currency?: string
+  account_id?: string | null
+  occurred_at?: string
+  reason: string
   actor?: "ai" | "user"
   toolName?: string
 }
@@ -617,6 +634,11 @@ export class TraceSqliteEngine {
         chatMutated = true
       } else if (op.kind === "chat_upsert") {
         const byId = new Map<string, ChatMessage>(chatMessages.map((m) => [m.id, m]))
+        if (Array.isArray(op.deletedIds)) {
+          for (const id of op.deletedIds) {
+            byId.delete(id)
+          }
+        }
         for (const incoming of op.messages) {
           byId.set(incoming.id, incoming)
         }
@@ -1175,19 +1197,32 @@ export class TraceSqliteEngine {
             this.syncedChatHashes.clear()
             await this.setSyncedSeq(nextSeq)
           } else {
-            // Compute minimal delta: ONLY newly added or modified messages (zero re-uploading old history!)
+            // Compute minimal delta: newly added/modified messages + deleted message IDs
+            const nextIds = new Set<string>()
             const changed: ChatMessage[] = []
             for (const m of messages) {
+              nextIds.add(m.id)
               const serialized = JSON.stringify(m)
               if (this.syncedChatHashes.get(m.id) !== serialized) {
                 changed.push(m)
               }
             }
-            if (changed.length === 0) return
+            const deletedIds: string[] = []
+            for (const oldId of this.syncedChatHashes.keys()) {
+              if (!nextIds.has(oldId)) {
+                deletedIds.push(oldId)
+              }
+            }
+            if (changed.length === 0 && deletedIds.length === 0) return
 
             const nextSeq = await this.appendEncryptedWalOpOrBootstrap(
               config,
-              { format: "trace-e2ee-op-v2", kind: "chat_upsert", messages: changed },
+              {
+                format: "trace-e2ee-op-v2",
+                kind: "chat_upsert",
+                messages: changed,
+                ...(deletedIds.length > 0 ? { deletedIds } : {}),
+              },
               messages
             )
             this.snapshotChatHashes(messages)
@@ -1264,7 +1299,8 @@ export class TraceSqliteEngine {
        ORDER BY CASE name
          WHEN 'accounts' THEN 1
          WHEN 'transactions' THEN 2
-         WHEN 'financial_notes' THEN 3
+         WHEN 'debts' THEN 3
+         WHEN 'financial_notes' THEN 4
          WHEN 'audit_log' THEN 99
          ELSE 50
        END, name ASC`
@@ -1727,6 +1763,392 @@ export class TraceSqliteEngine {
       batchId,
       snapshotId,
     }
+  }
+
+  hasDebtsTable(): boolean {
+    if (!this.db) return false
+    const res = this.runQueryInternal(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'debts' LIMIT 1`
+    )
+    return res.rows.length > 0
+  }
+
+  listDebts(status?: DebtStatus): DebtRow[] {
+    if (!this.hasDebtsTable()) return []
+    const sql = status
+      ? `SELECT * FROM debts WHERE status = ? ORDER BY occurred_at DESC, updated_at DESC`
+      : `SELECT * FROM debts ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, occurred_at DESC, updated_at DESC`
+    const res = this.runQueryInternal(sql, status ? [status] : [], 500)
+    return res.rows as unknown as DebtRow[]
+  }
+
+  getDebtById(id: string): DebtRow | null {
+    if (!this.hasDebtsTable()) return null
+    const res = this.runQueryInternal(`SELECT * FROM debts WHERE id = ? LIMIT 1`, [id])
+    return (res.rows[0] as unknown as DebtRow) ?? null
+  }
+
+  async manageDebt(input: ManageDebtInput): Promise<{
+    debt: DebtRow
+    linkedAccount: AccountRow | null
+    linkedTransaction: TransactionRow | null
+    balanceBefore: number | null
+    balanceAfter: number | null
+    balanceDelta: number | null
+    batchId: string
+    snapshotId: string
+  }> {
+    this.assertWritable()
+    const db = this.requireDb()
+    const reason = validateReason(input.reason)
+    const now = new Date().toISOString()
+    const occurredAt = input.occurred_at?.trim() || now
+    const batchId = makeId("batch")
+    const actor = input.actor ?? "ai"
+    const toolName = input.toolName ?? "manage_debt"
+
+    const findTargetDebt = (): DebtRow => {
+      if (input.debt_id?.trim()) {
+        const found = this.getDebtById(input.debt_id.trim())
+        if (!found) throw new Error(`Debt "${input.debt_id}" not found.`)
+        return found
+      }
+      const personQuery = (input.person ?? "").trim().toLowerCase()
+      if (!personQuery) {
+        throw new Error("Specify either debt_id or person to identify the debt.")
+      }
+      const candidates = this.listDebts("open").filter((d) => {
+        const nameMatch = d.person.trim().toLowerCase() === personQuery
+        const dirMatch = input.direction ? d.direction === input.direction : true
+        return nameMatch && dirMatch
+      })
+      if (candidates.length === 0) {
+        throw new Error(`No open debt found for "${input.person}".`)
+      }
+      if (candidates.length > 1) {
+        throw new Error(
+          `Multiple open debts match "${input.person}". Specify debt_id or direction to disambiguate.`
+        )
+      }
+      return candidates[0]
+    }
+
+    const linkedAcc = input.account_id?.trim() ? this.getAccountById(input.account_id.trim()) : null
+    if (input.account_id?.trim() && !linkedAcc) {
+      throw new Error(`Linked account "${input.account_id}" not found.`)
+    }
+
+    const cloudStmts: TursoStatement[] = [
+      { sql: DEBTS_TABLE_SQL },
+      { sql: DEBTS_INDEX_SQL },
+    ]
+    const affectedTables = new Set<string>(["debts"])
+
+    let targetDebtId = ""
+    let deletedDebtCopy: DebtRow | null = null
+    let linkedTxId: string | null = null
+    let balanceBefore: number | null = null
+    let balanceAfter: number | null = null
+    let balanceDelta: number | null = null
+    let summary = ""
+    let sqlTrace = ""
+
+    if (input.action === "create") {
+      const person = (input.person ?? "").trim()
+      if (!person) throw new Error("Person or counterparty name is required to create a debt.")
+      if (input.direction !== "owed_to_me" && input.direction !== "i_owe") {
+        throw new Error("Direction must be 'owed_to_me' or 'i_owe'.")
+      }
+      const mag = Math.abs(roundMoney(Number(input.amount), 2))
+      if (!Number.isFinite(mag) || mag <= 0) {
+        throw new Error("Debt amount must be a positive number.")
+      }
+      const currency = normalizeCurrencyCode(
+        input.currency?.trim() || linkedAcc?.currency || ""
+      )
+      if (!currency) {
+        throw new Error("Currency is required for a debt record.")
+      }
+      if (linkedAcc && linkedAcc.currency !== currency) {
+        throw new Error(
+          `Linked account "${linkedAcc.name}" uses ${linkedAcc.currency}, which does not match debt currency ${currency}.`
+        )
+      }
+
+      targetDebtId = slugifyId("debt", person)
+      const dirLabel = input.direction === "i_owe" ? `Borrowed from ${person}` : `Lent to ${person}`
+      summary = `${dirLabel}: ${mag.toFixed(2)} ${currency}`
+      const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
+
+      const insertDebtSql = `INSERT INTO debts
+        (id, person, direction, original_amount, remaining_amount, currency, status, account_id, reason, occurred_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+      const insertDebtArgs: Array<string | number | null> = [
+        targetDebtId,
+        person,
+        input.direction,
+        mag,
+        mag,
+        currency,
+        linkedAcc?.id ?? null,
+        reason,
+        occurredAt,
+        now,
+        now,
+      ]
+      cloudStmts.push({ sql: insertDebtSql, args: insertDebtArgs })
+      sqlTrace = `INSERT INTO debts (id='${targetDebtId}', person='${person}', direction='${input.direction}', amount=${mag} ${currency})`
+
+      if (linkedAcc) {
+        linkedTxId = makeId("tx")
+        balanceBefore = linkedAcc.balance
+        // Borrowing adds money into the account; lending removes money from the account
+        const txType: TransactionType = input.direction === "i_owe" ? "income" : "expense"
+        balanceDelta = input.direction === "i_owe" ? mag : -mag
+        balanceAfter = exactAdd(balanceBefore, balanceDelta, 2)
+        const category = input.direction === "i_owe" ? "Debt Borrowed" : "Debt Lent"
+
+        cloudStmts.push({
+          sql: `INSERT INTO transactions
+            (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            linkedTxId,
+            linkedAcc.id,
+            txType,
+            balanceDelta,
+            balanceAfter,
+            linkedAcc.currency,
+            category,
+            person,
+            reason,
+            occurredAt,
+            now,
+            batchId,
+          ],
+        })
+        cloudStmts.push({
+          sql: `UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`,
+          args: [balanceAfter, now, linkedAcc.id],
+        })
+        affectedTables.add("transactions")
+        affectedTables.add("accounts")
+        sqlTrace += `;\nUPDATE accounts SET balance=${balanceAfter} WHERE id='${linkedAcc.id}'`
+      }
+
+      const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+        VALUES (?, ?, ?, 'debt_create', ?, ?, ?, ?, ?, ?)`
+      const auditArgs: Array<string | number | null> = [
+        batchId,
+        actor,
+        toolName,
+        summary,
+        reason,
+        sqlTrace,
+        JSON.stringify(Array.from(affectedTables)),
+        snapshotId,
+        now,
+      ]
+      cloudStmts.push({ sql: auditSql, args: auditArgs })
+
+      db.run("BEGIN TRANSACTION;")
+      try {
+        for (const stmt of cloudStmts) {
+          if (stmt.args && stmt.args.length > 0) db.run(stmt.sql, stmt.args)
+          else db.run(stmt.sql)
+        }
+        db.run("COMMIT;")
+      } catch (err) {
+        db.run("ROLLBACK;")
+        throw err
+      }
+
+      await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
+      await this.persist()
+
+      return {
+        debt: this.getDebtById(targetDebtId)!,
+        linkedAccount: linkedAcc ? this.getAccountById(linkedAcc.id) : null,
+        linkedTransaction: linkedTxId
+          ? (this.runQueryInternal(`SELECT * FROM transactions WHERE id = ?`, [linkedTxId])
+              .rows[0] as unknown as TransactionRow)
+          : null,
+        balanceBefore,
+        balanceAfter,
+        balanceDelta,
+        batchId,
+        snapshotId,
+      }
+    }
+
+    if (input.action === "repayment" || input.action === "settle") {
+      const target = findTargetDebt()
+      if (target.status === "settled" || target.remaining_amount <= 0) {
+        throw new Error(`Debt with "${target.person}" is already settled.`)
+      }
+      const payMag =
+        input.action === "settle" && (input.amount === undefined || input.amount === null)
+          ? target.remaining_amount
+          : Math.abs(roundMoney(Number(input.amount), 2))
+      if (!Number.isFinite(payMag) || payMag <= 0) {
+        throw new Error("Repayment amount must be a positive number.")
+      }
+      if (linkedAcc && linkedAcc.currency !== target.currency) {
+        throw new Error(
+          `Linked account "${linkedAcc.name}" uses ${linkedAcc.currency}, which does not match debt currency ${target.currency}.`
+        )
+      }
+
+      const rawNextRemaining = exactAdd(target.remaining_amount, -payMag, 2)
+      const nextRemaining = rawNextRemaining <= 0 ? 0 : rawNextRemaining
+      const nextStatus: DebtStatus = nextRemaining === 0 ? "settled" : "open"
+      targetDebtId = target.id
+      summary =
+        nextStatus === "settled"
+          ? `Settled debt with ${target.person} (${payMag.toFixed(2)} ${target.currency})`
+          : `Debt repayment with ${target.person}: ${payMag.toFixed(2)} ${target.currency} (remaining ${nextRemaining.toFixed(2)} ${target.currency})`
+      const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
+
+      const updDebtSql = `UPDATE debts SET remaining_amount = ?, status = ?, updated_at = ? WHERE id = ?`
+      const updDebtArgs: Array<string | number | null> = [
+        nextRemaining,
+        nextStatus,
+        now,
+        target.id,
+      ]
+      cloudStmts.push({ sql: updDebtSql, args: updDebtArgs })
+      sqlTrace = `UPDATE debts SET remaining_amount=${nextRemaining}, status='${nextStatus}' WHERE id='${target.id}'`
+
+      if (linkedAcc) {
+        linkedTxId = makeId("tx")
+        balanceBefore = linkedAcc.balance
+        // Repaying a debt I owe decreases my account; receiving a repayment increases my account
+        const txType: TransactionType = target.direction === "i_owe" ? "expense" : "income"
+        balanceDelta = target.direction === "i_owe" ? -payMag : payMag
+        balanceAfter = exactAdd(balanceBefore, balanceDelta, 2)
+
+        cloudStmts.push({
+          sql: `INSERT INTO transactions
+            (id, account_id, counterparty_account_id, type, amount, balance_after, currency, category, merchant_or_party, reason, occurred_at, created_at, audit_batch_id)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, 'Debt Repayment', ?, ?, ?, ?, ?)`,
+          args: [
+            linkedTxId,
+            linkedAcc.id,
+            txType,
+            balanceDelta,
+            balanceAfter,
+            linkedAcc.currency,
+            target.person,
+            reason,
+            occurredAt,
+            now,
+            batchId,
+          ],
+        })
+        cloudStmts.push({
+          sql: `UPDATE accounts SET balance = ?, updated_at = ? WHERE id = ?`,
+          args: [balanceAfter, now, linkedAcc.id],
+        })
+        affectedTables.add("transactions")
+        affectedTables.add("accounts")
+        sqlTrace += `;\nUPDATE accounts SET balance=${balanceAfter} WHERE id='${linkedAcc.id}'`
+      }
+
+      const auditSql = `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+        VALUES (?, ?, ?, 'debt_repayment', ?, ?, ?, ?, ?, ?)`
+      const auditArgs: Array<string | number | null> = [
+        batchId,
+        actor,
+        toolName,
+        summary,
+        reason,
+        sqlTrace,
+        JSON.stringify(Array.from(affectedTables)),
+        snapshotId,
+        now,
+      ]
+      cloudStmts.push({ sql: auditSql, args: auditArgs })
+
+      db.run("BEGIN TRANSACTION;")
+      try {
+        for (const stmt of cloudStmts) {
+          if (stmt.args && stmt.args.length > 0) db.run(stmt.sql, stmt.args)
+          else db.run(stmt.sql)
+        }
+        db.run("COMMIT;")
+      } catch (err) {
+        db.run("ROLLBACK;")
+        throw err
+      }
+
+      await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
+      await this.persist()
+
+      return {
+        debt: this.getDebtById(targetDebtId)!,
+        linkedAccount: linkedAcc ? this.getAccountById(linkedAcc.id) : null,
+        linkedTransaction: linkedTxId
+          ? (this.runQueryInternal(`SELECT * FROM transactions WHERE id = ?`, [linkedTxId])
+              .rows[0] as unknown as TransactionRow)
+          : null,
+        balanceBefore,
+        balanceAfter,
+        balanceDelta,
+        batchId,
+        snapshotId,
+      }
+    }
+
+    if (input.action === "delete") {
+      const target = findTargetDebt()
+      deletedDebtCopy = { ...target }
+      summary = `Deleted debt record for ${target.person} (${target.remaining_amount.toFixed(2)} ${target.currency})`
+      const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
+      cloudStmts.push({ sql: `DELETE FROM debts WHERE id = ?`, args: [target.id] })
+      cloudStmts.push({
+        sql: `INSERT INTO audit_log (batch_id, actor, tool_name, action_type, summary, reason, sql_executed, affected_tables, snapshot_id, created_at)
+          VALUES (?, ?, ?, 'debt_delete', ?, ?, ?, ?, ?, ?)`,
+        args: [
+          batchId,
+          actor,
+          toolName,
+          summary,
+          reason,
+          `DELETE FROM debts WHERE id='${target.id}'`,
+          JSON.stringify(["debts"]),
+          snapshotId,
+          now,
+        ],
+      })
+
+      db.run("BEGIN TRANSACTION;")
+      try {
+        for (const stmt of cloudStmts) {
+          if (stmt.args && stmt.args.length > 0) db.run(stmt.sql, stmt.args)
+          else db.run(stmt.sql)
+        }
+        db.run("COMMIT;")
+      } catch (err) {
+        db.run("ROLLBACK;")
+        throw err
+      }
+
+      await this.commitIncrementalToCloudOrRollback(cloudStmts, preBytes)
+      await this.persist()
+
+      return {
+        debt: deletedDebtCopy,
+        linkedAccount: null,
+        linkedTransaction: null,
+        balanceBefore: null,
+        balanceAfter: null,
+        balanceDelta: null,
+        batchId,
+        snapshotId,
+      }
+    }
+
+    throw new Error(`Unsupported debt action: ${String(input.action)}`)
   }
 
   async deleteTransaction(

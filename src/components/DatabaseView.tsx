@@ -5,6 +5,7 @@ import {
   Check,
   Database,
   Edit3,
+  HandCoins,
   History,
   Lock,
   Play,
@@ -22,6 +23,7 @@ import type {
   AccountRow,
   AppSettings,
   AuditLogRow,
+  DebtRow,
   SqlQueryResult,
   TableSchemaInfo,
   TransactionRow,
@@ -33,6 +35,7 @@ interface DatabaseViewProps {
   settings: AppSettings
   accounts: AccountRow[]
   transactions: TransactionRow[]
+  debts: DebtRow[]
   schema: TableSchemaInfo[]
   auditLogs: AuditLogRow[]
   readOnlyOffline?: boolean
@@ -41,7 +44,7 @@ interface DatabaseViewProps {
   onSyncNow?: () => Promise<void>
 }
 
-type DbSubTab = "ledger" | "tables" | "audit"
+type DbSubTab = "ledger" | "debts" | "tables" | "audit"
 
 const ACCOUNT_TYPES = [
   "checking",
@@ -93,6 +96,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   settings,
   accounts,
   transactions,
+  debts,
   schema,
   auditLogs,
   readOnlyOffline = false,
@@ -101,6 +105,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onSyncNow,
 }) => {
   const [subTab, setSubTab] = useState<DbSubTab>("ledger")
+  const [debtFilter, setDebtFilter] = useState<"open" | "settled" | "all">("open")
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null)
 
   // Ledger tab states
@@ -421,6 +426,60 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     }
   }
 
+  const openDebtsCount = useMemo(
+    () => debts.filter((d) => d.status === "open").length,
+    [debts]
+  )
+
+  const debtSummariesByCurrency = useMemo(() => {
+    const map = new Map<string, { currency: string; owedToMe: number; iOwe: number }>()
+    for (const d of debts) {
+      if (d.status !== "open") continue
+      const entry = map.get(d.currency) ?? { currency: d.currency, owedToMe: 0, iOwe: 0 }
+      if (d.direction === "owed_to_me") entry.owedToMe += d.remaining_amount
+      else entry.iOwe += d.remaining_amount
+      map.set(d.currency, entry)
+    }
+    return Array.from(map.values())
+  }, [debts])
+
+  const filteredDebts = useMemo(() => {
+    if (debtFilter === "all") return debts
+    return debts.filter((d) => d.status === debtFilter)
+  }, [debts, debtFilter])
+
+  const handleSettleDebt = async (debt: DebtRow) => {
+    try {
+      await engine.manageDebt({
+        action: "settle",
+        debt_id: debt.id,
+        reason: `Manually marked debt with ${debt.person} as settled from Database view.`,
+        actor: "user",
+        toolName: "manual_debt_settle",
+      })
+      onRefresh()
+      flash("ok", `Marked debt with ${debt.person} as settled.`)
+    } catch (err) {
+      flash("err", err instanceof Error ? err.message : "Failed to settle debt.")
+    }
+  }
+
+  const handleDeleteDebt = async (debt: DebtRow) => {
+    try {
+      await engine.manageDebt({
+        action: "delete",
+        debt_id: debt.id,
+        reason: `Manually deleted debt record for ${debt.person} from Database view.`,
+        actor: "user",
+        toolName: "manual_debt_delete",
+      })
+      onRefresh()
+      flash("ok", `Deleted debt record for ${debt.person}.`)
+    } catch (err) {
+      flash("err", err instanceof Error ? err.message : "Failed to delete debt.")
+    }
+  }
+
   const handleUndoAudit = async (snapshotId: string) => {
     try {
       const res = await engine.undoSnapshot(snapshotId)
@@ -432,7 +491,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }
 
   return (
-    <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+    <div className="flex-1 w-full max-w-[100rem] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header + Offline badge + Sub-tab switcher */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-neutral-200 pb-4">
         <div className="space-y-1">
@@ -465,11 +524,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
         <div
           role="tablist"
-          className="relative inline-flex items-center bg-neutral-100 p-1 border border-neutral-200 select-none self-start sm:self-auto"
+          className="relative inline-flex flex-wrap items-center bg-neutral-100 p-1 border border-neutral-200 select-none self-start sm:self-auto"
         >
           {(
             [
               { id: "ledger", label: "LEDGER", icon: Database },
+              {
+                id: "debts",
+                label: openDebtsCount > 0 ? `DEBTS (${openDebtsCount})` : "DEBTS & LOANS",
+                icon: HandCoins,
+              },
               { id: "tables", label: `TABLES (${schema.length})`, icon: Table2 },
               { id: "audit", label: "AUDIT & UNDO", icon: History },
             ] as const
@@ -917,6 +981,172 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       {/* ================================================================= */}
       {/* TAB 2: TABLES & SQL EXPLORER (ALL CORE + CUSTOM AI TABLES)        */}
       {/* ================================================================= */}
+      {/* ================================================================= */}
+      {/* TAB 2: DEBTS & LOANS                                              */}
+      {/* ================================================================= */}
+      {subTab === "debts" && (
+        <div className="space-y-6">
+          {/* Live Summary Strip */}
+          <div className="border-t-2 border-neutral-950 pt-4 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
+                  DEBTS &amp; LOANS OVERVIEW
+                </h2>
+                <p className="text-xs text-neutral-500 mt-1">
+                  Tell Accountant in Chat to record new loans, log repayments, or ask about balances owed.
+                </p>
+              </div>
+
+              <div className="inline-flex items-center border border-neutral-200 bg-neutral-100 p-0.5 self-start sm:self-auto">
+                {(["open", "settled", "all"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setDebtFilter(f)}
+                    className={`px-2.5 py-1 font-departure text-[10px] uppercase tracking-wider cursor-pointer transition-colors ${
+                      debtFilter === f
+                        ? "bg-neutral-950 text-white font-bold"
+                        : "text-neutral-600 hover:text-neutral-950"
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {debtSummariesByCurrency.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {debtSummariesByCurrency.map((sum) => (
+                  <div
+                    key={sum.currency}
+                    className="p-3.5 border border-neutral-200 bg-neutral-50/60 space-y-2"
+                  >
+                    <p className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
+                      OPEN SUMMARY ({sum.currency})
+                    </p>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-neutral-600">Owed to you</span>
+                      <span className="font-departure text-sm font-bold text-emerald-700 tabular-nums" dir="ltr">
+                        {formatMoney(sum.owedToMe, sum.currency)}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-neutral-600">You owe</span>
+                      <span className="font-departure text-sm font-bold text-neutral-950 tabular-nums" dir="ltr">
+                        {formatMoney(sum.iOwe, sum.currency)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {filteredDebts.length === 0 ? (
+              <div className="py-8 text-sm text-neutral-500 border-t border-b border-neutral-200">
+                {debts.length === 0
+                  ? "No debts or loans recorded yet. Tell Accountant in Chat whenever you borrow, lend, or repay money."
+                  : `No ${debtFilter} debts or loans match this filter.`}
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-200 border-t border-b border-neutral-200">
+                {filteredDebts.map((debt) => {
+                  const linkedAcc = debt.account_id ? accountMap.get(debt.account_id) : null
+                  const isSettled = debt.status === "settled"
+                  return (
+                    <div
+                      key={debt.id}
+                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-base font-bold text-neutral-950">
+                            {debt.person}
+                          </span>
+                          <span
+                            className={`font-departure text-[10px] uppercase tracking-wider px-1.5 py-0.5 border ${
+                              isSettled
+                                ? "border-neutral-200 bg-neutral-100 text-neutral-500"
+                                : debt.direction === "owed_to_me"
+                                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                  : "border-neutral-950 bg-neutral-950 text-white"
+                            }`}
+                          >
+                            {isSettled
+                              ? "SETTLED"
+                              : debt.direction === "owed_to_me"
+                                ? "OWED TO YOU"
+                                : "YOU OWE"}
+                          </span>
+                          <span className="font-departure text-[10px] text-neutral-400">
+                            {formatOccurredPrecision(debt.occurred_at)}
+                          </span>
+                          {linkedAcc && (
+                            <span className="font-departure text-[10px] text-neutral-500">
+                              · {linkedAcc.name}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-600">{debt.reason}</p>
+                      </div>
+
+                      <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                        <div className="text-right">
+                          <p
+                            className={`font-departure text-base font-bold tabular-nums ${
+                              isSettled
+                                ? "text-neutral-400 line-through"
+                                : debt.direction === "owed_to_me"
+                                  ? "text-emerald-700"
+                                  : "text-neutral-950"
+                            }`}
+                            dir="ltr"
+                          >
+                            {formatMoney(
+                              isSettled ? debt.original_amount : debt.remaining_amount,
+                              debt.currency
+                            )}
+                          </p>
+                          {!isSettled && debt.remaining_amount < debt.original_amount && (
+                            <p className="font-departure text-[10px] text-neutral-400 tabular-nums" dir="ltr">
+                              of {formatMoney(debt.original_amount, debt.currency)}
+                            </p>
+                          )}
+                        </div>
+
+                        {!readOnlyOffline && (
+                          <div className="flex items-center gap-1">
+                            {!isSettled && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSettleDebt(debt)}
+                                title="Mark as settled (without modifying account balance)"
+                                className="px-2 py-1 border border-neutral-300 hover:border-emerald-600 hover:text-emerald-700 font-departure text-[10px] uppercase cursor-pointer"
+                              >
+                                SETTLE
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteDebt(debt)}
+                              title="Delete debt record"
+                              className="p-1.5 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {subTab === "tables" && (
         <div className="space-y-6">
           {/* Table selector strip */}

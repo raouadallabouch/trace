@@ -1,4 +1,5 @@
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { getChannelConfig } from "./channels"
 import { runCalculation, type CalculateToolInput } from "@/lib/calculator"
 import { normalizeCurrencyCode } from "@/lib/rtl"
 import {
@@ -8,7 +9,7 @@ import {
   validateDateOfBirth,
   validateGender,
 } from "@/lib/storage"
-import type { DeepSeekToolCall, ToolExecutionReceipt } from "@/types"
+import type { ChatChannelId, DebtDirection, DeepSeekToolCall, ToolExecutionReceipt } from "@/types"
 
 export interface OpenAiToolDefinition {
   type: "function"
@@ -250,6 +251,59 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "manage_debt",
+      description:
+        "Create, record partial repayment on, settle in full, or delete a debt or loan record. When account_id is supplied on create, repayment, or settle, atomically updates the linked account balance and logs the matching transaction in the same step.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["create", "repayment", "settle", "delete"],
+            description: "Operation to perform on the debt record.",
+          },
+          debt_id: {
+            type: "string",
+            description: "Existing debt id when updating, settling, or deleting a specific record.",
+          },
+          person: {
+            type: "string",
+            description: "Counterparty or person name (required for create; can also identify a unique open debt).",
+          },
+          direction: {
+            type: "string",
+            enum: ["i_owe", "owed_to_me"],
+            description: "'i_owe' when the user borrowed money; 'owed_to_me' when the user lent money.",
+          },
+          amount: {
+            type: "number",
+            description: "Positive principal amount for create, or positive payment amount for repayment (optional for full settle).",
+          },
+          currency: {
+            type: "string",
+            description: "Explicit ISO 4217 currency code (required for create unless inferred from a linked account; never guess if unset).",
+          },
+          account_id: {
+            type: ["string", "null"],
+            description: "Optional account id when money physically entered or left an account during borrowing, lending, or repayment.",
+          },
+          occurred_at: {
+            type: "string",
+            description:
+              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate missing date or time components.",
+          },
+          reason: {
+            type: "string",
+            description: "Required concise paraphrased accountant audit note describing the debt or repayment. Never paste raw chat verbatim.",
+          },
+        },
+        required: ["action", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "execute_sql_write",
       description:
         "Execute full SQLite DDL or DML (CREATE TABLE, ALTER TABLE, CREATE INDEX, INSERT, UPDATE, DELETE) for creating custom tables, altering schema, updating account metadata/notes, or managing custom records. Every call captures a pre-write Undo snapshot and logs to audit_log. Do NOT use this to directly overwrite accounts.balance — use record_transaction or record_transfer instead.",
@@ -316,6 +370,11 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
   },
 ]
 
+export function getToolsForChannel(channelId: ChatChannelId): OpenAiToolDefinition[] {
+  const allowed = new Set(getChannelConfig(channelId).allowedTools)
+  return TRACE_TOOLS.filter((tool) => allowed.has(tool.function.name))
+}
+
 function makeReceiptId(): string {
   return `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
 }
@@ -323,13 +382,29 @@ function makeReceiptId(): string {
 export async function executeToolCall(
   toolCall: DeepSeekToolCall,
   engine: TraceSqliteEngine,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  allowedToolNames?: readonly string[]
 ): Promise<{
   toolResultJson: string
   receipt: ToolExecutionReceipt
 }> {
   const toolName = toolCall.function.name
   let args: Record<string, unknown> = {}
+
+  if (allowedToolNames && !allowedToolNames.includes(toolName)) {
+    const message = `Tool "${toolName}" is not permitted in this read-only chat. Direct write requests to Accountant.`
+    return {
+      toolResultJson: JSON.stringify({ ok: false, error: message }),
+      receipt: {
+        id: makeReceiptId(),
+        toolName,
+        status: "error",
+        mutatedDb: false,
+        summary: `Blocked "${toolName}" (read-only channel)`,
+        errorMessage: message,
+      },
+    }
+  }
 
   try {
     args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
@@ -518,6 +593,74 @@ export async function executeToolCall(
             reason: res.outTransaction.reason,
             snapshotId: res.snapshotId,
             affectedTables: ["transactions", "accounts"],
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "manage_debt": {
+        const action = String(args.action ?? "") as "create" | "repayment" | "settle" | "delete"
+        const res = await engine.manageDebt({
+          action,
+          debt_id: typeof args.debt_id === "string" ? args.debt_id : undefined,
+          person: typeof args.person === "string" ? args.person : undefined,
+          direction:
+            args.direction === "i_owe" || args.direction === "owed_to_me"
+              ? (args.direction as DebtDirection)
+              : undefined,
+          amount: typeof args.amount === "number" ? args.amount : undefined,
+          currency: typeof args.currency === "string" ? normalizeCurrencyCode(args.currency) : undefined,
+          account_id: typeof args.account_id === "string" ? args.account_id : null,
+          occurred_at: typeof args.occurred_at === "string" ? args.occurred_at : undefined,
+          reason: String(args.reason ?? ""),
+          actor: "ai",
+          toolName: "manage_debt",
+        })
+
+        const dirLabel = res.debt.direction === "i_owe" ? "I owe" : "Owed to me"
+        const summary =
+          action === "create"
+            ? `Recorded debt (${dirLabel} · ${res.debt.person}): ${res.debt.original_amount.toFixed(2)} ${res.debt.currency}`
+            : action === "delete"
+              ? `Deleted debt record (${res.debt.person})`
+              : res.debt.status === "settled"
+                ? `Settled debt with ${res.debt.person} (${res.debt.original_amount.toFixed(2)} ${res.debt.currency})`
+                : `Updated debt (${res.debt.person}): ${res.debt.remaining_amount.toFixed(2)} ${res.debt.currency} remaining`
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            debt: res.debt,
+            linked_account: res.linkedAccount,
+            linked_transaction: res.linkedTransaction,
+            balance_before: res.balanceBefore,
+            balance_after: res.balanceAfter,
+            balance_delta: res.balanceDelta,
+            batch_id: res.batchId,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary,
+            reason: String(args.reason ?? ""),
+            snapshotId: res.snapshotId,
+            affectedTables: res.linkedAccount ? ["debts", "transactions", "accounts"] : ["debts"],
+            ...(res.linkedAccount &&
+            res.balanceBefore !== null &&
+            res.balanceAfter !== null &&
+            res.balanceDelta !== null
+              ? {
+                  balanceChange: {
+                    accountName: res.linkedAccount.name,
+                    currency: res.linkedAccount.currency,
+                    before: res.balanceBefore,
+                    after: res.balanceAfter,
+                    delta: res.balanceDelta,
+                  },
+                }
+              : {}),
             rawArgs: args,
           },
         }

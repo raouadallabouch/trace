@@ -27,7 +27,7 @@ describe("TraceSqliteEngine (sql.js + snapshots + guardrails)", () => {
   it("bootstraps clean core finance schema with zero personal data", () => {
     const schema = engine.getSchemaInfo()
     const names = schema.map((t) => t.name)
-    expect(names).toEqual(["accounts", "transactions", "financial_notes", "audit_log"])
+    expect(names).toEqual(["accounts", "transactions", "debts", "financial_notes", "audit_log"])
     expect(engine.listAccounts()).toHaveLength(0)
     expect(engine.listTransactions()).toHaveLength(0)
   })

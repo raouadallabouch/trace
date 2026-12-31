@@ -492,6 +492,51 @@ describe("Turso Cloud SQLite sync + strict offline read-only mode", () => {
     const backupJson = JSON.stringify(await macReloaded.exportFullJsonBackup())
     expect(backupJson).not.toContain(secretKey)
 
+    // 8. Multi-channel chat sync + single-channel clear (deletedIds) + lazy debts table sync
+    await iphone.manageDebt({
+      action: "create",
+      person: "Youssef",
+      direction: "owed_to_me",
+      amount: 200,
+      currency: "MAD",
+      reason: "Lent 200 MAD to Youssef.",
+    })
+    const multiChannelMsgs = [
+      ...(await iphone.getPersistence().loadChatMessages()),
+      {
+        id: "calc_1",
+        channelId: "calculator" as const,
+        role: "user" as const,
+        content: "100 + 25%",
+        createdAt: "2026-12-31T17:10:00Z",
+      },
+      {
+        id: "calc_2",
+        channelId: "calculator" as const,
+        role: "assistant" as const,
+        content: "125",
+        createdAt: "2026-12-31T17:10:01Z",
+      },
+    ]
+    await iphone.getPersistence().saveChatMessages(multiChannelMsgs)
+    await iphone.syncChatMessagesToCloud(multiChannelMsgs)
+
+    // Sync to Mac -> sees debt + all 4 messages across channels
+    await macReloaded.syncWithCloud("auto")
+    expect(macReloaded.listDebts("open")).toHaveLength(1)
+    expect(macReloaded.listDebts("open")[0].person).toBe("Youssef")
+    expect(await macReloaded.getPersistence().loadChatMessages()).toHaveLength(4)
+
+    // Clear ONLY Calculator channel on iPhone -> Accountant messages remain intact on Mac!
+    const onlyAccountant = multiChannelMsgs.filter((m) => (m.channelId ?? "accountant") !== "calculator")
+    await iphone.getPersistence().saveChatMessages(onlyAccountant)
+    await iphone.syncChatMessagesToCloud(onlyAccountant)
+
+    await macReloaded.syncWithCloud("auto")
+    const macMsgsAfterClear = await macReloaded.getPersistence().loadChatMessages()
+    expect(macMsgsAfterClear).toHaveLength(2)
+    expect(macMsgsAfterClear.every((m) => (m.channelId ?? "accountant") === "accountant")).toBe(true)
+
     iphone.close()
     macReloaded.close()
   })

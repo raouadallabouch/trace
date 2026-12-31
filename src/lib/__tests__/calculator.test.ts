@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
 import {
+  accountToSlug,
   calculateAgeFromDob,
   estimateDobFromAge,
+  evaluateCalculatorExpression,
   evaluateExpression,
   exactAdd,
   exactDiff,
   runCalculation,
 } from "../calculator"
+import type { AccountRow } from "@/types"
 
 describe("calculator (decimal.js exact math)", () => {
   it("eliminates classic IEEE-754 floating-point drift", () => {
@@ -58,5 +61,82 @@ describe("calculator (decimal.js exact math)", () => {
     expect(calculateAgeFromDob("2005-05", ref)).toBe(21)
     expect(calculateAgeFromDob("2005-05-15", ref)).toBe(21)
     expect(calculateAgeFromDob("2005-12-31", ref)).toBe(21)
+  })
+
+  it("evaluates local financial calculator expressions with @account, /total, ANS, and %", () => {
+    const accounts: AccountRow[] = [
+      {
+        id: "acc_cash",
+        name: "Cash in Hand",
+        institution: null,
+        account_type: "cash",
+        currency: "MAD",
+        balance: 250,
+        is_archived: 0,
+        notes: null,
+        created_at: "2026-12-31T00:00:00Z",
+        updated_at: "2026-12-31T00:00:00Z",
+      },
+      {
+        id: "acc_passbook",
+        name: "Smart Épargne Passbook",
+        institution: "Attijari Wafa Bank",
+        account_type: "passbook",
+        currency: "MAD",
+        balance: 2235,
+        is_archived: 0,
+        notes: null,
+        created_at: "2026-12-31T00:00:00Z",
+        updated_at: "2026-12-31T00:00:00Z",
+      },
+    ]
+
+    expect(accountToSlug("Smart Épargne Passbook")).toBe("smart_epargne_passbook")
+
+    const r1 = evaluateCalculatorExpression("@cash + 250 × 2", {
+      accounts,
+      defaultCurrency: "MAD",
+      lastAnswer: null,
+    })
+    expect(r1.exactString).toBe("750")
+    expect(r1.formattedResult).toBe("750")
+    expect(r1.substitutions).toHaveLength(1)
+
+    const r2 = evaluateCalculatorExpression("/total − @cash", {
+      accounts,
+      defaultCurrency: "MAD",
+      lastAnswer: r1.exactString,
+    })
+    expect(r2.exactString).toBe("2235")
+    expect(r2.formattedResult).toBe("2,235")
+
+    const r3 = evaluateCalculatorExpression("ANS + 10%", {
+      accounts,
+      defaultCurrency: "MAD",
+      lastAnswer: "200",
+    })
+    expect(r3.exactString).toBe("220")
+
+    const r4 = evaluateCalculatorExpression("15% of 4890", {
+      accounts,
+      defaultCurrency: "MAD",
+      lastAnswer: null,
+    })
+    expect(r4.exactString).toBe("733.5")
+
+    const r5 = evaluateCalculatorExpression("200 - 20%", {
+      accounts,
+      defaultCurrency: "MAD",
+      lastAnswer: null,
+    })
+    expect(r5.exactString).toBe("160")
+
+    expect(() =>
+      evaluateCalculatorExpression("@nonexistent + 5", {
+        accounts,
+        defaultCurrency: "MAD",
+        lastAnswer: null,
+      })
+    ).toThrow(/no account matches/i)
   })
 })

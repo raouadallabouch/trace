@@ -58,6 +58,26 @@ export type TransactionType =
   | "opening_balance"
   | "reconciliation_adjustment"
 
+export type ChatChannelId = "accountant" | "calculator" | "analyst" | "advisor"
+
+export type DebtDirection = "owed_to_me" | "i_owe"
+export type DebtStatus = "open" | "settled"
+
+export interface DebtRow {
+  id: string
+  person: string
+  direction: DebtDirection
+  original_amount: number
+  remaining_amount: number
+  currency: string
+  status: DebtStatus
+  account_id: string | null
+  reason: string
+  occurred_at: string
+  created_at: string
+  updated_at: string
+}
+
 export interface TransactionRow {
   id: string
   account_id: string
@@ -158,12 +178,20 @@ export interface DeepSeekToolCall {
 
 export interface ChatMessage {
   id: string
+  channelId?: ChatChannelId
   role: "user" | "assistant"
   content: string
   reasoningContent?: string
   toolReceipts?: ToolExecutionReceipt[]
   createdAt: string
   error?: string
+  /** Optional metadata for zero-AI local calculator tape entries */
+  calcMeta?: {
+    rawExpression: string
+    resolvedExpression?: string
+    exactResult: string
+    formattedResult: string
+  }
   /** Stored raw API turn history for preserving exact DeepSeek thinking+tool traces */
   apiTurnMessages?: DeepSeekApiMessage[]
 }

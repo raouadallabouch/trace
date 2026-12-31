@@ -1,8 +1,10 @@
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
-import { buildAccountantSystemPrompt } from "./systemPrompt"
-import { executeToolCall, TRACE_TOOLS } from "./tools"
+import { getChannelConfig } from "./channels"
+import { buildChannelSystemPrompt } from "./systemPrompt"
+import { executeToolCall, getToolsForChannel } from "./tools"
 import type {
   AppSettings,
+  ChatChannelId,
   ChatMessage,
   DeepSeekApiMessage,
   DeepSeekToolCall,
@@ -300,6 +302,7 @@ function classifyApiError(status: number, bodyText: string): string {
 }
 
 export async function runAccountantTurn(params: {
+  channelId?: ChatChannelId
   userInput: string
   priorMessages: ChatMessage[]
   settings: AppSettings
@@ -310,6 +313,7 @@ export async function runAccountantTurn(params: {
   now?: Date
 }): Promise<RunAgentTurnResult> {
   const {
+    channelId = "accountant",
     userInput,
     priorMessages,
     settings,
@@ -327,16 +331,18 @@ export async function runAccountantTurn(params: {
 
   const baseUrl = settings.apiBaseUrl.trim().replace(/\/+$/, "")
   const thinkingEnabled = settings.thinkingEnabled
+  const channelConfig = getChannelConfig(channelId)
+  const channelTools = getToolsForChannel(channelId)
 
   // Refresh dynamic context right before starting the turn
   const buildSystemMsg = (): DeepSeekApiMessage => ({
     role: "system",
-    content: buildAccountantSystemPrompt({
+    content: buildChannelSystemPrompt(channelId, {
       settings: {
         ...settings,
-        // Ensure latest profile/currency changes mid-loop are visible if needed
       },
       accounts: engine.listAccounts(false),
+      debts: engine.listDebts(),
       schema: engine.getSchemaInfo(),
       now,
     }),
@@ -357,7 +363,7 @@ export async function runAccountantTurn(params: {
     const requestBody: Record<string, unknown> = {
       model: settings.model || "deepseek-flash",
       messages,
-      tools: TRACE_TOOLS,
+      tools: channelTools,
       tool_choice: "auto",
       stream: true,
       thinking: { type: thinkingEnabled ? "enabled" : "disabled" },
@@ -422,7 +428,12 @@ export async function runAccountantTurn(params: {
     // Execute every requested tool sequentially so dependent SQL statements stay deterministic
     for (const tc of completion.toolCalls) {
       callbacks.onToolStart?.(tc.function.name)
-      const { toolResultJson, receipt } = await executeToolCall(tc, engine, now)
+      const { toolResultJson, receipt } = await executeToolCall(
+        tc,
+        engine,
+        now,
+        channelConfig.allowedTools
+      )
       allReceipts.push(receipt)
       callbacks.onToolReceipt?.(receipt)
 
