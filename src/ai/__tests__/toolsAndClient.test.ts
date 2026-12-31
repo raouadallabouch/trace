@@ -59,6 +59,9 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(prompt).toContain("EXACT DATE & TIME PRECISION")
     expect(prompt).toContain("STRICT BALANCE DISCREPANCY RULE")
     expect(prompt).toContain("PARAPHRASED AUDIT REASONS")
+    expect(prompt).toContain("Never expose technical or implementation details")
+    expect(prompt).toContain("NEVER use em dashes or emojis")
+    expect(prompt).not.toContain("—")
 
     // Strictly verify ZERO concrete "e.g." / "Example:" bias in system prompt or tool descriptions
     expect(prompt).not.toMatch(/\be\.g\.|Example:/i)
