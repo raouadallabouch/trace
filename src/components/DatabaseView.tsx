@@ -53,6 +53,26 @@ function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`
 }
 
+const NOTE_COLUMN_REGEX =
+  /(?:^|_)(?:notes?|reason|body|summary|description|details|memo|comments?|sql_executed)$/i
+
+function formatCompactCell(
+  col: string,
+  value: unknown
+): { display: string; full: string; truncated: boolean } {
+  const full = String(value)
+  const words = full.trim().split(/\s+/).filter(Boolean)
+  const isNoteCol = NOTE_COLUMN_REGEX.test(col)
+  if ((isNoteCol && words.length > 2) || (words.length > 4 && full.length > 36)) {
+    return {
+      display: `${words.slice(0, 2).join(" ")}...`,
+      full,
+      truncated: true,
+    }
+  }
+  return { display: full, full, truncated: false }
+}
+
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
   engine,
   settings,
@@ -978,30 +998,42 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         const isEditing = editingRowIdx === idx
                         return (
                           <tr key={String(row.__rowid__ ?? idx)} className="hover:bg-neutral-50/70">
-                            {activeTableData.columns.map((col) => (
-                              <td
-                                key={col}
-                                className="py-2 px-2.5 align-top max-w-[240px] break-words text-neutral-800"
-                              >
-                                {isEditing ? (
-                                  <input
-                                    value={editingRowDraft[col] ?? ""}
-                                    onChange={(e) =>
-                                      setEditingRowDraft((p) => ({ ...p, [col]: e.target.value }))
-                                    }
-                                    className="w-full px-1.5 py-1 border border-[#0052ff] bg-white text-xs outline-none"
-                                  />
-                                ) : row[col] === null || row[col] === undefined ? (
-                                  <span className="font-departure text-[10px] text-neutral-300">
-                                    NULL
-                                  </span>
-                                ) : (
-                                  String(row[col])
-                                )}
-                              </td>
-                            ))}
+                            {activeTableData.columns.map((col) => {
+                              const isNull = row[col] === null || row[col] === undefined
+                              const cell = isNull ? null : formatCompactCell(col, row[col])
+                              return (
+                                <td
+                                  key={col}
+                                  title={cell?.full}
+                                  className="py-2 px-2.5 align-middle whitespace-nowrap text-neutral-800"
+                                >
+                                  {isEditing ? (
+                                    <input
+                                      value={editingRowDraft[col] ?? ""}
+                                      onChange={(e) =>
+                                        setEditingRowDraft((p) => ({ ...p, [col]: e.target.value }))
+                                      }
+                                      className="min-w-[140px] w-full px-1.5 py-1 border border-[#0052ff] bg-white text-xs outline-none"
+                                    />
+                                  ) : isNull ? (
+                                    <span className="font-departure text-[10px] text-neutral-300">
+                                      NULL
+                                    </span>
+                                  ) : cell?.truncated ? (
+                                    <span
+                                      title={cell.full}
+                                      className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
+                                    >
+                                      {cell.display}
+                                    </span>
+                                  ) : (
+                                    cell?.display
+                                  )}
+                                </td>
+                              )
+                            })}
                             {activeTableSchema.name !== "audit_log" && (
-                              <td className="py-2 px-2.5 text-right whitespace-nowrap align-top">
+                              <td className="py-2 px-2.5 text-right whitespace-nowrap align-middle">
                                 {isEditing ? (
                                   <div className="inline-flex items-center gap-1">
                                     <button
@@ -1102,11 +1134,30 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   <tbody className="divide-y divide-neutral-200">
                     {sqlResult.rows.map((r, i) => (
                       <tr key={i}>
-                        {sqlResult.columns.map((c) => (
-                          <td key={c} className="py-1.5 px-2.5 font-departure text-[11px] text-neutral-800">
-                            {r[c] === null ? "NULL" : String(r[c])}
-                          </td>
-                        ))}
+                        {sqlResult.columns.map((c) => {
+                          const isNull = r[c] === null || r[c] === undefined
+                          const cell = isNull ? null : formatCompactCell(c, r[c])
+                          return (
+                            <td
+                              key={c}
+                              title={cell?.full}
+                              className="py-1.5 px-2.5 whitespace-nowrap font-departure text-[11px] text-neutral-800"
+                            >
+                              {isNull ? (
+                                <span className="text-neutral-300">NULL</span>
+                              ) : cell?.truncated ? (
+                                <span
+                                  title={cell.full}
+                                  className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
+                                >
+                                  {cell.display}
+                                </span>
+                              ) : (
+                                cell?.display
+                              )}
+                            </td>
+                          )
+                        })}
                       </tr>
                     ))}
                   </tbody>
