@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react"
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
+import { verifyActionPasskey } from "@/lib/biometrics"
 import { formatMoney, normalizeCurrencyCode } from "@/lib/rtl"
 import type {
   AccountRow,
@@ -234,6 +235,20 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     setTimeout(() => setStatusMsg(null), 5000)
   }
 
+  const confirmManualBiometric = async (): Promise<boolean> => {
+    try {
+      const ok = await verifyActionPasskey()
+      if (!ok) {
+        flash("err", "Biometric verification was cancelled. Nothing was changed.")
+        return false
+      }
+      return true
+    } catch (err) {
+      flash("err", err instanceof Error ? err.message : "Biometric verification failed.")
+      return false
+    }
+  }
+
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
@@ -242,6 +257,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         flash("err", "Please specify an explicit currency code (e.g. MAD, USD, EUR).")
         return
       }
+      if (!(await confirmManualBiometric())) return
       await engine.createAccount({
         name: newAccName,
         institution: newAccInstitution || null,
@@ -266,6 +282,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleSaveAccountEdit = async (acc: AccountRow) => {
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.executeWriteSql({
         sql: `UPDATE accounts SET name = ?, institution = ?, notes = ?, updated_at = ? WHERE id = ?`,
         params: [
@@ -296,6 +313,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         flash("err", "Create an account first before logging a transaction.")
         return
       }
+      if (!(await confirmManualBiometric())) return
       await engine.recordTransaction({
         account_id: accId,
         type: txType,
@@ -321,6 +339,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleDeleteTransaction = async (tx: TransactionRow) => {
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.deleteTransaction(tx.id, "user")
       onRefresh()
       flash("ok", "Transaction deleted and account balance adjusted.")
@@ -331,6 +350,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleSettleDebt = async (debt: DebtRow) => {
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.manageDebt({
         action: "settle",
         debt_id: debt.id,
@@ -347,6 +367,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleDeleteDebt = async (debt: DebtRow) => {
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.manageDebt({
         action: "delete",
         debt_id: debt.id,
@@ -387,6 +408,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     params.push(rowid as string | number)
 
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.executeWriteSql({
         sql: `UPDATE ${quoteIdent(activeTableSchema.name)} SET ${setClauses} WHERE rowid = ?`,
         params,
@@ -407,6 +429,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const handleDeleteTableRow = async (row: Record<string, unknown>) => {
     if (!activeTableSchema) return
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.executeWriteSql({
         sql: `DELETE FROM ${quoteIdent(activeTableSchema.name)} WHERE rowid = ?`,
         params: [row.__rowid__ as number],
@@ -435,6 +458,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     const params = cols.map((c) => insertRowDraft[c])
 
     try {
+      if (!(await confirmManualBiometric())) return
       await engine.executeWriteSql({
         sql: `INSERT INTO ${quoteIdent(activeTableSchema.name)} (${colList}) VALUES (${placeholders})`,
         params,
@@ -471,6 +495,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           flash("err", "Offline Read-Only Mode: only SELECT / PRAGMA queries are allowed offline.")
           return
         }
+        if (!(await confirmManualBiometric())) return
         const res = await engine.executeWriteSql({
           sql: trimmed,
           summary: "Manual SQL Console execution",
@@ -493,6 +518,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleUndoAudit = async (snapshotId: string) => {
     try {
+      if (!(await confirmManualBiometric())) return
       const res = await engine.undoSnapshot(snapshotId)
       onRefresh()
       flash("ok", `Restored state before: ${res.restoredSummary}`)

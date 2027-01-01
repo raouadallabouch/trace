@@ -7,6 +7,7 @@ import {
   loadStoredPasskey,
   lockCurrentSession,
   markSessionUnlocked,
+  SESSION_LOCK_TIMEOUT_MS,
 } from "../biometrics"
 import { loadSettings, updateSettings } from "../storage"
 import {
@@ -150,7 +151,7 @@ describe("biometric lock session lifecycle", () => {
     expect(isSessionUnlocked()).toBe(true)
   })
 
-  it("locks on fresh session when enrolled, unlocks after markSessionUnlocked, and re-locks on lockCurrentSession", () => {
+  it("locks on fresh session (even if sessionStorage has stale flags), re-locks automatically after 5 minutes, and preserves passkey on launch-lock disable", () => {
     window.localStorage.setItem(
       "trace_biometric_lock_v1",
       JSON.stringify({
@@ -159,15 +160,24 @@ describe("biometric lock session lifecycle", () => {
         enrolledAt: "2027-01-01T00:00:00.000Z",
       })
     )
+    // Simulate iOS PWA / Chrome restoring stale sessionStorage after app kill: MUST still start locked!
+    window.sessionStorage.setItem("trace_biometric_unlocked_session", "1")
+    lockCurrentSession()
 
     expect(loadBiometricConfig()?.enabled).toBe(true)
-    expect(isSessionUnlocked()).toBe(false)
+    expect(isSessionUnlocked(1_000_000)).toBe(false)
 
-    markSessionUnlocked()
-    expect(isSessionUnlocked()).toBe(true)
+    markSessionUnlocked(1_000_000)
+    expect(isSessionUnlocked(1_000_000 + SESSION_LOCK_TIMEOUT_MS - 1)).toBe(true)
 
+    // Automatically re-locks at exactly 5 minutes
+    expect(isSessionUnlocked(1_000_000 + SESSION_LOCK_TIMEOUT_MS)).toBe(false)
+
+    // Re-unlock then manually lock
+    markSessionUnlocked(2_000_000)
+    expect(isSessionUnlocked(2_000_000 + 1000)).toBe(true)
     lockCurrentSession()
-    expect(isSessionUnlocked()).toBe(false)
+    expect(isSessionUnlocked(2_000_000 + 2000)).toBe(false)
 
     // Turning off launch lock keeps the stored passkey intact for AI write approvals
     disableLaunchLockOnly()

@@ -9,7 +9,17 @@
  */
 
 const BIO_STORAGE_KEY = "trace_biometric_lock_v1"
-const BIO_SESSION_KEY = "trace_biometric_unlocked_session"
+const LEGACY_BIO_SESSION_KEY = "trace_biometric_unlocked_session"
+
+/** Re-lock automatically after 5 minutes even while staying inside the app. */
+export const SESSION_LOCK_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * Strictly in-memory unlock timestamp (RAM only — NEVER sessionStorage/localStorage).
+ * Swiping the app away from iOS Recent Apps, closing the desktop tab, or reloading
+ * completely clears JS memory, guaranteeing biometric lock on every fresh open.
+ */
+let unlockedAtMemoryMs: number | null = null
 
 export type PasskeyAuthenticatorKind = "platform" | "any"
 
@@ -94,37 +104,46 @@ export function disableLaunchLockOnly(): void {
 
 /** Completely removes the stored passkey and lock state from this device. */
 export function clearBiometricConfig(): void {
+  unlockedAtMemoryMs = null
   if (typeof window === "undefined") return
   try {
     window.localStorage.removeItem(BIO_STORAGE_KEY)
-    window.sessionStorage.removeItem(BIO_SESSION_KEY)
+    window.sessionStorage?.removeItem(LEGACY_BIO_SESSION_KEY)
   } catch {
     // ignore
   }
 }
 
-export function isSessionUnlocked(): boolean {
-  if (typeof window === "undefined" || !window.sessionStorage) return true
+export function isSessionUnlocked(nowMs: number = Date.now()): boolean {
   const cfg = loadBiometricConfig()
   if (!cfg?.enabled) return true
-  return window.sessionStorage.getItem(BIO_SESSION_KEY) === "1"
+  if (unlockedAtMemoryMs === null) return false
+  if (nowMs - unlockedAtMemoryMs >= SESSION_LOCK_TIMEOUT_MS) {
+    unlockedAtMemoryMs = null
+    return false
+  }
+  return true
 }
 
-export function markSessionUnlocked(): void {
-  if (typeof window === "undefined" || !window.sessionStorage) return
-  try {
-    window.sessionStorage.setItem(BIO_SESSION_KEY, "1")
-  } catch {
-    // ignore
+export function markSessionUnlocked(nowMs: number = Date.now()): void {
+  unlockedAtMemoryMs = nowMs
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.removeItem(LEGACY_BIO_SESSION_KEY)
+    } catch {
+      // ignore
+    }
   }
 }
 
 export function lockCurrentSession(): void {
-  if (typeof window === "undefined" || !window.sessionStorage) return
-  try {
-    window.sessionStorage.removeItem(BIO_SESSION_KEY)
-  } catch {
-    // ignore
+  unlockedAtMemoryMs = null
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.removeItem(LEGACY_BIO_SESSION_KEY)
+    } catch {
+      // ignore
+    }
   }
 }
 

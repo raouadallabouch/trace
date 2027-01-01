@@ -36,6 +36,7 @@ import {
   isBiometricSupported,
   loadBiometricConfig,
   lockCurrentSession,
+  verifyActionPasskey,
   verifyBiometricLock,
 } from "@/lib/biometrics"
 import { generateStrongVaultKey } from "@/lib/crypto"
@@ -288,6 +289,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
   const [showKey, setShowKey] = useState(false)
+  const [copiedSecret, setCopiedSecret] = useState<"api" | "url" | "token" | "key" | null>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [baseUrlDraft, setBaseUrlDraft] = useState(settings.apiBaseUrl)
   const [currencyDraft, setCurrencyDraft] = useState(settings.defaultCurrency ?? "")
@@ -296,13 +298,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tursoUrlDraft, setTursoUrlDraft] = useState(settings.tursoUrl)
   const [tursoTokenDraft, setTursoTokenDraft] = useState(settings.tursoAuthToken)
   const [tursoKeyDraft, setTursoKeyDraft] = useState(settings.tursoEncryptionKey)
+  const [showTursoUrl, setShowTursoUrl] = useState(false)
   const [showTursoToken, setShowTursoToken] = useState(false)
   const [showTursoKey, setShowTursoKey] = useState(false)
-  const [copiedKey, setCopiedKey] = useState(false)
   const [showTursoGuide, setShowTursoGuide] = useState(!settings.tursoUrl)
   const [testingTurso, setTestingTurso] = useState(false)
   const [syncingAction, setSyncingAction] = useState<string | null>(null)
   const [tursoResult, setTursoResult] = useState<{ ok: boolean; text: string } | null>(null)
+
+  // Always re-mask all 4 secret fields whenever leaving AI or Cloud sub-pages
+  useEffect(() => {
+    if (subPage !== "ai") setShowKey(false)
+    if (subPage !== "cloud") {
+      setShowTursoUrl(false)
+      setShowTursoToken(false)
+      setShowTursoKey(false)
+    }
+  }, [subPage])
 
   const [fullNameDraft, setFullNameDraft] = useState(settings.profile.fullName ?? "")
   const [genderDraft, setGenderDraft] = useState<string>(settings.profile.gender ?? "")
@@ -356,8 +368,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTimeout(() => setFeedback(null), 5000)
   }
 
+  const confirmManualBiometric = async (): Promise<boolean> => {
+    try {
+      const ok = await verifyActionPasskey()
+      if (!ok) {
+        notify(false, `${bioLabel} verification was cancelled.`)
+        return false
+      }
+      return true
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : `${bioLabel} verification failed.`)
+      return false
+    }
+  }
+
+  const copyTextSecurely = async (
+    value: string,
+    slot: "api" | "url" | "token" | "key"
+  ) => {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      notify(false, "Nothing to copy.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(trimmed)
+      } else {
+        throw new Error("fallback")
+      }
+    } catch {
+      try {
+        const ta = document.createElement("textarea")
+        ta.value = trimmed
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        document.body.appendChild(ta)
+        ta.focus()
+        ta.select()
+        document.execCommand("copy")
+        document.body.removeChild(ta)
+      } catch {
+        notify(false, "Could not copy to clipboard.")
+        return
+      }
+    }
+    setCopiedSecret(slot)
+    setTimeout(() => {
+      setCopiedSecret((prev) => (prev === slot ? null : prev))
+    }, 2000)
+  }
+
+  const toggleSecretVisibility = async (
+    currentlyVisible: boolean,
+    setter: React.Dispatch<React.SetStateAction<boolean>>
+  ) => {
+    if (currentlyVisible) {
+      setter(false)
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    setter(true)
+  }
+
   const handleSaveApiSettings = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!(await confirmManualBiometric())) return
     try {
       updateSettings({
         apiKey: apiKeyDraft.trim(),
@@ -376,6 +453,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(false, "Offline Read-Only: reconnect before changing Default Currency.")
       return
     }
+    if (!(await confirmManualBiometric())) return
     try {
       const normalizedCur = nextCurrency && nextCurrency.trim()
         ? normalizeCurrencyCode(nextCurrency)
@@ -398,12 +476,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleTestConnection = async () => {
     setTestingConn(true)
     setConnResult(null)
-    if (apiKeyDraft.trim() !== settings.apiKey) {
-      updateSettings({
-        apiKey: apiKeyDraft.trim(),
-        apiBaseUrl: baseUrlDraft.trim() || DEFAULT_API_BASE_URL,
-      })
-    }
     const res = await testDeepSeekConnection(
       apiKeyDraft.trim(),
       baseUrlDraft.trim() || DEFAULT_API_BASE_URL
@@ -437,6 +509,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       })
       return
     }
+    if (!(await confirmManualBiometric())) return
     setTestingTurso(true)
     setTursoResult(null)
 
@@ -482,24 +555,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const handleGenerateKey = () => {
+  const handleGenerateKey = async () => {
+    if (tursoKeyDraft.trim()) {
+      if (!(await confirmManualBiometric())) return
+    }
     const key = generateStrongVaultKey()
     setTursoKeyDraft(key)
-    setShowTursoKey(true)
-  }
-
-  const handleCopyKey = () => {
-    if (!tursoKeyDraft.trim()) return
-    try {
-      void navigator.clipboard.writeText(tursoKeyDraft.trim())
-      setCopiedKey(true)
-      setTimeout(() => setCopiedKey(false), 2000)
-    } catch {
-      // ignore
-    }
+    setShowTursoKey(false)
+    notify(true, "New encryption key generated. Tap the eye or copy button to verify & access it.")
   }
 
   const handleManualCloudAction = async (mode: "auto" | "pull" | "push") => {
+    if (mode === "pull" || mode === "push") {
+      if (!(await confirmManualBiometric())) return
+    }
     setSyncingAction(mode)
     setTursoResult(null)
     try {
@@ -524,13 +593,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const handleDisconnectTurso = () => {
+  const handleDisconnectTurso = async () => {
+    if (!(await confirmManualBiometric())) return
     updateSettings({
       tursoUrl: "",
       tursoAuthToken: "",
       tursoEncryptionKey: "",
       tursoLastSyncedAt: null,
     })
+    setShowTursoUrl(false)
+    setShowTursoToken(false)
+    setShowTursoKey(false)
     setTursoResult(null)
     notify(true, "Disconnected Cloud Sync. Local cached data kept.")
   }
@@ -541,6 +614,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(false, "Offline Read-Only: reconnect to update your profile.")
       return
     }
+    if (!(await confirmManualBiometric())) return
     try {
       const nextGender: GenderOption =
         genderDraft === "Male" || genderDraft === "Female" ? genderDraft : null
@@ -600,6 +674,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(false, "Offline Read-Only: reconnect to import a backup.")
       return
     }
+    if (!(await confirmManualBiometric())) return
     try {
       if (file.name.toLowerCase().endsWith(".json")) {
         const text = await file.text()
@@ -622,6 +697,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(false, "Offline Read-Only: reconnect before resetting.")
       return
     }
+    if (!(await confirmManualBiometric())) return
     try {
       await engine.factoryResetDatabase()
       await onDatabaseRestored()
@@ -633,6 +709,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   const handleClearAllChats = async () => {
+    if (!(await confirmManualBiometric())) return
     try {
       await onClearChat()
       setConfirmClearChat(false)
@@ -1004,7 +1081,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       Require {bioLabel}
                     </p>
                     <p className="text-[12.5px] text-[var(--wa-muted)] leading-snug">
-                      Ask when reopening after fully closing
+                      Ask on every fresh open and every 5 minutes
                     </p>
                   </div>
                 </div>
@@ -1087,9 +1164,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
 
             <p className="px-1 text-[12.5px] text-[var(--wa-muted)] leading-relaxed">
-              Saved per device, so enable it separately on your phone and computer. Brief app
-              switches stay unlocked; fully closing the app re-locks it. This same passkey is also
-              used whenever the AI asks to add, edit, or delete your records.
+              Saved per device, so enable it separately on your phone and computer. Trace re-locks
+              every time you close the app/tab and every 5 minutes while open. This same passkey
+              also protects AI writes, manual edits/undos, and viewing or copying secrets.
             </p>
           </div>
         )}
@@ -1174,20 +1251,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => setApiKeyDraft(e.target.value)}
                     placeholder="sk-..."
                     autoComplete="off"
-                    className={`${iosInputClass} pr-11 font-mono text-[14px]`}
+                    className={`${iosInputClass} pr-[78px] font-mono text-[14px]`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] hover:text-[var(--wa-ink)] cursor-pointer"
-                    aria-label={showKey ? "Hide API key" : "Show API key"}
-                  >
-                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSecretVisibility(showKey, setShowKey)}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
+                      aria-label={showKey ? "Hide API key" : `Show API key (${bioLabel})`}
+                      title={showKey ? "Hide" : `Show (${bioLabel})`}
+                    >
+                      {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!apiKeyDraft.trim()}
+                      onClick={() => void copyTextSecurely(apiKeyDraft, "api")}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      aria-label={`Copy API key (${bioLabel})`}
+                      title={`Copy (${bioLabel})`}
+                    >
+                      {copiedSecret === "api" ? (
+                        <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <p className="text-[12px] text-[var(--wa-muted)]">
-                  Stored only on this device. Sent directly to DeepSeek and never included in
-                  exports or cloud sync.
+                  Stored only on this device. Viewing, copying, or saving requires {bioLabel}.
                 </p>
               </div>
 
@@ -1358,12 +1451,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   Turso Database URL
                 </label>
-                <input
-                  value={tursoUrlDraft}
-                  onChange={(e) => setTursoUrlDraft(e.target.value)}
-                  placeholder="libsql://your-db-name.turso.io"
-                  className={`${iosInputClass} font-mono text-[13.5px]`}
-                />
+                <div className="relative">
+                  <input
+                    type={showTursoUrl ? "text" : "password"}
+                    value={tursoUrlDraft}
+                    onChange={(e) => setTursoUrlDraft(e.target.value)}
+                    placeholder="libsql://your-db-name.turso.io"
+                    autoComplete="off"
+                    className={`${iosInputClass} pr-[78px] font-mono text-[13.5px]`}
+                  />
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSecretVisibility(showTursoUrl, setShowTursoUrl)}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
+                      aria-label={showTursoUrl ? "Hide database URL" : `Show database URL (${bioLabel})`}
+                      title={showTursoUrl ? "Hide" : `Show (${bioLabel})`}
+                    >
+                      {showTursoUrl ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!tursoUrlDraft.trim()}
+                      onClick={() => void copyTextSecurely(tursoUrlDraft, "url")}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      aria-label={`Copy database URL (${bioLabel})`}
+                      title={`Copy (${bioLabel})`}
+                    >
+                      {copiedSecret === "url" ? (
+                        <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -1376,15 +1498,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={tursoTokenDraft}
                     onChange={(e) => setTursoTokenDraft(e.target.value)}
                     placeholder="eyJhbGci..."
-                    className={`${iosInputClass} pr-11 font-mono text-[13.5px]`}
+                    autoComplete="off"
+                    className={`${iosInputClass} pr-[78px] font-mono text-[13.5px]`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowTursoToken((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] cursor-pointer"
-                  >
-                    {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSecretVisibility(showTursoToken, setShowTursoToken)}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
+                      aria-label={showTursoToken ? "Hide auth token" : `Show auth token (${bioLabel})`}
+                      title={showTursoToken ? "Hide" : `Show (${bioLabel})`}
+                    >
+                      {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!tursoTokenDraft.trim()}
+                      onClick={() => void copyTextSecurely(tursoTokenDraft, "token")}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      aria-label={`Copy auth token (${bioLabel})`}
+                      title={`Copy (${bioLabel})`}
+                    >
+                      {copiedSecret === "token" ? (
+                        <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1393,46 +1534,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="text-[13px] font-medium text-[var(--wa-muted)]">
                     Personal Encryption Key (AES-256)
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleGenerateKey}
-                      className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Generate</span>
-                    </button>
-                    {tursoKeyDraft.trim() && (
-                      <button
-                        type="button"
-                        onClick={handleCopyKey}
-                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
-                      >
-                        {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedKey ? "Copied" : "Copy"}</span>
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateKey()}
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Generate</span>
+                  </button>
                 </div>
                 <div className="relative">
                   <input
                     type={showTursoKey ? "text" : "password"}
                     value={tursoKeyDraft}
                     onChange={(e) => setTursoKeyDraft(e.target.value)}
-                    placeholder="Same secret passphrase on iPhone & Mac"
-                    className={`${iosInputClass} pr-11 font-mono text-[13.5px]`}
+                    placeholder="Same secret passphrase on all devices"
+                    autoComplete="off"
+                    className={`${iosInputClass} pr-[78px] font-mono text-[13.5px]`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowTursoKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] cursor-pointer"
-                  >
-                    {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void toggleSecretVisibility(showTursoKey, setShowTursoKey)}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
+                      aria-label={showTursoKey ? "Hide encryption key" : `Show encryption key (${bioLabel})`}
+                      title={showTursoKey ? "Hide" : `Show (${bioLabel})`}
+                    >
+                      {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!tursoKeyDraft.trim()}
+                      onClick={() => void copyTextSecurely(tursoKeyDraft, "key")}
+                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      aria-label={`Copy encryption key (${bioLabel})`}
+                      title={`Copy (${bioLabel})`}
+                    >
+                      {copiedSecret === "key" ? (
+                        <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <p className="text-[12px] text-[var(--wa-muted)]">
-                  Encrypts every change on your device before sending to Turso. Use the exact same
-                  key on all your devices.
+                  Encrypts every change on your device before sending to Turso. Viewing or copying
+                  any credential requires {bioLabel}.
                 </p>
               </div>
 
@@ -1493,7 +1641,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleDisconnectTurso}
+                  onClick={() => void handleDisconnectTurso()}
                   className="w-full px-4 py-3 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-red)] hover:bg-[var(--wa-surface-hover)] cursor-pointer"
                 >
                   <span>Disconnect Cloud Sync</span>

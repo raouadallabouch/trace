@@ -451,6 +451,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setUndoingId(receiptId)
     setUndoBanner(null)
     try {
+      const ok = await verifyActionPasskey()
+      if (!ok) {
+        setUndoBanner(`${bioLabel} verification was cancelled.`)
+        return
+      }
       const res = await engine.undoSnapshot(snapshotId)
       const updated = messages.map((msg) => {
         if (!msg.toolReceipts) return msg
@@ -468,6 +473,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setUndoBanner(err instanceof Error ? err.message : "Failed to revert snapshot.")
     } finally {
       setUndoingId(null)
+    }
+  }
+
+  const handleConfirmClearChannel = async () => {
+    try {
+      const ok = await verifyActionPasskey()
+      if (!ok) {
+        setUndoBanner(`${bioLabel} verification was cancelled.`)
+        return
+      }
+      onChannelMessagesChange(channel.id, [])
+      setConfirmClear(false)
+    } catch (err) {
+      setUndoBanner(err instanceof Error ? err.message : `${bioLabel} verification failed.`)
+      setConfirmClear(false)
     }
   }
 
@@ -730,10 +750,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <span className="text-[var(--wa-red)] font-medium">Clear?</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      onChannelMessagesChange(channel.id, [])
-                      setConfirmClear(false)
-                    }}
+                    onClick={() => void handleConfirmClearChannel()}
                     className="font-semibold text-[var(--wa-red)] cursor-pointer"
                   >
                     Yes

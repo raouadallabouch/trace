@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react"
 import { accountToSlug, evaluateCalculatorExpression } from "@/lib/calculator"
+import { verifyActionPasskey } from "@/lib/biometrics"
 import type { AccountRow, AppSettings, ChatMessage } from "@/types"
 import { ChannelAvatar } from "./ChannelSidebar"
 
@@ -336,8 +337,22 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onClearChannel()
-                      setConfirmClear(false)
+                      void (async () => {
+                        try {
+                          const ok = await verifyActionPasskey()
+                          if (!ok) {
+                            setErrorMsg("Verification was cancelled.")
+                            return
+                          }
+                          onClearChannel()
+                          setConfirmClear(false)
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error ? err.message : "Verification failed."
+                          )
+                          setConfirmClear(false)
+                        }
+                      })()
                     }}
                     className="font-semibold text-[var(--wa-red)] cursor-pointer"
                   >

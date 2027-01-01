@@ -131,6 +131,7 @@ const BiometricLockScreen: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked 
 
 export default function App() {
   const [biometricLocked, setBiometricLocked] = useState<boolean>(() => !isSessionUnlocked())
+  const [hasUnlockedOnce, setHasUnlockedOnce] = useState<boolean>(() => isSessionUnlocked())
 
   const [activeView, setActiveView] = useState<WorkspaceView>("chat")
   const activeViewRef = useRef<WorkspaceView>("chat")
@@ -472,6 +473,39 @@ export default function App() {
     },
     [syncLedgerState, updateAllMessagesState]
   )
+
+  // Enforce 5-minute biometric re-lock while inside the app AND on returning from background / BFCache
+  useEffect(() => {
+    const checkLockTimeout = () => {
+      if (loadBiometricConfig()?.enabled && !isSessionUnlocked()) {
+        setBiometricLocked(true)
+      }
+    }
+
+    const intervalId = window.setInterval(checkLockTimeout, 5000)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkLockTimeout()
+      }
+    }
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        // Restored from iOS/Safari BFCache: check/enforce lock immediately
+        checkLockTimeout()
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibility)
+    window.addEventListener("focus", checkLockTimeout)
+    window.addEventListener("pageshow", onPageShow)
+
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener("visibilitychange", onVisibility)
+      window.removeEventListener("focus", checkLockTimeout)
+      window.removeEventListener("pageshow", onPageShow)
+    }
+  }, [])
 
   // Live background sync every 3 seconds while app is open & visible
   useEffect(() => {
@@ -1068,13 +1102,21 @@ export default function App() {
       : "hidden"
   }
 
-  // Show Biometric Lock Screen BEFORE mounting any financial data when enrolled and freshly opened
-  if (biometricLocked && loadBiometricConfig()?.enabled) {
-    return <BiometricLockScreen onUnlocked={() => setBiometricLocked(false)} />
+  const isLockOverlayActive = biometricLocked && Boolean(loadBiometricConfig()?.enabled)
+
+  const handleBiometricUnlocked = useCallback(() => {
+    setHasUnlockedOnce(true)
+    setBiometricLocked(false)
+  }, [])
+
+  // On cold launch (before first unlock), do NOT mount any financial data until verified
+  if (isLockOverlayActive && !hasUnlockedOnce) {
+    return <BiometricLockScreen onUnlocked={handleBiometricUnlocked} />
   }
 
   return (
     <div className="min-h-[100dvh] md:h-[100dvh] w-full bg-[var(--wa-chrome)] text-[var(--wa-ink)] flex flex-col md:overflow-hidden">
+      {isLockOverlayActive && <BiometricLockScreen onUnlocked={handleBiometricUnlocked} />}
       <main className="flex-1 flex min-h-0 w-full md:overflow-hidden">
         {bootError ? (
           <div className="flex-1 flex items-center justify-center p-6">
