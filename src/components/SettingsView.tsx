@@ -1862,13 +1862,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               {confirmClearChat ? (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleClearAllChats()}
-                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Confirm Clear All Chats
+                    <Fingerprint className="w-4 h-4" />
+                    <span>Confirm Clear ({bioLabel})</span>
                   </button>
                   <button
                     type="button"
@@ -1899,13 +1900,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               {confirmResetDb ? (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleResetDatabase()}
-                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Yes, Wipe Database
+                    <Fingerprint className="w-4 h-4" />
+                    <span>Confirm Wipe ({bioLabel})</span>
                   </button>
                   <button
                     type="button"
