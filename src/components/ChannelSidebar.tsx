@@ -87,7 +87,7 @@ export const WhatsAppTabBar: React.FC<{
   missingApiKey: boolean
   onSelectView: (view: WorkspaceView) => void
   className?: string
-}> = ({ activeView, openDebtsCount, missingApiKey, onSelectView, className = "" }) => {
+}> = ({ activeView, missingApiKey, onSelectView, className = "" }) => {
   const tabs: Array<{
     id: WorkspaceView
     label: string
@@ -104,8 +104,6 @@ export const WhatsAppTabBar: React.FC<{
       id: "database",
       label: "Database",
       icon: Database,
-      badge: openDebtsCount > 0 ? openDebtsCount : null,
-      badgeTone: "blue",
     },
     {
       id: "settings",
