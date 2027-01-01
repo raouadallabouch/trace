@@ -1625,7 +1625,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onClick={() => setShowAddMemory((v) => !v)}
                       className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 shrink-0 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus
+                        className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                          showAddMemory ? "rotate-45" : "rotate-0"
+                        }`}
+                      />
                       <span>{showAddMemory ? "Close" : "Add"}</span>
                     </button>
                   )}

@@ -410,7 +410,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "manage_memory",
       description:
-        "Save, update, or remove a selective long-term personal context memory that adds lasting value to financial accounting, analysis, or advice. Never store ephemeral chat details or balances/transactions that belong in financial records.",
+        "Save, update, or remove a selective long-term personal context memory that adds lasting value to financial accounting, analysis, or advice. Store strictly ONE atomic qualitative personal fact per entry. Never combine unrelated facts and never copy or duplicate amounts, balances, recurring schedules, targets, or other structured financial records into memory.",
       parameters: {
         type: "object",
         properties: {
@@ -425,11 +425,12 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           },
           content: {
             type: "string",
-            description: "Concise, normalized factual context statement (required for add or update).",
+            description:
+              "Concise, normalized statement containing strictly ONE atomic qualitative personal fact (required for add or update). Never merge unrelated facts or duplicate financial amounts, balances, or recurring schedules.",
           },
           category: {
             type: "string",
-            description: "Short optional context label such as Work, Study, Income, Living, Goal, or Preference.",
+            description: "Short optional context label such as Work, Study, Living, Goal, or Preference.",
           },
           reason: {
             type: "string",

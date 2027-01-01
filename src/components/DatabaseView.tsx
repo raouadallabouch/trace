@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react"
 import {
   AlertCircle,
   Check,
+  ChevronRight,
   Edit3,
   Lock,
   Play,
@@ -105,6 +106,13 @@ function formatAuditLabel(toolName: string): string {
   return HUMAN_AUDIT_LABELS[toolName] ?? "Change"
 }
 
+function formatCustomTableLabel(name: string): string {
+  return name
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
   engine,
   settings,
@@ -183,6 +191,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const openDebtsCount = useMemo(
     () => debts.filter((d) => d.status === "open").length,
     [debts]
+  )
+
+  const customTables = useMemo(
+    () => schema.filter((t) => !t.isCore),
+    [schema]
   )
 
   const debtSummariesByCurrency = useMemo(() => {
@@ -591,7 +604,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 [
                   { id: "ledger", label: "Ledger" },
                   { id: "debts", label: openDebtsCount > 0 ? `Debts (${openDebtsCount})` : "Debts" },
-                  { id: "tables", label: "Tables" },
+                  { id: "tables", label: customTables.length > 0 ? `Tables (${customTables.length})` : "Tables" },
                   { id: "audit", label: "History" },
                 ] as const
               ).map((t) => {
@@ -603,7 +616,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setSubTab(t.id)}
-                    className={`px-3 py-1.5 rounded-[8px] text-[13px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-2 sm:px-3 py-1.5 rounded-[8px] text-[13px] font-medium transition-all cursor-pointer whitespace-nowrap ${
                       active
                         ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
                         : "text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
@@ -671,8 +684,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>New Account</span>
+                    <Plus
+                      className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                        showAddAccount ? "rotate-45" : "rotate-0"
+                      }`}
+                    />
+                    <span>{showAddAccount ? "Close" : "New Account"}</span>
                   </button>
                 )}
               </div>
@@ -860,8 +877,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>Log Entry</span>
+                    <Plus
+                      className={`w-4 h-4 transition-transform duration-200 ease-out ${
+                        showAddTx ? "rotate-45" : "rotate-0"
+                      }`}
+                    />
+                    <span>{showAddTx ? "Close" : "Log Entry"}</span>
                   </button>
                 )}
               </div>
@@ -1030,6 +1051,42 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 )}
               </div>
             </section>
+
+            {/* Extra Tracking Tables (custom AI or user tables) */}
+            {customTables.length > 0 && (
+              <section className="space-y-2">
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <h2 className="text-[13px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
+                    Extra Tracking Tables ({customTables.length})
+                  </h2>
+                </div>
+                <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] divide-y divide-[var(--wa-divider)] overflow-hidden">
+                  {customTables.map((tbl) => (
+                    <button
+                      key={tbl.name}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTable(tbl.name)
+                        setEditingRowIdx(null)
+                        setShowInsertRow(false)
+                        setSubTab("tables")
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--wa-hover)] active:bg-[var(--wa-hover)] transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[15.5px] font-medium text-[var(--wa-ink)] truncate">
+                          {formatCustomTableLabel(tbl.name)}
+                        </div>
+                        <div className="text-[12.5px] text-[var(--wa-muted)] truncate">
+                          {tbl.rowCount} {tbl.rowCount === 1 ? "entry" : "entries"} · Tap to view or edit
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--wa-muted)] shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -1229,7 +1286,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <h2 className="text-[15px] font-semibold text-[var(--wa-ink)]">
                       {activeTableSchema.name}{" "}
                       <span className="text-[13px] font-normal text-[var(--wa-muted)]">
-                        ({activeTableSchema.rowCount} rows)
+                        ({activeTableSchema.rowCount} {activeTableSchema.rowCount === 1 ? "row" : "rows"}
+                        {!activeTableSchema.isCore ? " · Custom" : ""})
                       </span>
                     </h2>
                   </div>
@@ -1250,8 +1308,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         }}
                         className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[var(--wa-blue)] text-white text-[12.5px] font-medium cursor-pointer"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Row</span>
+                        <Plus
+                          className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${
+                            showInsertRow ? "rotate-45" : "rotate-0"
+                          }`}
+                        />
+                        <span>{showInsertRow ? "Close" : "Add Row"}</span>
                       </button>
                     )}
                   </div>

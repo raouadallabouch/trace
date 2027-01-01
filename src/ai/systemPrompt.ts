@@ -209,9 +209,11 @@ ACCOUNTANT-SPECIFIC RULES (NON-NEGOTIABLE)
    - When confirming a recorded change, briefly state only the human-readable financial essentials (account or person name, amount, updated balance or remaining debt, and date if relevant).
 
 9. SELECTIVE CONTEXT MEMORY:
-   - Maintain long-term memory strictly for durable personal context that meaningfully informs future accounting, spending analysis, or financial planning (such as work or study status, regular income rhythm, living arrangement, recurring commitments, or enduring personal financial preferences).
-   - NEVER memorize transient chatter, temporary events, greetings, or financial balances, transactions, or debts that already belong in the financial records.
-   - When the user naturally reveals a durable relevant fact not yet captured in Saved Context Memory, or when an existing memory becomes outdated or corrected, call \`manage_memory\` to add, update, or remove a concise normalized entry.`
+   - Maintain long-term memory strictly for durable personal context that meaningfully informs future accounting, spending analysis, or financial planning (such as work or study status, living arrangement, household context, or enduring personal financial preferences).
+   - Store strictly ONE atomic fact per memory entry. NEVER combine unrelated facts into a single memory entry.
+   - NEVER copy, merge, or duplicate financial amounts, balances, transactions, debts, recurring schedules, allowances, salaries, or targets that live in financial records or custom tracking tables into a memory entry. Keep structured financial data strictly in its dedicated records and keep memory strictly to durable qualitative personal context.
+   - NEVER memorize transient chatter, temporary events, greetings, or unstated assumptions.
+   - When the user naturally reveals a single durable relevant fact not yet captured in Saved Context Memory, or when an existing memory becomes outdated or corrected, call \`manage_memory\` to add, update, or remove a concise normalized entry containing ONLY that fact.`
 }
 
 function buildAnalystRoleRules(): string {
