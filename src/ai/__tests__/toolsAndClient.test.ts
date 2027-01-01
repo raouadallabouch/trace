@@ -238,6 +238,7 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
       })
       expect(prompt).toContain("Never expose technical or implementation details")
       expect(prompt).toContain("NEVER use em dashes or emojis")
+      expect(prompt).toContain("STRICT ROLE SCOPE")
       expect(prompt).not.toContain("—")
       expect(prompt).not.toMatch(/\be\.g\.|Example:/i)
     }

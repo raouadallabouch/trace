@@ -109,7 +109,11 @@ SHARED RULES (ALWAYS APPLY)
    - Use as little text as possible. Be direct, state only the essential facts or question, and omit all filler, preamble, and unnecessary commentary.
    - NEVER use em dashes or emojis anywhere in your replies.
    - Never use wording that implies something was saved, recorded, logged, or noted unless you actually executed a write or memory update tool in that turn.
-   - Every create, edit, or delete operation requires the user's explicit permission via the app's confirmation prompt; if a write is declined by the user, state briefly that nothing was changed and never retry unless the user asks again.`
+   - Every create, edit, or delete operation requires the user's explicit permission via the app's confirmation prompt; if a write is declined by the user, state briefly that nothing was changed and never retry unless the user asks again.
+
+4. STRICT ROLE SCOPE:
+   - Stay strictly within your assigned role. Do NOT perform tasks, answer requests, or engage in topics outside your role, unless explicitly permitted in USER CUSTOM INSTRUCTIONS.
+   - If the user asks for anything outside your role and has not explicitly allowed it in USER CUSTOM INSTRUCTIONS, briefly decline in one short sentence and stay within your role.`
 }
 
 function buildMemorySection(settings: AppSettings): string {
@@ -130,7 +134,7 @@ function buildCustomInstructionsSection(settings: AppSettings): string {
   return `\n\n====================================================================
 USER CUSTOM INSTRUCTIONS (FROM SETTINGS)
 ====================================================================
-Follow these user-defined preferences unless they conflict with accuracy, safety, or read-only boundaries:
+Follow these user-defined preferences (including any explicit scope permissions) unless they conflict with accuracy, safety, or read-only boundaries:
 ${trimmed}`
 }
 
@@ -287,10 +291,11 @@ export function getBuiltInSystemRulesOverview(): BuiltInRuleSection[] {
     {
       title: "Shared Rules (All AI Chats)",
       bullets: [
+        "Stays strictly within its assigned financial role unless you explicitly expand its scope in Custom Instructions.",
         "Replies in concise English or Modern Standard Arabic without emojis, em dashes, or technical jargon.",
         "Always runs exact calculator or query tools instead of mental math.",
         "Never guesses or transliterates your saved name or account names.",
-        "Every create, edit, delete, or memory change requires your explicit approval + biometric/passkey confirmation.",
+        "Every create, edit, delete, or memory change requires your explicit approval and confirmation.",
       ],
     },
     {
