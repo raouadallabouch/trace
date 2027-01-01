@@ -1,7 +1,13 @@
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getChannelConfig } from "./channels"
 import { buildChannelSystemPrompt } from "./systemPrompt"
-import { executeToolCall, getToolsForChannel } from "./tools"
+import {
+  describeProposedWriteTool,
+  executeToolCall,
+  getToolsForChannel,
+  isMutatingToolName,
+  type ProposedWriteAction,
+} from "./tools"
 import type {
   AppSettings,
   ChatChannelId,
@@ -308,6 +314,9 @@ export async function runAccountantTurn(params: {
   settings: AppSettings
   engine: TraceSqliteEngine
   callbacks?: StreamCallbacks
+  authorizeWriteBatch?: (
+    actions: ProposedWriteAction[]
+  ) => Promise<{ approved: boolean; reason?: string }>
   signal?: AbortSignal
   fetchImpl?: typeof fetch
   now?: Date
@@ -319,6 +328,7 @@ export async function runAccountantTurn(params: {
     settings,
     engine,
     callbacks = {},
+    authorizeWriteBatch,
     signal,
     fetchImpl = fetch,
     now = new Date(),
@@ -425,8 +435,56 @@ export async function runAccountantTurn(params: {
       break
     }
 
+    // Gate ALL mutating / destructive tool calls in this round behind explicit user permission + Passkey verification
+    const mutatingCalls = completion.toolCalls.filter(
+      (tc) =>
+        isMutatingToolName(tc.function.name) &&
+        channelConfig.allowedTools.includes(tc.function.name)
+    )
+
+    let batchWriteDecision: { approved: boolean; reason?: string } | null = null
+    if (mutatingCalls.length > 0 && authorizeWriteBatch) {
+      const proposedActions = mutatingCalls.map((tc) => describeProposedWriteTool(tc, engine))
+      batchWriteDecision = await authorizeWriteBatch(proposedActions)
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError")
+      }
+    }
+
     // Execute every requested tool sequentially so dependent SQL statements stay deterministic
     for (const tc of completion.toolCalls) {
+      const isGatedWrite =
+        isMutatingToolName(tc.function.name) &&
+        channelConfig.allowedTools.includes(tc.function.name)
+
+      if (isGatedWrite && batchWriteDecision && !batchWriteDecision.approved) {
+        const declineReason =
+          batchWriteDecision.reason || "Permission declined by the user. Nothing was changed."
+        const receipt: ToolExecutionReceipt = {
+          id: `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          toolName: tc.function.name,
+          status: "error",
+          mutatedDb: false,
+          summary: "Declined by you",
+          errorMessage: declineReason,
+        }
+        allReceipts.push(receipt)
+        callbacks.onToolReceipt?.(receipt)
+
+        const toolMsg: DeepSeekApiMessage = {
+          role: "tool",
+          tool_call_id: tc.id,
+          content: JSON.stringify({
+            ok: false,
+            declined_by_user: true,
+            error: `${declineReason} Do not retry this modification unless the user asks again.`,
+          }),
+        }
+        messages.push(toolMsg)
+        turnMessages.push(toolMsg)
+        continue
+      }
+
       callbacks.onToolStart?.(tc.function.name)
       const { toolResultJson, receipt } = await executeToolCall(
         tc,

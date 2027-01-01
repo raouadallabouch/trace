@@ -1,16 +1,26 @@
 /**
- * Client-side WebAuthn Biometric App Lock for Touch ID (MacBook) & Face ID (iPhone).
- * Stores credential strictly per-device in localStorage (never synced to cloud) and
- * tracks unlocked state in sessionStorage so closing the app re-locks automatically.
+ * Unified Client-Side WebAuthn Passkey / Biometric Verification Engine.
+ * Works with Face ID (iPhone/iPad), Touch ID (Mac), Windows Hello, Android Biometrics,
+ * and standard cross-platform Passkeys / security keys.
+ *
+ * Stores the passkey credential strictly per-device in localStorage (never synced to cloud).
+ * The exact same passkey credential is used for BOTH App Launch Lock (when enabled in Settings)
+ * and authorizing AI changes / deletions.
  */
 
 const BIO_STORAGE_KEY = "trace_biometric_lock_v1"
 const BIO_SESSION_KEY = "trace_biometric_unlocked_session"
 
+export type PasskeyAuthenticatorKind = "platform" | "any"
+
 export interface BiometricLockConfig {
+  /** Whether Trace requires passkey verification when reopening after fully closing */
   enabled: boolean
-  credentialId: string // base64url encoded
+  /** base64url encoded WebAuthn credential ID (shared by App Lock and AI write approval) */
+  credentialId: string
   enrolledAt: string
+  /** "platform" for built-in Touch ID / Face ID / Windows Hello / Android biometrics; "any" for roaming passkeys */
+  authenticatorKind?: PasskeyAuthenticatorKind
 }
 
 function toBase64Url(buf: ArrayBuffer | Uint8Array): string {
@@ -35,17 +45,28 @@ function randomBytes(len: number): Uint8Array {
   return out
 }
 
-export function loadBiometricConfig(): BiometricLockConfig | null {
+function savePasskeyRecord(record: BiometricLockConfig): void {
+  if (typeof window === "undefined" || !window.localStorage) return
+  window.localStorage.setItem(BIO_STORAGE_KEY, JSON.stringify(record))
+}
+
+/** Loads any stored passkey on this device (even if App Launch Lock is turned off). */
+export function loadStoredPasskey(): BiometricLockConfig | null {
   if (typeof window === "undefined" || !window.localStorage) return null
   try {
     const raw = window.localStorage.getItem(BIO_STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<BiometricLockConfig>
-    if (parsed.enabled && typeof parsed.credentialId === "string" && parsed.credentialId.length > 0) {
+    if (typeof parsed.credentialId === "string" && parsed.credentialId.length > 0) {
       return {
-        enabled: true,
+        enabled: Boolean(parsed.enabled),
         credentialId: parsed.credentialId,
-        enrolledAt: typeof parsed.enrolledAt === "string" ? parsed.enrolledAt : new Date().toISOString(),
+        enrolledAt:
+          typeof parsed.enrolledAt === "string" ? parsed.enrolledAt : new Date().toISOString(),
+        authenticatorKind:
+          parsed.authenticatorKind === "any" || parsed.authenticatorKind === "platform"
+            ? parsed.authenticatorKind
+            : "platform",
       }
     }
     return null
@@ -54,6 +75,24 @@ export function loadBiometricConfig(): BiometricLockConfig | null {
   }
 }
 
+/** Loads config only when App Launch Lock is actively enabled. */
+export function loadBiometricConfig(): BiometricLockConfig | null {
+  const stored = loadStoredPasskey()
+  return stored?.enabled ? stored : null
+}
+
+/** Turns off App Launch Lock while keeping the device passkey available for AI action approvals. */
+export function disableLaunchLockOnly(): void {
+  const stored = loadStoredPasskey()
+  if (!stored) return
+  savePasskeyRecord({
+    ...stored,
+    enabled: false,
+  })
+  markSessionUnlocked()
+}
+
+/** Completely removes the stored passkey and lock state from this device. */
 export function clearBiometricConfig(): void {
   if (typeof window === "undefined") return
   try {
@@ -89,15 +128,18 @@ export function lockCurrentSession(): void {
   }
 }
 
-export async function isBiometricSupported(): Promise<boolean> {
-  if (
-    typeof window === "undefined" ||
-    !window.isSecureContext ||
-    typeof window.PublicKeyCredential === "undefined" ||
-    !navigator.credentials?.create
-  ) {
-    return false
-  }
+export function isPasskeySupported(): boolean {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.isSecureContext &&
+      typeof window.PublicKeyCredential !== "undefined" &&
+      typeof navigator.credentials?.create === "function" &&
+      typeof navigator.credentials?.get === "function"
+  )
+}
+
+export async function isPlatformAuthenticatorAvailable(): Promise<boolean> {
+  if (!isPasskeySupported()) return false
   try {
     return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
   } catch {
@@ -105,97 +147,157 @@ export async function isBiometricSupported(): Promise<boolean> {
   }
 }
 
+/** True when either built-in biometrics (Face ID / Touch ID / Windows Hello / Android) OR any WebAuthn Passkey is supported. */
+export async function isBiometricSupported(): Promise<boolean> {
+  return isPasskeySupported()
+}
+
 export function getDeviceBiometricLabel(): string {
-  if (typeof navigator === "undefined") return "Face ID / Touch ID"
+  if (typeof navigator === "undefined") return "Passkey"
   const ua = navigator.userAgent || ""
   if (/iPhone|iPad/i.test(ua)) return "Face ID"
   if (/Mac/i.test(ua)) return "Touch ID"
-  return "Biometrics"
+  if (/Windows/i.test(ua)) return "Windows Hello"
+  if (/Android/i.test(ua)) return "Biometrics"
+  return "Passkey"
 }
 
-/**
- * Enrolls this device's built-in platform authenticator (Face ID on iPhone, Touch ID on Mac)
- * and persists the credential ID locally on this device only.
- */
-export async function enrollBiometricLock(): Promise<BiometricLockConfig> {
-  const supported = await isBiometricSupported()
-  if (!supported) {
+async function createDevicePasskeyCredential(lockOnLaunch: boolean): Promise<BiometricLockConfig> {
+  if (!isPasskeySupported()) {
     throw new Error(
-      "Touch ID / Face ID is not available in this browser context. Open Trace over HTTPS on Safari or Chrome."
+      "Passkey verification is not available in this browser context. Open Trace over HTTPS in a Passkey-supported browser."
     )
   }
 
+  const hasPlatform = await isPlatformAuthenticatorAvailable()
+  const authenticatorKind: PasskeyAuthenticatorKind = hasPlatform ? "platform" : "any"
   const rpId = window.location.hostname
   const challenge = randomBytes(32)
   const userId = randomBytes(16)
 
-  const cred = (await navigator.credentials.create({
-    publicKey: {
-      challenge: challenge as BufferSource,
-      rp: {
-        name: "Trace",
-        id: rpId,
+  let cred: PublicKeyCredential | null = null
+  try {
+    cred = (await navigator.credentials.create({
+      publicKey: {
+        challenge: challenge as BufferSource,
+        rp: {
+          name: "Trace",
+          id: rpId,
+        },
+        user: {
+          id: userId as BufferSource,
+          name: "trace-device-owner",
+          displayName: "Trace Owner",
+        },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 }, // ES256 (Apple Secure Enclave, Android Keystore, Windows Hello)
+          { type: "public-key", alg: -257 }, // RS256 fallback
+        ],
+        authenticatorSelection: {
+          ...(hasPlatform ? { authenticatorAttachment: "platform" } : {}),
+          userVerification: "required",
+          residentKey: "preferred",
+        },
+        timeout: 60000,
+        attestation: "none",
       },
-      user: {
-        id: userId as BufferSource,
-        name: "trace-device-owner",
-        displayName: "Trace Owner",
-      },
-      pubKeyCredParams: [
-        { type: "public-key", alg: -7 }, // ES256 (Apple Secure Enclave)
-        { type: "public-key", alg: -257 }, // RS256 fallback
-      ],
-      authenticatorSelection: {
-        authenticatorAttachment: "platform",
-        userVerification: "required",
-        residentKey: "preferred",
-      },
-      timeout: 60000,
-      attestation: "none",
-    },
-  })) as PublicKeyCredential | null
+    })) as PublicKeyCredential | null
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotAllowedError") {
+      throw new Error("Passkey setup was cancelled or timed out.")
+    }
+    throw err
+  }
 
   if (!cred || !cred.rawId) {
-    throw new Error("Biometric setup was cancelled.")
+    throw new Error("Passkey setup was cancelled.")
   }
 
   const config: BiometricLockConfig = {
-    enabled: true,
+    enabled: lockOnLaunch,
     credentialId: toBase64Url(cred.rawId),
     enrolledAt: new Date().toISOString(),
+    authenticatorKind,
   }
-  window.localStorage.setItem(BIO_STORAGE_KEY, JSON.stringify(config))
-  markSessionUnlocked()
+  savePasskeyRecord(config)
+  if (lockOnLaunch) {
+    markSessionUnlocked()
+  }
   return config
 }
 
-/**
- * Prompts native Face ID / Touch ID verification using the enrolled local credential.
- */
-export async function verifyBiometricLock(): Promise<boolean> {
-  const cfg = loadBiometricConfig()
-  if (!cfg?.enabled) return true
+async function assertPasskeyCredential(cfg: BiometricLockConfig): Promise<boolean> {
+  if (!isPasskeySupported()) {
+    throw new Error(
+      "Passkey verification is not available in this browser context. Open Trace over HTTPS."
+    )
+  }
 
   const challenge = randomBytes(32)
   const credBytes = fromBase64Url(cfg.credentialId)
 
-  const assertion = await navigator.credentials.get({
-    publicKey: {
-      challenge: challenge as BufferSource,
-      rpId: window.location.hostname,
-      allowCredentials: [
-        {
-          id: credBytes as BufferSource,
-          type: "public-key",
-          transports: ["internal"],
-        },
-      ],
-      userVerification: "required",
-      timeout: 60000,
-    },
-  })
+  const descriptor: PublicKeyCredentialDescriptor = {
+    id: credBytes as BufferSource,
+    type: "public-key",
+    ...(cfg.authenticatorKind === "platform" ? { transports: ["internal"] } : {}),
+  }
 
-  if (!assertion) return false
-  markSessionUnlocked()
+  try {
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: challenge as BufferSource,
+        rpId: window.location.hostname,
+        allowCredentials: [descriptor],
+        userVerification: "required",
+        timeout: 60000,
+      },
+    })
+    return Boolean(assertion)
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotAllowedError") {
+      throw new Error("Verification was cancelled or timed out. Try again or decline.")
+    }
+    throw err
+  }
+}
+
+/**
+ * Enables App Launch Lock on this device.
+ * If a passkey already exists on this device (from AI action approvals), verifies and reuses the exact same passkey.
+ */
+export async function enrollBiometricLock(): Promise<BiometricLockConfig> {
+  const existing = loadStoredPasskey()
+  if (existing) {
+    const ok = await assertPasskeyCredential(existing)
+    if (!ok) throw new Error("Passkey verification was cancelled.")
+    const updated: BiometricLockConfig = { ...existing, enabled: true }
+    savePasskeyRecord(updated)
+    markSessionUnlocked()
+    return updated
+  }
+  return createDevicePasskeyCredential(true)
+}
+
+/**
+ * Prompts Face ID / Touch ID / Windows Hello / Passkey verification for App Launch Lock.
+ */
+export async function verifyBiometricLock(): Promise<boolean> {
+  const cfg = loadBiometricConfig()
+  if (!cfg?.enabled) return true
+  const ok = await assertPasskeyCredential(cfg)
+  if (ok) markSessionUnlocked()
+  return ok
+}
+
+/**
+ * Authorizes an AI database write, deletion, or settings change using the device's Passkey
+ * (exact same credential as App Lock when enrolled; enrolls on first approval if not yet created).
+ */
+export async function verifyActionPasskey(): Promise<boolean> {
+  const existing = loadStoredPasskey()
+  if (existing) {
+    return assertPasskeyCredential(existing)
+  }
+  await createDevicePasskeyCredential(false)
   return true
 }

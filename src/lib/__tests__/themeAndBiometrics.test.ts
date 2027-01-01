@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   clearBiometricConfig,
+  disableLaunchLockOnly,
   isSessionUnlocked,
   loadBiometricConfig,
+  loadStoredPasskey,
   lockCurrentSession,
   markSessionUnlocked,
 } from "../biometrics"
@@ -167,7 +169,15 @@ describe("biometric lock session lifecycle", () => {
     lockCurrentSession()
     expect(isSessionUnlocked()).toBe(false)
 
+    // Turning off launch lock keeps the stored passkey intact for AI write approvals
+    disableLaunchLockOnly()
+    expect(loadBiometricConfig()).toBeNull()
+    expect(isSessionUnlocked()).toBe(true)
+    expect(loadStoredPasskey()?.credentialId).toBe("dGVzdC1jcmVkLWlk")
+    expect(loadStoredPasskey()?.enabled).toBe(false)
+
     clearBiometricConfig()
+    expect(loadStoredPasskey()).toBeNull()
     expect(loadBiometricConfig()).toBeNull()
     expect(isSessionUnlocked()).toBe(true)
   })

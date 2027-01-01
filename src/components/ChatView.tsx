@@ -6,11 +6,13 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Fingerprint,
   Loader2,
   Lock,
   RotateCcw,
   Send,
   Settings,
+  ShieldAlert,
   Square,
   Terminal,
   Trash2,
@@ -19,6 +21,12 @@ import {
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getMessageChannelId, type TraceChannelConfig } from "@/ai/channels"
 import { runAccountantTurn } from "@/ai/deepseekClient"
+import type { ProposedWriteAction } from "@/ai/tools"
+import {
+  getDeviceBiometricLabel,
+  loadStoredPasskey,
+  verifyActionPasskey,
+} from "@/lib/biometrics"
 import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
 import { loadSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
@@ -347,6 +355,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [confirmClear, setConfirmClear] = useState(false)
   const [showScrollDown, setShowScrollDown] = useState(false)
 
+  const [pendingApproval, setPendingApproval] = useState<{
+    actions: ProposedWriteAction[]
+    resolve: (decision: { approved: boolean; reason?: string }) => void
+  } | null>(null)
+  const pendingApprovalRef = useRef<{
+    actions: ProposedWriteAction[]
+    resolve: (decision: { approved: boolean; reason?: string }) => void
+  } | null>(null)
+  const [approvalBusy, setApprovalBusy] = useState(false)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+
   const abortRef = useRef<AbortController | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -354,6 +373,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const nearBottomRef = useRef(true)
 
   const inputHasArabic = hasArabic(input)
+  const bioLabel = getDeviceBiometricLabel()
+  const hasEnrolledPasskey = Boolean(loadStoredPasskey())
 
   const getDistanceFromBottom = (): number => {
     if (typeof window === "undefined") return 0
@@ -417,7 +438,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const dist = getDistanceFromBottom()
       setShowScrollDown(dist > 130)
     }
-  }, [isVisible, messages.length, liveContent, liveReceipts.length, liveToolStatus])
+  }, [isVisible, messages.length, liveContent, liveReceipts.length, liveToolStatus, pendingApproval])
 
   useEffect(() => {
     const el = textareaRef.current
@@ -514,6 +535,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
         settings: effectiveSettings,
         engine,
         signal: controller.signal,
+        authorizeWriteBatch: (actions) =>
+          new Promise((resolve) => {
+            setApprovalError(null)
+            setApprovalBusy(false)
+            const entry = { actions, resolve }
+            pendingApprovalRef.current = entry
+            setPendingApproval(entry)
+            setLiveToolStatus("Waiting for your approval...")
+            requestAnimationFrame(() => scrollToBottom("smooth"))
+          }),
         callbacks: {
           onReasoningDelta: (full) => {
             streamedReasoning = full
@@ -564,6 +595,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       onChannelMessagesChange(channel.id, [...currentMessages, errorMsg])
     } finally {
       abortRef.current = null
+      pendingApprovalRef.current = null
+      setPendingApproval(null)
+      setApprovalBusy(false)
+      setApprovalError(null)
       setIsStreaming(false)
       onStreamingChange?.(channel.id, false)
       setLiveContent("")
@@ -572,7 +607,50 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
+  const handleApprovePending = async () => {
+    const current = pendingApprovalRef.current
+    if (!current || approvalBusy) return
+    setApprovalBusy(true)
+    setApprovalError(null)
+    try {
+      const ok = await verifyActionPasskey()
+      if (!ok) {
+        setApprovalError(`${bioLabel} verification did not complete. Try again or decline.`)
+        return
+      }
+      pendingApprovalRef.current = null
+      setPendingApproval(null)
+      setLiveToolStatus("Applying approved changes...")
+      current.resolve({ approved: true })
+    } catch (err) {
+      setApprovalError(
+        err instanceof Error
+          ? err.message
+          : `${bioLabel} verification failed. Try again or decline.`
+      )
+    } finally {
+      setApprovalBusy(false)
+    }
+  }
+
+  const handleDeclinePending = () => {
+    const current = pendingApprovalRef.current
+    if (!current || approvalBusy) return
+    pendingApprovalRef.current = null
+    setPendingApproval(null)
+    setApprovalError(null)
+    setLiveToolStatus(null)
+    current.resolve({ approved: false, reason: "Declined by you. Nothing was changed." })
+  }
+
   const handleStop = () => {
+    if (pendingApprovalRef.current) {
+      const current = pendingApprovalRef.current
+      pendingApprovalRef.current = null
+      setPendingApproval(null)
+      setApprovalError(null)
+      current.resolve({ approved: false, reason: "Stopped by you." })
+    }
     abortRef.current?.abort()
   }
 
@@ -583,13 +661,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
-  const statusLine = isStreaming
-    ? "typing..."
-    : readOnlyOffline
-      ? "offline · read-only"
-      : channel.readOnlyAi
-        ? "read-only"
-        : "online"
+  const statusLine = pendingApproval
+    ? "waiting for approval"
+    : isStreaming
+      ? "typing..."
+      : readOnlyOffline
+        ? "offline · read-only"
+        : channel.readOnlyAi
+          ? "read-only"
+          : "online"
 
   const privacyNoticeText = cloudStatus.enabled
     ? cloudStatus.encrypted
@@ -856,23 +936,119 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Live Streaming Incoming White Bubble */}
           {isStreaming && (
             <div className="flex justify-start wa-bubble-in">
-              <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
-                {(liveReceipts.length > 0 || liveToolStatus) && (
+              <div className="max-w-[92%] sm:max-w-[74%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
+                {(liveReceipts.length > 0 || (liveToolStatus && !pendingApproval)) && (
                   <ThinkingTraceBlock
                     toolReceipts={liveReceipts}
                     isLive
-                    liveToolStatus={liveToolStatus}
+                    liveToolStatus={pendingApproval ? null : liveToolStatus}
                   />
+                )}
+
+                {pendingApproval && (
+                  <div className="mb-2 rounded-[12px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] p-3 space-y-3">
+                    <div className="flex items-center gap-2">
+                      {pendingApproval.actions.some((a) => a.destructive) ? (
+                        <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-red)]/15 text-[var(--wa-red)] flex items-center justify-center shrink-0">
+                          <ShieldAlert className="w-4 h-4" />
+                        </div>
+                      ) : (
+                        <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
+                          <Fingerprint className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[14.5px] font-semibold text-[var(--wa-ink-strong)] leading-tight">
+                          {pendingApproval.actions.some((a) => a.destructive)
+                            ? "Confirm Sensitive Change"
+                            : pendingApproval.actions.length > 1
+                              ? `Approve ${pendingApproval.actions.length} Changes`
+                              : "Approve Change"}
+                        </p>
+                        <p className="text-[12px] text-[var(--wa-muted)] leading-tight mt-0.5">
+                          Verify with {bioLabel} before Trace updates your records
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {pendingApproval.actions.map((action) => (
+                        <div
+                          key={action.toolCallId}
+                          className="rounded-[9px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] px-2.5 py-2 space-y-0.5"
+                        >
+                          <span
+                            className={`inline-block text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
+                              action.destructive
+                                ? "bg-[var(--wa-red)] text-white"
+                                : "bg-[var(--wa-blue)] text-white"
+                            }`}
+                          >
+                            {action.label}
+                          </span>
+                          <p className="text-[13.5px] font-medium text-[var(--wa-ink)] leading-snug">
+                            {action.summary}
+                          </p>
+                          {action.detail && (
+                            <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
+                              {action.detail}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {approvalError && (
+                      <p className="text-[12.5px] text-[var(--wa-red)] leading-snug">
+                        {approvalError}
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={approvalBusy}
+                        onClick={() => void handleApprovePending()}
+                        className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-[11px] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity disabled:opacity-60 ${
+                          pendingApproval.actions.some((a) => a.destructive)
+                            ? "bg-[var(--wa-red)] hover:opacity-90"
+                            : "bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)]"
+                        }`}
+                      >
+                        {approvalBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <Fingerprint className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {approvalBusy
+                            ? `Checking ${bioLabel}...`
+                            : hasEnrolledPasskey
+                              ? `Approve (${bioLabel})`
+                              : `Set up & Approve (${bioLabel})`}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={approvalBusy}
+                        onClick={handleDeclinePending}
+                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[11px] bg-[var(--wa-search)] hover:opacity-85 text-[var(--wa-ink)] text-[14.5px] font-medium cursor-pointer transition-opacity disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 {liveContent ? (
                   <MarkdownContent content={liveContent} />
-                ) : (
+                ) : !pendingApproval ? (
                   <div className="flex items-center gap-2 py-0.5 text-[14px] text-[var(--wa-muted)]">
                     <Loader2 className="w-3.5 h-3.5 text-[var(--wa-blue)] animate-spin" />
                     <span>Typing...</span>
                   </div>
-                )}
+                ) : null}
               </div>
             </div>
           )}

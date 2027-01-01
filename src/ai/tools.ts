@@ -1,7 +1,7 @@
 import type { TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getChannelConfig } from "./channels"
 import { runCalculation, type CalculateToolInput } from "@/lib/calculator"
-import { normalizeCurrencyCode } from "@/lib/rtl"
+import { formatMoney, normalizeCurrencyCode } from "@/lib/rtl"
 import {
   loadSettings,
   updateSettings,
@@ -10,6 +10,28 @@ import {
   validateGender,
 } from "@/lib/storage"
 import type { ChatChannelId, DebtDirection, DeepSeekToolCall, ToolExecutionReceipt } from "@/types"
+
+export const MUTATING_TOOL_NAMES = new Set<string>([
+  "create_account",
+  "record_transaction",
+  "record_transfer",
+  "manage_debt",
+  "execute_sql_write",
+  "update_user_profile",
+])
+
+export function isMutatingToolName(toolName: string): boolean {
+  return MUTATING_TOOL_NAMES.has(toolName)
+}
+
+export interface ProposedWriteAction {
+  toolCallId: string
+  toolName: string
+  label: string
+  summary: string
+  detail?: string
+  destructive?: boolean
+}
 
 export interface OpenAiToolDefinition {
   type: "function"
@@ -377,6 +399,212 @@ export function getToolsForChannel(channelId: ChatChannelId): OpenAiToolDefiniti
 
 function makeReceiptId(): string {
   return `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+}
+
+/**
+ * Produces a plain, human-readable preview of any proposed AI write/delete/update
+ * using real account/person names (never raw SQL, JSON, or internal IDs).
+ */
+export function describeProposedWriteTool(
+  toolCall: DeepSeekToolCall,
+  engine: TraceSqliteEngine
+): ProposedWriteAction {
+  const toolName = toolCall.function.name
+  let args: Record<string, unknown> = {}
+  try {
+    args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
+  } catch {
+    args = {}
+  }
+
+  const accounts = engine.listAccounts(true)
+  const findAccount = (id: unknown) =>
+    typeof id === "string" ? accounts.find((a) => a.id === id) ?? null : null
+  const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined
+
+  switch (toolName) {
+    case "create_account": {
+      const name = String(args.name ?? "New account").trim() || "New account"
+      const currency = normalizeCurrencyCode(String(args.currency ?? "")) || ""
+      const bal = typeof args.initial_balance === "number" ? args.initial_balance : 0
+      const type = String(args.account_type ?? "account")
+      const inst =
+        typeof args.institution === "string" && args.institution.trim()
+          ? ` at ${args.institution.trim()}`
+          : ""
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "New account",
+        summary: `Create "${name}" (${type}${inst}) with ${currency ? formatMoney(bal, currency) : bal}`,
+        detail: reason,
+      }
+    }
+
+    case "record_transaction": {
+      const acc = findAccount(args.account_id)
+      const accName = acc?.name ?? "account"
+      const currency = acc?.currency ?? ""
+      const txType = String(args.type ?? "transaction")
+      const rawAmount = typeof args.amount === "number" ? args.amount : 0
+      const formattedAmt = currency
+        ? formatMoney(
+            txType === "expense" ? -Math.abs(rawAmount) : rawAmount,
+            currency,
+            txType === "income" || txType === "adjustment" || txType === "reconciliation"
+          )
+        : String(rawAmount)
+
+      const labelMap: Record<string, string> = {
+        expense: "Expense",
+        income: "Income",
+        opening_balance: "Opening balance",
+        adjustment: "Balance adjustment",
+        reconciliation: "Reconciliation",
+      }
+      const dateStr =
+        typeof args.occurred_at === "string" && args.occurred_at.trim()
+          ? ` (${args.occurred_at.trim()})`
+          : ""
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: labelMap[txType] ?? "Transaction",
+        summary: `${formattedAmt} on "${accName}"${dateStr}`,
+        detail: reason,
+        destructive: txType === "adjustment" || txType === "reconciliation",
+      }
+    }
+
+    case "record_transfer": {
+      const fromAcc = findAccount(args.from_account_id)
+      const toAcc = findAccount(args.to_account_id)
+      const amount = typeof args.amount === "number" ? args.amount : 0
+      const formattedAmt = fromAcc?.currency ? formatMoney(amount, fromAcc.currency) : String(amount)
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "Transfer",
+        summary: `Move ${formattedAmt} from "${fromAcc?.name ?? "account"}" to "${toAcc?.name ?? "account"}"`,
+        detail: reason,
+      }
+    }
+
+    case "manage_debt": {
+      const action = String(args.action ?? "create")
+      const debts = engine.listDebts()
+      const debt =
+        typeof args.debt_id === "string" ? debts.find((d) => d.id === args.debt_id) ?? null : null
+      const linkedAcc = findAccount(args.account_id)
+      const linkedSuffix = linkedAcc ? ` via "${linkedAcc.name}"` : ""
+
+      if (action === "delete") {
+        const who = debt?.person ?? "contact"
+        const amt = debt ? ` (${formatMoney(debt.remaining_amount, debt.currency)})` : ""
+        return {
+          toolCallId: toolCall.id,
+          toolName,
+          label: "Delete debt",
+          summary: `Remove debt with ${who}${amt}`,
+          detail: reason,
+          destructive: true,
+        }
+      }
+
+      if (action === "settle") {
+        const who = debt?.person ?? "contact"
+        const amt = debt ? ` (${formatMoney(debt.remaining_amount, debt.currency)})` : ""
+        return {
+          toolCallId: toolCall.id,
+          toolName,
+          label: "Settle debt",
+          summary: `Mark debt with ${who}${amt} as settled${linkedSuffix}`,
+          detail: reason,
+        }
+      }
+
+      if (action === "repayment") {
+        const who = debt?.person ?? "contact"
+        const amt = typeof args.amount === "number" ? args.amount : 0
+        const cur = debt?.currency ?? ""
+        return {
+          toolCallId: toolCall.id,
+          toolName,
+          label: "Debt payment",
+          summary: `Record ${cur ? formatMoney(amt, cur) : amt} payment for ${who}${linkedSuffix}`,
+          detail: reason,
+        }
+      }
+
+      const person = String(args.person ?? "contact").trim() || "contact"
+      const dir = args.direction === "owed_to_me" ? `${person} owes you` : `You owe ${person}`
+      const amt = typeof args.amount === "number" ? args.amount : 0
+      const cur = normalizeCurrencyCode(String(args.currency ?? "")) || linkedAcc?.currency || ""
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "New debt",
+        summary: `${dir} ${cur ? formatMoney(amt, cur) : amt}${linkedSuffix}`,
+        detail: reason,
+      }
+    }
+
+    case "execute_sql_write": {
+      const sql = String(args.sql ?? "")
+      const summary =
+        typeof args.summary === "string" && args.summary.trim()
+          ? args.summary.trim()
+          : "Modify saved records"
+      const destructive = /\b(DELETE|DROP|TRUNCATE|ALTER)\b/i.test(sql)
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: destructive ? "Delete / Alter records" : "Update records",
+        summary,
+        detail: reason,
+        destructive,
+      }
+    }
+
+    case "update_user_profile": {
+      const parts: string[] = []
+      if ("full_name" in args) {
+        parts.push(args.full_name ? `Name: ${String(args.full_name)}` : "Clear Name")
+      }
+      if ("gender" in args) {
+        parts.push(args.gender ? `Gender: ${String(args.gender)}` : "Clear Gender")
+      }
+      if ("date_of_birth" in args) {
+        parts.push(
+          args.date_of_birth
+            ? `Date of Birth: ${String(args.date_of_birth)}`
+            : "Clear Date of Birth"
+        )
+      }
+      if ("default_currency" in args) {
+        parts.push(
+          args.default_currency
+            ? `Default Currency: ${String(args.default_currency).toUpperCase()}`
+            : "Clear Default Currency"
+        )
+      }
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "Update Settings",
+        summary: parts.length > 0 ? parts.join(" · ") : "Update local profile settings",
+      }
+    }
+
+    default:
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "Modify data",
+        summary: "Apply requested change to your records",
+        detail: reason,
+      }
+  }
 }
 
 export async function executeToolCall(

@@ -30,7 +30,7 @@ import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
 import {
-  clearBiometricConfig,
+  disableLaunchLockOnly,
   enrollBiometricLock,
   getDeviceBiometricLabel,
   isBiometricSupported,
@@ -684,9 +684,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setBioStatus({ ok: false, text: `${bioLabel} verification was cancelled.` })
         return
       }
-      clearBiometricConfig()
+      disableLaunchLockOnly()
       setBioEnabled(false)
-      setBioStatus({ ok: true, text: `${bioLabel} lock disabled on this device.` })
+      setBioStatus({
+        ok: true,
+        text: `${bioLabel} launch lock disabled. Your passkey still protects AI changes.`,
+      })
     } catch (err) {
       setBioStatus({
         ok: false,
@@ -1085,7 +1088,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <p className="px-1 text-[12.5px] text-[var(--wa-muted)] leading-relaxed">
               Saved per device, so enable it separately on your phone and computer. Brief app
-              switches stay unlocked; fully closing the app re-locks it.
+              switches stay unlocked; fully closing the app re-locks it. This same passkey is also
+              used whenever the AI asks to add, edit, or delete your records.
             </p>
           </div>
         )}

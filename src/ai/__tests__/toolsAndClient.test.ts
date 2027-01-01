@@ -351,4 +351,97 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(engine.listDebts("open")).toHaveLength(0)
     expect(engine.listDebts("settled")).toHaveLength(1)
   })
+
+  it("gates all AI write/delete operations behind authorizeWriteBatch and blocks DB mutations when declined", async () => {
+    const { account: cash } = await engine.createAccount({
+      name: "Cash in Hand",
+      account_type: "cash",
+      currency: "MAD",
+      initial_balance: 300,
+      reason: "Initial cash.",
+    })
+
+    let round = 0
+    const declinedFetch: typeof fetch = async () => {
+      round++
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_del_1",
+                      type: "function",
+                      function: {
+                        name: "record_transaction",
+                        arguments: JSON.stringify({
+                          account_id: cash.id,
+                          type: "expense",
+                          amount: 50,
+                          reason: "Test expense requiring passkey approval.",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: "Understood, nothing was changed.",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
+    const seenActions: Array<{ label: string; summary: string }> = []
+    const declinedTurn = await runAccountantTurn({
+      channelId: "accountant",
+      userInput: "Spend 50 MAD",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-key" },
+      engine,
+      fetchImpl: declinedFetch,
+      authorizeWriteBatch: async (actions) => {
+        seenActions.push(...actions.map((a) => ({ label: a.label, summary: a.summary })))
+        return { approved: false, reason: "Declined by user." }
+      },
+    })
+
+    expect(seenActions).toHaveLength(1)
+    expect(seenActions[0].label).toBe("Expense")
+    expect(seenActions[0].summary).toContain("Cash in Hand")
+    expect(seenActions[0].summary).not.toContain(cash.id)
+    // Balance MUST stay untouched when declined
+    expect(engine.getAccountById(cash.id)?.balance).toBe(300)
+    expect(declinedTurn.content).toContain("nothing was changed")
+
+    // Now test approval -> executes cleanly and deducts 50 MAD
+    round = 0
+    await runAccountantTurn({
+      channelId: "accountant",
+      userInput: "Spend 50 MAD",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-key" },
+      engine,
+      fetchImpl: declinedFetch,
+      authorizeWriteBatch: async () => ({ approved: true }),
+    })
+    expect(engine.getAccountById(cash.id)?.balance).toBe(250)
+  })
 })
