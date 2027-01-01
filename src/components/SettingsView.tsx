@@ -42,6 +42,7 @@ interface SettingsViewProps {
   readOnlyOffline: boolean
   onClearChat: () => Promise<void>
   onDatabaseRestored: () => Promise<void>
+  onSubPageChange?: (inSubPage: boolean) => void
 }
 
 type SettingsSubPage = "root" | "profile" | "ai" | "cloud" | "currency" | "storage" | "reset"
@@ -123,35 +124,133 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   readOnlyOffline,
   onClearChat,
   onDatabaseRestored,
+  onSubPageChange,
 }) => {
   const [subPage, setSubPage] = useState<SettingsSubPage>("root")
-  const [subPageAnim, setSubPageAnim] = useState<"idle" | "in" | "out">("idle")
+  const [subOverlay, setSubOverlay] = useState<{
+    phase: "dragging" | "animating"
+    x: number
+    closing: boolean
+  } | null>(null)
   const subAnimTimerRef = useRef<number | null>(null)
+  const subTouchRef = useRef<{
+    startX: number
+    startY: number
+    lastX: number
+    lastT: number
+    vx: number
+    locked: "none" | "horizontal" | "vertical"
+  } | null>(null)
 
-  const openSubPage = (target: Exclude<SettingsSubPage, "root">) => {
-    if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
-    setSubPage(target)
-    setSubPageAnim("in")
-    subAnimTimerRef.current = window.setTimeout(() => {
-      setSubPageAnim("idle")
+  const clearSubTimer = () => {
+    if (subAnimTimerRef.current !== null) {
+      window.clearTimeout(subAnimTimerRef.current)
       subAnimTimerRef.current = null
-    }, 290)
-  }
-
-  const goBackToSettingsRoot = () => {
-    if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
-    setSubPageAnim("out")
-    subAnimTimerRef.current = window.setTimeout(() => {
-      setSubPage("root")
-      setSubPageAnim("idle")
-      subAnimTimerRef.current = null
-    }, 240)
+    }
   }
 
   useEffect(() => {
-    return () => {
-      if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
+    onSubPageChange?.(subPage !== "root")
+  }, [subPage, onSubPageChange])
+
+  const openSubPage = (target: Exclude<SettingsSubPage, "root">) => {
+    clearSubTimer()
+    const vw = typeof window !== "undefined" ? window.innerWidth : 390
+    setSubPage(target)
+    setSubOverlay({ phase: "dragging", x: vw, closing: false })
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setSubOverlay({ phase: "animating", x: 0, closing: false })
+      })
+    })
+    subAnimTimerRef.current = window.setTimeout(() => {
+      setSubOverlay(null)
+      subAnimTimerRef.current = null
+    }, 300)
+  }
+
+  const goBackToSettingsRoot = () => {
+    clearSubTimer()
+    const vw = typeof window !== "undefined" ? window.innerWidth : 390
+    setSubOverlay({ phase: "dragging", x: 0, closing: true })
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setSubOverlay({ phase: "animating", x: vw, closing: true })
+      })
+    })
+    subAnimTimerRef.current = window.setTimeout(() => {
+      setSubPage("root")
+      setSubOverlay(null)
+      subAnimTimerRef.current = null
+    }, 300)
+  }
+
+  const handleSubTouchStart = (e: React.TouchEvent) => {
+    if (subPage === "root" || e.touches.length !== 1) return
+    const t = e.touches[0]
+    subTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      lastT: performance.now(),
+      vx: 0,
+      locked: "none",
     }
+  }
+
+  const handleSubTouchMove = (e: React.TouchEvent) => {
+    const st = subTouchRef.current
+    if (!st || subPage === "root" || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - st.startX
+    const dy = t.clientY - st.startY
+
+    if (st.locked === "none") {
+      if (dx > 10 && dx > Math.abs(dy) * 1.25) {
+        st.locked = "horizontal"
+        clearSubTimer()
+      } else if (Math.abs(dy) > 10 || dx < -10) {
+        st.locked = "vertical"
+        return
+      } else {
+        return
+      }
+    }
+
+    if (st.locked === "horizontal") {
+      const now = performance.now()
+      const dt = Math.max(1, now - st.lastT)
+      st.vx = (t.clientX - st.lastX) / dt
+      st.lastX = t.clientX
+      st.lastT = now
+      setSubOverlay({ phase: "dragging", x: Math.max(0, dx), closing: false })
+    }
+  }
+
+  const handleSubTouchEnd = () => {
+    const st = subTouchRef.current
+    subTouchRef.current = null
+    if (!st || st.locked !== "horizontal" || !subOverlay) return
+    const vw = typeof window !== "undefined" ? window.innerWidth : 390
+    const shouldClose = subOverlay.x > vw * 0.28 || st.vx > 0.35
+    if (shouldClose) {
+      setSubOverlay({ phase: "animating", x: vw, closing: true })
+      subAnimTimerRef.current = window.setTimeout(() => {
+        setSubPage("root")
+        setSubOverlay(null)
+        subAnimTimerRef.current = null
+      }, 290)
+    } else {
+      setSubOverlay({ phase: "animating", x: 0, closing: false })
+      subAnimTimerRef.current = window.setTimeout(() => {
+        setSubOverlay(null)
+        subAnimTimerRef.current = null
+      }, 260)
+    }
+  }
+
+  useEffect(() => {
+    return () => clearSubTimer()
   }, [])
 
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
@@ -521,8 +620,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reset: "Clear & Reset",
   }
 
+  const isSubAnimating = subPage !== "root" && subOverlay !== null
+  const subOverlayStyle: React.CSSProperties | undefined = isSubAnimating
+    ? {
+        transform: `translate3d(${subOverlay.x}px, 0, 0)`,
+        transition:
+          subOverlay.phase === "animating"
+            ? "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)"
+            : "none",
+      }
+    : undefined
+
   return (
-    <div className="min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12">
+    <div
+      className={`min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12 ${
+        isSubAnimating ? "fixed inset-0 z-40 md:static md:inset-auto overflow-hidden shadow-[-8px_0_24px_rgba(0,0,0,0.14)]" : ""
+      }`}
+      style={subOverlayStyle}
+      onTouchStart={handleSubTouchStart}
+      onTouchMove={handleSubTouchMove}
+      onTouchEnd={handleSubTouchEnd}
+      onTouchCancel={handleSubTouchEnd}
+    >
       {/* Mobile-only Fixed Opaque Header on root Settings (iOS 26 no-blur rule) */}
       {subPage === "root" && (
         <header className="md:hidden ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
@@ -536,11 +655,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Sub-page iOS Drill-Down Header (fixed opaque on mobile, solid sticky on desktop) */}
       {subPage !== "root" && (
-        <header
-          className={`ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8] ${
-            subPageAnim === "out" ? "wa-ios-slide translate-x-full opacity-80" : ""
-          }`}
-        >
+        <header className="ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8]">
           <div className="w-full max-w-3xl mx-auto px-2 sm:px-6 md:h-[50px] grid grid-cols-3 items-center">
             <button
               type="button"
@@ -558,15 +673,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </header>
       )}
 
-      <div
-        className={`ios-header-offset max-w-3xl mx-auto sm:px-6 pt-4 md:py-4 space-y-6 ${
-          subPage !== "root" && subPageAnim === "in"
-            ? "wa-bubble-in"
-            : subPage !== "root" && subPageAnim === "out"
-              ? "wa-ios-slide translate-x-full opacity-60"
-              : ""
-        }`}
-      >
+      <div className="ios-header-offset max-w-3xl mx-auto sm:px-6 pt-4 md:py-4 space-y-6">
         {/* Global feedback banner */}
         {feedback && (
           <div className="px-4 sm:px-0">

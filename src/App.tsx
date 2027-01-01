@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { dbEngine, type CloudSyncStatusInfo } from "@/db/sqliteEngine"
 import { getMessageChannelId, TRACE_CHANNELS } from "@/ai/channels"
@@ -22,15 +22,69 @@ import CalculatorView from "@/components/CalculatorView"
 import DatabaseView from "@/components/DatabaseView"
 import SettingsView from "@/components/SettingsView"
 
-type MobileNavAnim = "idle" | "push-init" | "push-run" | "pop-init" | "pop-run"
+const TAB_ORDER: readonly WorkspaceView[] = ["chat", "database", "settings"]
+const IOS_SPRING_CURVE = "cubic-bezier(0.32, 0.72, 0, 1)"
+
+interface ChatOverlayState {
+  phase: "dragging" | "animating"
+  x: number
+  closing: boolean
+}
+
+interface TabSlideState {
+  phase: "dragging" | "animating"
+  from: WorkspaceView
+  to: WorkspaceView | null
+  x: number
+  /** +1 when target tab is to the right (e.g. Chats -> Database), -1 when target tab is to the left */
+  dir: 1 | -1
+}
+
+function getViewportWidth(): number {
+  return typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 390
+}
+
+function isMobileViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth < 768
+}
+
+function isInsideNoSwipe(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return Boolean(target.closest('[data-no-swipe="true"]'))
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>("chat")
   const [activeChannel, setActiveChannel] = useState<ChatChannelId>("accountant")
-  // Mobile opens straight inside Accountant; tapping `< Chats` slides chat right to reveal Chats List + Bottom Tab Bar
+  // Mobile opens straight inside Accountant; tapping `< Chats` or swiping right slides chat away to reveal Chats List + Bottom Tab Bar
   const [mobileShowList, setMobileShowList] = useState(false)
-  const [mobileNavAnim, setMobileNavAnim] = useState<MobileNavAnim>("idle")
-  const navAnimTimerRef = useRef<number | null>(null)
+  const [settingsInSubPage, setSettingsInSubPage] = useState(false)
+
+  // Real GPU translate3d gesture/animation states (zero transform when idle -> preserves iOS 26 no-blur fixed header!)
+  const [chatOverlay, setChatOverlay] = useState<ChatOverlayState | null>(null)
+  const [tabSlide, setTabSlide] = useState<TabSlideState | null>(null)
+
+  const chatAnimTimerRef = useRef<number | null>(null)
+  const tabAnimTimerRef = useRef<number | null>(null)
+
+  const chatTouchRef = useRef<{
+    startX: number
+    startY: number
+    lastX: number
+    lastT: number
+    vx: number
+    locked: "none" | "horizontal" | "vertical"
+  } | null>(null)
+
+  const tabTouchRef = useRef<{
+    startX: number
+    startY: number
+    lastX: number
+    lastT: number
+    vx: number
+    from: WorkspaceView
+    locked: "none" | "horizontal" | "vertical"
+  } | null>(null)
 
   const [ready, setReady] = useState(false)
   const [bootError, setBootError] = useState<string | null>(null)
@@ -54,6 +108,27 @@ export default function App() {
   const messagesRef = useRef<ChatMessage[]>([])
   const [streamingChannels, setStreamingChannels] = useState<Set<ChatChannelId>>(() => new Set())
   const streamingCountRef = useRef(0)
+
+  const clearChatTimer = useCallback(() => {
+    if (chatAnimTimerRef.current !== null) {
+      window.clearTimeout(chatAnimTimerRef.current)
+      chatAnimTimerRef.current = null
+    }
+  }, [])
+
+  const clearTabTimer = useCallback(() => {
+    if (tabAnimTimerRef.current !== null) {
+      window.clearTimeout(tabAnimTimerRef.current)
+      tabAnimTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      clearChatTimer()
+      clearTabTimer()
+    }
+  }, [clearChatTimer, clearTabTimer])
 
   const updateAllMessagesState = useCallback((next: ChatMessage[]) => {
     messagesRef.current = next
@@ -210,78 +285,268 @@ export default function App() {
     await reloadMessagesAndSettings()
   }, [reloadMessagesAndSettings])
 
-  const clearNavAnimTimer = useCallback(() => {
-    if (navAnimTimerRef.current !== null) {
-      window.clearTimeout(navAnimTimerRef.current)
-      navAnimTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    return () => clearNavAnimTimer()
-  }, [clearNavAnimTimer])
-
+  // =========================================================================
+  // 1. WhatsApp iOS Push / Pop Chat Navigation + Interactive Finger Swipe-Back
+  // =========================================================================
   const handleSelectChannel = useCallback(
     (channelId: ChatChannelId) => {
-      const isMobile = typeof window !== "undefined" && window.innerWidth < 768
-      clearNavAnimTimer()
+      clearChatTimer()
+      clearTabTimer()
+      setTabSlide(null)
       setActiveChannel(channelId)
       setActiveView("chat")
 
-      if (isMobile && mobileShowList) {
-        // WhatsApp iOS push transition: chat slides in smoothly from the right
-        setMobileNavAnim("push-init")
+      if (isMobileViewport() && mobileShowList) {
+        const vw = getViewportWidth()
+        setChatOverlay({ phase: "dragging", x: vw, closing: false })
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            setMobileNavAnim("push-run")
+            setChatOverlay({ phase: "animating", x: 0, closing: false })
           })
         })
-        navAnimTimerRef.current = window.setTimeout(() => {
+        chatAnimTimerRef.current = window.setTimeout(() => {
           setMobileShowList(false)
-          setMobileNavAnim("idle")
-          navAnimTimerRef.current = null
-        }, 290)
+          setChatOverlay(null)
+          chatAnimTimerRef.current = null
+        }, 300)
       } else {
         setMobileShowList(false)
-        setMobileNavAnim("idle")
+        setChatOverlay(null)
       }
     },
-    [mobileShowList, clearNavAnimTimer]
+    [mobileShowList, clearChatTimer, clearTabTimer]
   )
 
   const handleMobileBackToChats = useCallback(() => {
-    const isMobile = typeof window !== "undefined" && window.innerWidth < 768
-    clearNavAnimTimer()
-    if (!isMobile) {
+    clearChatTimer()
+    clearTabTimer()
+    setTabSlide(null)
+    if (!isMobileViewport()) {
       setMobileShowList(true)
-      setMobileNavAnim("idle")
+      setChatOverlay(null)
       return
     }
-    // WhatsApp iOS pop transition: active chat slides out smoothly to the right
-    setMobileNavAnim("pop-init")
+    const vw = getViewportWidth()
+    setChatOverlay({ phase: "dragging", x: 0, closing: true })
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        setMobileNavAnim("pop-run")
+        setChatOverlay({ phase: "animating", x: vw, closing: true })
       })
     })
-    navAnimTimerRef.current = window.setTimeout(() => {
+    chatAnimTimerRef.current = window.setTimeout(() => {
       setMobileShowList(true)
-      setMobileNavAnim("idle")
-      navAnimTimerRef.current = null
-    }, 290)
-  }, [clearNavAnimTimer])
+      setChatOverlay(null)
+      chatAnimTimerRef.current = null
+    }, 300)
+  }, [clearChatTimer, clearTabTimer])
 
+  const handleChatTouchStart = (e: React.TouchEvent) => {
+    if (!isMobileViewport() || activeView !== "chat" || mobileShowList || e.touches.length !== 1) {
+      return
+    }
+    if (isInsideNoSwipe(e.target)) return
+    const t = e.touches[0]
+    chatTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      lastT: performance.now(),
+      vx: 0,
+      locked: "none",
+    }
+  }
+
+  const handleChatTouchMove = (e: React.TouchEvent) => {
+    const st = chatTouchRef.current
+    if (!st || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - st.startX
+    const dy = t.clientY - st.startY
+
+    if (st.locked === "none") {
+      if (dx > 10 && dx > Math.abs(dy) * 1.25) {
+        st.locked = "horizontal"
+        clearChatTimer()
+      } else if (Math.abs(dy) > 10 || dx < -10) {
+        st.locked = "vertical"
+        return
+      } else {
+        return
+      }
+    }
+
+    if (st.locked === "horizontal") {
+      const now = performance.now()
+      const dt = Math.max(1, now - st.lastT)
+      st.vx = (t.clientX - st.lastX) / dt
+      st.lastX = t.clientX
+      st.lastT = now
+      const clamped = Math.max(0, Math.min(getViewportWidth(), dx))
+      setChatOverlay({ phase: "dragging", x: clamped, closing: false })
+    }
+  }
+
+  const handleChatTouchEnd = () => {
+    const st = chatTouchRef.current
+    chatTouchRef.current = null
+    if (!st || st.locked !== "horizontal" || !chatOverlay) return
+    const vw = getViewportWidth()
+    const shouldCollapse = chatOverlay.x > vw * 0.28 || st.vx > 0.35
+
+    if (shouldCollapse) {
+      setChatOverlay({ phase: "animating", x: vw, closing: true })
+      chatAnimTimerRef.current = window.setTimeout(() => {
+        setMobileShowList(true)
+        setChatOverlay(null)
+        chatAnimTimerRef.current = null
+      }, 290)
+    } else {
+      setChatOverlay({ phase: "animating", x: 0, closing: false })
+      chatAnimTimerRef.current = window.setTimeout(() => {
+        setChatOverlay(null)
+        chatAnimTimerRef.current = null
+      }, 260)
+    }
+  }
+
+  // =========================================================================
+  // 2. Bottom Tab Bar Horizontal Slide + Interactive Finger Swipe (Chats <-> DB <-> Settings)
+  // =========================================================================
   const handleSelectWorkspaceView = useCallback(
-    (view: WorkspaceView) => {
-      clearNavAnimTimer()
-      setMobileNavAnim("idle")
-      setActiveView(view)
-      if (view === "chat") {
+    (target: WorkspaceView) => {
+      clearChatTimer()
+      clearTabTimer()
+      setChatOverlay(null)
+
+      const isCurrentlyTopLevelTab = activeView !== "chat" || mobileShowList
+      if (isMobileViewport() && isCurrentlyTopLevelTab && target !== activeView) {
+        const fromIdx = TAB_ORDER.indexOf(activeView)
+        const toIdx = TAB_ORDER.indexOf(target)
+        const dir: 1 | -1 = toIdx > fromIdx ? 1 : -1
+        const vw = getViewportWidth()
+
+        setTabSlide({ phase: "dragging", from: activeView, to: target, x: 0, dir })
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setTabSlide({ phase: "animating", from: activeView, to: target, x: -dir * vw, dir })
+          })
+        })
+        tabAnimTimerRef.current = window.setTimeout(() => {
+          setActiveView(target)
+          if (target === "chat") setMobileShowList(true)
+          setTabSlide(null)
+          tabAnimTimerRef.current = null
+        }, 280)
+        return
+      }
+
+      setTabSlide(null)
+      setActiveView(target)
+      if (target === "chat") {
         setMobileShowList(true)
       }
     },
-    [clearNavAnimTimer]
+    [activeView, mobileShowList, clearChatTimer, clearTabTimer]
   )
+
+  const canSwipeTabs =
+    (activeView !== "chat" || mobileShowList) &&
+    !(activeView === "settings" && settingsInSubPage) &&
+    chatOverlay === null
+
+  const handleTabAreaTouchStart = (e: React.TouchEvent) => {
+    if (!isMobileViewport() || !canSwipeTabs || e.touches.length !== 1) return
+    if (isInsideNoSwipe(e.target)) return
+    const t = e.touches[0]
+    tabTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      lastT: performance.now(),
+      vx: 0,
+      from: activeView,
+      locked: "none",
+    }
+  }
+
+  const handleTabAreaTouchMove = (e: React.TouchEvent) => {
+    const st = tabTouchRef.current
+    if (!st || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - st.startX
+    const dy = t.clientY - st.startY
+
+    if (st.locked === "none") {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        st.locked = "horizontal"
+        clearTabTimer()
+      } else if (Math.abs(dy) > 12) {
+        st.locked = "vertical"
+        return
+      } else {
+        return
+      }
+    }
+
+    if (st.locked === "horizontal") {
+      const now = performance.now()
+      const dt = Math.max(1, now - st.lastT)
+      st.vx = (t.clientX - st.lastX) / dt
+      st.lastX = t.clientX
+      st.lastT = now
+
+      const fromIdx = TAB_ORDER.indexOf(st.from)
+      // Swiping left (dx < 0) goes to next tab (dir = +1); swiping right (dx > 0) goes to prev tab (dir = -1)
+      const dir: 1 | -1 = dx < 0 ? 1 : -1
+      const targetIdx = fromIdx + dir
+      const to = targetIdx >= 0 && targetIdx < TAB_ORDER.length ? TAB_ORDER[targetIdx] : null
+
+      // Gentle rubber-band resistance at edges (Chats left edge, Settings right edge)
+      const effectiveX = to ? dx : dx * 0.22
+      setTabSlide({ phase: "dragging", from: st.from, to, x: effectiveX, dir })
+    }
+  }
+
+  const handleTabAreaTouchEnd = () => {
+    const st = tabTouchRef.current
+    tabTouchRef.current = null
+    if (!st || st.locked !== "horizontal" || !tabSlide) return
+    const vw = getViewportWidth()
+    const shouldSwitch =
+      tabSlide.to !== null &&
+      (Math.abs(tabSlide.x) > vw * 0.22 ||
+        (tabSlide.dir === 1 && st.vx < -0.35) ||
+        (tabSlide.dir === -1 && st.vx > 0.35))
+
+    if (shouldSwitch && tabSlide.to) {
+      const target = tabSlide.to
+      setTabSlide({
+        phase: "animating",
+        from: tabSlide.from,
+        to: target,
+        x: -tabSlide.dir * vw,
+        dir: tabSlide.dir,
+      })
+      tabAnimTimerRef.current = window.setTimeout(() => {
+        setActiveView(target)
+        if (target === "chat") setMobileShowList(true)
+        setTabSlide(null)
+        tabAnimTimerRef.current = null
+      }, 270)
+    } else {
+      setTabSlide({
+        phase: "animating",
+        from: tabSlide.from,
+        to: tabSlide.to,
+        x: 0,
+        dir: tabSlide.dir,
+      })
+      tabAnimTimerRef.current = window.setTimeout(() => {
+        setTabSlide(null)
+        tabAnimTimerRef.current = null
+      }, 240)
+    }
+  }
 
   const messagesByChannel = useMemo(() => {
     const map: Record<ChatChannelId, ChatMessage[]> = {
@@ -303,20 +568,16 @@ export default function App() {
 
   const readOnlyOffline = cloudStatus.readOnlyOffline
   const missingApiKey = !settings.apiKey.trim()
-  const isAnimatingMobileNav = mobileNavAnim !== "idle"
-  // On mobile, show the WhatsApp bottom tab bar on Chats List, Database, Settings, or during slide transition
-  const showMobileTabBar = activeView !== "chat" || mobileShowList || isAnimatingMobileNav
+  const isChatOverlayActive = chatOverlay !== null
+  const isTabSliding = tabSlide !== null
 
-  const mobileListSlideClass =
-    mobileNavAnim === "pop-init"
-      ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden -translate-x-[22%]"
-      : mobileNavAnim === "pop-run"
-        ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden wa-ios-slide translate-x-0"
-        : mobileNavAnim === "push-init"
-          ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden translate-x-0"
-          : mobileNavAnim === "push-run"
-            ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden wa-ios-slide -translate-x-[22%]"
-            : "flex-1 flex flex-col min-h-0"
+  // Highlight destination tab immediately during slide animation
+  const tabBarActiveView: WorkspaceView =
+    tabSlide && tabSlide.phase === "animating" && tabSlide.x !== 0 && tabSlide.to
+      ? tabSlide.to
+      : activeView
+
+  const showMobileTabBar = activeView !== "chat" || mobileShowList || isChatOverlayActive || isTabSliding
 
   // Keep meta[name="theme-color"] and html/body background strictly synced to solid #f4f2fa
   useEffect(() => {
@@ -326,6 +587,64 @@ export default function App() {
     const meta = document.getElementById("metaThemeColor")
     if (meta) meta.setAttribute("content", solidBg)
   }, [])
+
+  // Compute real GPU translate3d styles for mobile chat swipe/push/pop
+  const vw = getViewportWidth()
+  const chatProgress = chatOverlay ? Math.min(1, Math.max(0, chatOverlay.x / vw)) : 0
+
+  const mobileListStyle: React.CSSProperties | undefined = isChatOverlayActive
+    ? {
+        transform: `translate3d(${-26 * (1 - chatProgress)}%, 0, 0)`,
+        transition:
+          chatOverlay.phase === "animating" ? `transform 280ms ${IOS_SPRING_CURVE}` : "none",
+      }
+    : undefined
+
+  const chatOverlayStyle: React.CSSProperties | undefined = isChatOverlayActive
+    ? {
+        transform: `translate3d(${chatOverlay.x}px, 0, 0)`,
+        transition:
+          chatOverlay.phase === "animating" ? `transform 280ms ${IOS_SPRING_CURVE}` : "none",
+      }
+    : undefined
+
+  // Helper to get inline translate3d style for any top-level tab screen during horizontal tab drag/slide
+  const getTabLayerProps = (
+    tab: WorkspaceView
+  ): { visible: boolean; className: string; style?: React.CSSProperties } => {
+    if (!tabSlide) {
+      const isCurrent = tab === "chat" ? activeView === "chat" && mobileShowList : activeView === tab
+      return {
+        visible: isCurrent,
+        className:
+          tab === "chat"
+            ? "md:hidden flex-1 flex flex-col min-h-0"
+            : "flex-1 md:overflow-y-auto min-h-0 bg-[#f4f2fa]",
+      }
+    }
+
+    const isFrom = tabSlide.from === tab
+    const isTo = tabSlide.to === tab
+    if (!isFrom && !isTo) {
+      return { visible: false, className: "hidden" }
+    }
+
+    const offsetPx = isFrom ? tabSlide.x : tabSlide.x + tabSlide.dir * vw
+    return {
+      visible: true,
+      className:
+        "fixed inset-0 z-30 md:static md:inset-auto md:z-auto flex flex-col overflow-hidden bg-[#f4f2fa]",
+      style: {
+        transform: `translate3d(${offsetPx}px, 0, 0)`,
+        transition:
+          tabSlide.phase === "animating" ? `transform 270ms ${IOS_SPRING_CURVE}` : "none",
+      },
+    }
+  }
+
+  const chatListTabLayer = getTabLayerProps("chat")
+  const dbTabLayer = getTabLayerProps("database")
+  const settingsTabLayer = getTabLayerProps("settings")
 
   return (
     <div className="min-h-[100dvh] md:h-[100dvh] w-full bg-[#f4f2fa] text-[#333034] flex flex-col md:overflow-hidden">
@@ -364,10 +683,23 @@ export default function App() {
             />
 
             {/* Main Right Pane (Full-screen on Mobile, Right column on Desktop) */}
-            <div className="flex-1 min-w-0 flex flex-col min-h-0 bg-white">
-              {/* Mobile-Only Fixed-Order Chats List (with WhatsApp iOS parallax slide underneath chat) */}
-              {activeView === "chat" && (mobileShowList || isAnimatingMobileNav) && (
-                <div className={`md:hidden ${mobileListSlideClass}`}>
+            <div
+              className="flex-1 min-w-0 flex flex-col min-h-0 bg-white"
+              onTouchStart={handleTabAreaTouchStart}
+              onTouchMove={handleTabAreaTouchMove}
+              onTouchEnd={handleTabAreaTouchEnd}
+              onTouchCancel={handleTabAreaTouchEnd}
+            >
+              {/* Mobile-Only Fixed-Order Chats List (revealed behind sliding chat OR sliding between tabs) */}
+              {(isChatOverlayActive || chatListTabLayer.visible) && (
+                <div
+                  className={
+                    isChatOverlayActive
+                      ? "md:hidden fixed inset-0 z-30 flex flex-col bg-white overflow-hidden"
+                      : `md:hidden ${chatListTabLayer.className}`
+                  }
+                  style={isChatOverlayActive ? mobileListStyle : chatListTabLayer.style}
+                >
                   <ChannelSidebar
                     mode="mobile-list"
                     activeView={activeView}
@@ -383,9 +715,22 @@ export default function App() {
                     onSelectWorkspaceView={handleSelectWorkspaceView}
                     onSyncNow={() => void runCloudSync("auto")}
                   />
-                  {isAnimatingMobileNav && (
+                  {/* Subtle iOS parallax dim overlay fading out as chat glides right */}
+                  {isChatOverlayActive && (
+                    <div
+                      className="pointer-events-none absolute inset-0 bg-black z-40"
+                      style={{
+                        opacity: 0.16 * (1 - chatProgress),
+                        transition:
+                          chatOverlay.phase === "animating"
+                            ? `opacity 280ms ${IOS_SPRING_CURVE}`
+                            : "none",
+                      }}
+                    />
+                  )}
+                  {isChatOverlayActive && (
                     <WhatsAppTabBar
-                      activeView={activeView}
+                      activeView="chat"
                       openDebtsCount={openDebtsCount}
                       missingApiKey={missingApiKey}
                       onSelectView={handleSelectWorkspaceView}
@@ -395,33 +740,32 @@ export default function App() {
                 </div>
               )}
 
-              {/* Persistent Mounted Channels so switching never aborts an active AI reply */}
+              {/* Persistent Mounted Channels (with interactive finger-following swipe-right gesture on mobile) */}
               {TRACE_CHANNELS.map((channel) => {
                 const isSelectedChannel = activeView === "chat" && activeChannel === channel.id
-                let channelVisibilityClass = "hidden"
-                if (isSelectedChannel) {
-                  if (mobileNavAnim === "pop-init") {
-                    channelVisibilityClass =
-                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] translate-x-0"
-                  } else if (mobileNavAnim === "pop-run") {
-                    channelVisibilityClass =
-                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] wa-ios-slide translate-x-full md:translate-x-0"
-                  } else if (mobileNavAnim === "push-init") {
-                    channelVisibilityClass =
-                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] translate-x-full md:translate-x-0"
-                  } else if (mobileNavAnim === "push-run") {
-                    channelVisibilityClass =
-                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] wa-ios-slide translate-x-0"
-                  } else if (mobileShowList) {
-                    channelVisibilityClass = "hidden md:flex md:flex-col flex-1 min-h-0"
-                  } else {
-                    channelVisibilityClass = "flex flex-col flex-1 min-h-0"
-                  }
-                }
+                const showInOverlay = isSelectedChannel && isChatOverlayActive
+                const isHiddenOnMobile =
+                  !isSelectedChannel || (mobileShowList && !isChatOverlayActive) || isTabSliding
+
+                const wrapperClass = !isSelectedChannel
+                  ? "hidden"
+                  : showInOverlay
+                    ? "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-10px_0_28px_rgba(0,0,0,0.18)]"
+                    : isHiddenOnMobile
+                      ? "hidden md:flex md:flex-col flex-1 min-h-0"
+                      : "flex flex-col flex-1 min-h-0"
 
                 if (channel.kind === "calculator") {
                   return (
-                    <div key={channel.id} className={channelVisibilityClass}>
+                    <div
+                      key={channel.id}
+                      className={wrapperClass}
+                      style={showInOverlay ? chatOverlayStyle : undefined}
+                      onTouchStart={handleChatTouchStart}
+                      onTouchMove={handleChatTouchMove}
+                      onTouchEnd={handleChatTouchEnd}
+                      onTouchCancel={handleChatTouchEnd}
+                    >
                       <CalculatorView
                         settings={settings}
                         accounts={accounts}
@@ -437,7 +781,15 @@ export default function App() {
                 }
 
                 return (
-                  <div key={channel.id} className={channelVisibilityClass}>
+                  <div
+                    key={channel.id}
+                    className={wrapperClass}
+                    style={showInOverlay ? chatOverlayStyle : undefined}
+                    onTouchStart={handleChatTouchStart}
+                    onTouchMove={handleChatTouchMove}
+                    onTouchEnd={handleChatTouchEnd}
+                    onTouchCancel={handleChatTouchEnd}
+                  >
                     <ChatView
                       channel={channel}
                       isVisible={isSelectedChannel}
@@ -451,17 +803,17 @@ export default function App() {
                       onChannelMessagesChange={handleChannelMessagesChange}
                       onCloudPulled={reloadMessagesAndSettings}
                       onStreamingChange={handleStreamingChange}
-                      onOpenSettings={() => setActiveView("settings")}
-                      onOpenDatabase={() => setActiveView("database")}
+                      onOpenSettings={() => handleSelectWorkspaceView("settings")}
+                      onOpenDatabase={() => handleSelectWorkspaceView("database")}
                       onMobileBack={handleMobileBackToChats}
                     />
                   </div>
                 )
               })}
 
-              {/* Database View */}
-              {activeView === "database" && (
-                <div className="flex-1 md:overflow-y-auto min-h-0 bg-[#f4f2fa]">
+              {/* Database View (participates in horizontal tab drag/slide on mobile) */}
+              {dbTabLayer.visible && (
+                <div className={dbTabLayer.className} style={dbTabLayer.style}>
                   <DatabaseView
                     engine={dbEngine}
                     settings={settings}
@@ -478,9 +830,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* Settings View */}
-              {activeView === "settings" && (
-                <div className="flex-1 md:overflow-y-auto min-h-0 bg-[#f4f2fa]">
+              {/* Settings View (participates in horizontal tab drag/slide on mobile) */}
+              {settingsTabLayer.visible && (
+                <div className={settingsTabLayer.className} style={settingsTabLayer.style}>
                   <SettingsView
                     engine={dbEngine}
                     settings={settings}
@@ -488,18 +840,19 @@ export default function App() {
                     readOnlyOffline={readOnlyOffline}
                     onClearChat={handleClearChat}
                     onDatabaseRestored={handleDatabaseRestored}
+                    onSubPageChange={setSettingsInSubPage}
                   />
                 </div>
               )}
 
-              {/* Mobile-Only WhatsApp iOS Bottom Tab Bar (Chats | Database | Settings) */}
-              {showMobileTabBar && !isAnimatingMobileNav && (
+              {/* Mobile-Only WhatsApp iOS Bottom Tab Bar (stays rock-solid pinned at z-50 during tab slides) */}
+              {showMobileTabBar && !isChatOverlayActive && (
                 <WhatsAppTabBar
-                  activeView={activeView}
+                  activeView={tabBarActiveView}
                   openDebtsCount={openDebtsCount}
                   missingApiKey={missingApiKey}
                   onSelectView={handleSelectWorkspaceView}
-                  className="md:hidden fixed bottom-0 left-0 right-0 z-40"
+                  className="md:hidden fixed bottom-0 left-0 right-0 z-50"
                 />
               )}
             </div>

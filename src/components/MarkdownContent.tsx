@@ -227,6 +227,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
               <div
                 key={idx}
                 dir="ltr"
+                data-no-swipe="true"
                 className="my-2 rounded-[8px] border border-[#e7e4e8] bg-[#f4f2fa]/80 overflow-x-auto text-left"
               >
                 {block.lang && (
@@ -242,7 +243,11 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
           case "table":
             return (
-              <div key={idx} className="my-2 overflow-x-auto rounded-[8px] border border-[#e7e4e8] bg-white/70">
+              <div
+                key={idx}
+                data-no-swipe="true"
+                className="my-2 overflow-x-auto rounded-[8px] border border-[#e7e4e8] bg-white/70"
+              >
                 <table className="w-full text-[13px] border-collapse">
                   <thead>
                     <tr className="border-b border-[#e7e4e8] bg-[#f4f2fa]">

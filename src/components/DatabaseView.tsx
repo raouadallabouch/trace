@@ -1249,7 +1249,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </form>
                 )}
 
-                <div className="overflow-x-auto">
+                <div data-no-swipe="true" className="overflow-x-auto">
                   <table className="w-full text-[13px] border-collapse" dir="ltr">
                     <thead>
                       <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">
@@ -1406,7 +1406,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               )}
 
               {sqlResult && (
-                <div className="overflow-x-auto rounded-[9px] border border-[#e7e4e8]">
+                <div data-no-swipe="true" className="overflow-x-auto rounded-[9px] border border-[#e7e4e8]">
                   <table className="w-full text-[12.5px] border-collapse" dir="ltr">
                     <thead>
                       <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">

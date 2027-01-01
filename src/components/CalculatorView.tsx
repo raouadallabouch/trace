@@ -416,7 +416,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-3 sm:px-5 py-2 space-y-2">
           <div className="w-full space-y-2">
             {/* Horizontally scrollable rounded balance chips */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div
+              data-no-swipe="true"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+            >
               {activeAccounts.length > 0 && (
                 <button
                   type="button"
