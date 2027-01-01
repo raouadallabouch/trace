@@ -123,16 +123,29 @@ html.dark {
   font-variant-numeric: tabular-nums;
 }
 
-.safe-pb {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-}
+@layer utilities {
+  .safe-pb {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
 
-.safe-pb-tab {
-  padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 16px));
-}
+  .safe-pb-tab {
+    padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 16px));
+  }
 
-.safe-pt {
-  padding-top: env(safe-area-inset-top);
+  @media (min-width: 768px) {
+    .safe-pb-tab {
+      padding-bottom: 0;
+    }
+
+    .ios-chat-composer {
+      padding-top: 10px;
+      padding-bottom: 10px;
+    }
+  }
+
+  .safe-pt {
+    padding-top: env(safe-area-inset-top);
+  }
 }
 
 /* iOS PWA Dynamic Island / No-Blur Top Bar Rule (iPhone 15 Pro / iOS 26+) */
