@@ -156,6 +156,28 @@ html.dark {
   .ios-header-offset {
     padding-top: calc(48px + max(0px, env(safe-area-inset-top) - 8px));
   }
+
+  /* When iOS software keyboard is open, lock fixed header & composer strictly to visualViewport */
+  html.ios-kb-open .ios-fixed-header {
+    transform: translate3d(0, var(--ios-vv-top, 0px), 0);
+  }
+
+  html.ios-kb-open .ios-chat-composer {
+    top: 0;
+    bottom: auto;
+    padding-bottom: 8px;
+    transform: translate3d(0, calc(var(--ios-vv-bottom, 100dvh) - 100%), 0);
+  }
+
+  html.ios-kb-open .ios-chat-scroll-down {
+    top: 0;
+    bottom: auto;
+    transform: translate3d(0, calc(var(--ios-vv-bottom, 100dvh) - 116px), 0);
+  }
+
+  html.ios-kb-open .ios-chat-scroll-pad {
+    padding-bottom: calc(88px + var(--ios-kb-height, 0px));
+  }
 }
 
 /* WhatsApp conversation canvas (Light #EFEAE2 / Dark #0B141A) */

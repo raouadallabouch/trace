@@ -766,7 +766,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <div
         ref={scrollContainerRef}
         data-chat-scroll="true"
-        className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4"
+        className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset ios-chat-scroll-pad px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4"
       >
         <div className="w-full pt-3 md:pt-4 space-y-2.5">
           {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
@@ -1064,14 +1064,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onClick={() => scrollToBottom("smooth")}
           aria-label="Scroll to latest message"
           title="Jump to latest message"
-          className="fixed md:absolute right-3.5 sm:right-5 bottom-[78px] md:bottom-[74px] z-20 w-10 h-10 rounded-full bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:scale-95 border border-[var(--wa-divider)] text-[var(--wa-ink)] shadow-[0_3px_12px_rgba(0,0,0,0.26)] flex items-center justify-center transition-all cursor-pointer"
+          className="ios-chat-scroll-down fixed md:absolute right-3.5 sm:right-5 bottom-[78px] md:bottom-[74px] z-20 w-10 h-10 rounded-full bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:scale-95 border border-[var(--wa-divider)] text-[var(--wa-ink)] shadow-[0_3px_12px_rgba(0,0,0,0.26)] flex items-center justify-center transition-all cursor-pointer"
         >
           <ChevronDown className="w-5 h-5" strokeWidth={2.3} />
         </button>
       )}
 
       {/* WhatsApp Bottom Composer Bar (solid, full-width on desktop, fixed bottom on mobile) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb shrink-0">
+      <div className="ios-chat-composer fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb shrink-0">
         {readOnlyOffline && (
           <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-center gap-2 text-[12px]">
             <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -1086,6 +1086,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ref={textareaRef}
               rows={1}
               dir="auto"
+              enterKeyHint="send"
               lang={inputHasArabic ? "ar" : undefined}
               value={input}
               onChange={(e) => setInput(e.target.value)}
