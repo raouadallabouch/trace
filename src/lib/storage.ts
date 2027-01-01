@@ -1,4 +1,4 @@
-import type { AppSettings, GenderOption, ThemeMode, UserProfile } from "@/types"
+import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode, UserProfile } from "@/types"
 import { normalizeCurrencyCode } from "./rtl"
 
 const STORAGE_KEY = "trace_settings_v1"
@@ -18,6 +18,8 @@ export function createDefaultSettings(): AppSettings {
     tursoAuthToken: "",
     tursoEncryptionKey: "",
     tursoLastSyncedAt: null,
+    customInstructions: "",
+    aiMemories: [],
     profile: {
       fullName: null,
       gender: null,
@@ -105,6 +107,33 @@ export function validateCurrencyOrNull(value: unknown): string | null {
     throw new Error(`Invalid currency code "${value}". Use a 3-letter ISO code like MAD, USD, EUR.`)
   }
   return code
+}
+
+export function sanitizeMemories(raw: unknown): AiMemoryItem[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: AiMemoryItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Partial<AiMemoryItem>
+    const content = typeof rec.content === "string" ? rec.content.trim() : ""
+    if (!content) continue
+    const id =
+      typeof rec.id === "string" && rec.id.trim()
+        ? rec.id.trim()
+        : `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const category =
+      typeof rec.category === "string" && rec.category.trim() ? rec.category.trim().slice(0, 32) : null
+    const updatedAt =
+      typeof rec.updatedAt === "string" && rec.updatedAt.trim()
+        ? rec.updatedAt.trim()
+        : new Date().toISOString()
+    out.push({ id, content: content.slice(0, 400), category, updatedAt })
+    if (out.length >= 100) break
+  }
+  return out
 }
 
 // Memory fallback when running in Node/Vitest without window.localStorage
@@ -199,6 +228,11 @@ export function loadSettings(): AppSettings {
         typeof parsed.tursoLastSyncedAt === "string" && parsed.tursoLastSyncedAt.trim()
           ? parsed.tursoLastSyncedAt.trim()
           : null,
+      customInstructions:
+        typeof parsed.customInstructions === "string"
+          ? parsed.customInstructions.slice(0, 4000)
+          : "",
+      aiMemories: sanitizeMemories(parsed.aiMemories),
       profile: {
         fullName:
           typeof parsed.profile?.fullName === "string" && parsed.profile.fullName.trim()
@@ -234,6 +268,11 @@ export function saveSettings(next: AppSettings): AppSettings {
     tursoAuthToken: (next.tursoAuthToken ?? "").trim(),
     tursoEncryptionKey: (next.tursoEncryptionKey ?? "").trim(),
     tursoLastSyncedAt: next.tursoLastSyncedAt?.trim() || null,
+    customInstructions:
+      typeof next.customInstructions === "string"
+        ? next.customInstructions.trim().slice(0, 4000)
+        : "",
+    aiMemories: sanitizeMemories(next.aiMemories),
     profile: {
       fullName: next.profile.fullName?.trim() || null,
       gender: validateGender(next.profile.gender),

@@ -8,6 +8,13 @@ export interface UserProfile {
   dobIsEstimated: boolean
 }
 
+export interface AiMemoryItem {
+  id: string
+  content: string
+  category?: string | null
+  updatedAt: string
+}
+
 export interface AppSettings {
   apiKey: string
   apiBaseUrl: string
@@ -19,6 +26,8 @@ export interface AppSettings {
   tursoAuthToken: string
   tursoEncryptionKey: string // Client-side E2EE secret (never sent to cloud, never exported)
   tursoLastSyncedAt: string | null
+  customInstructions: string
+  aiMemories: AiMemoryItem[]
   profile: UserProfile
 }
 

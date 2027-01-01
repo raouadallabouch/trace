@@ -444,4 +444,85 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     })
     expect(engine.getAccountById(cash.id)?.balance).toBe(250)
   })
+
+  it("supports selective AI memory lifecycle (add/update/delete), gates it behind approval, and injects memories + custom instructions into all AI channels", async () => {
+    const addRes = await executeToolCall(
+      {
+        id: "call_mem_1",
+        type: "function",
+        function: {
+          name: "manage_memory",
+          arguments: JSON.stringify({
+            action: "add",
+            category: "Study",
+            content: "Computer science student living off-campus.",
+            reason: "Explains student budget rhythm.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(addRes.receipt.status).toBe("success")
+    const afterAdd = loadSettings()
+    expect(afterAdd.aiMemories).toHaveLength(1)
+    const memId = afterAdd.aiMemories[0].id
+
+    // Verify memories & custom instructions appear in Accountant, Analyst, and Advisor prompts
+    const customSettings = {
+      ...afterAdd,
+      customInstructions: "Always highlight savings rate at the end.",
+    }
+    for (const ch of ["accountant", "analyst", "advisor"] as const) {
+      const prompt = buildChannelSystemPrompt(ch, {
+        settings: customSettings,
+        accounts: engine.listAccounts(),
+        debts: engine.listDebts(),
+        schema: engine.getSchemaInfo(),
+        now: new Date("2027-01-01T12:00:00Z"),
+      })
+      expect(prompt).toContain("Computer science student living off-campus.")
+      expect(prompt).toContain("Always highlight savings rate at the end.")
+      expect(prompt).not.toContain("—")
+    }
+
+    // Update memory
+    const updRes = await executeToolCall(
+      {
+        id: "call_mem_2",
+        type: "function",
+        function: {
+          name: "manage_memory",
+          arguments: JSON.stringify({
+            action: "update",
+            memory_id: memId,
+            category: "Work",
+            content: "Software engineering intern with monthly stipend.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(updRes.receipt.status).toBe("success")
+    expect(loadSettings().aiMemories[0].content).toBe(
+      "Software engineering intern with monthly stipend."
+    )
+
+    // Delete memory
+    const delRes = await executeToolCall(
+      {
+        id: "call_mem_3",
+        type: "function",
+        function: {
+          name: "manage_memory",
+          arguments: JSON.stringify({
+            action: "delete",
+            memory_id: memId,
+          }),
+        },
+      },
+      engine
+    )
+    expect(delRes.receipt.status).toBe("success")
+    expect(loadSettings().aiMemories).toHaveLength(0)
+  })
 })

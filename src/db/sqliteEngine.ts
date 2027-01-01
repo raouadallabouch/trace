@@ -542,6 +542,8 @@ export class TraceSqliteEngine {
       sqliteBase64: bytesToBase64(this.requireDb().export()),
       profile: { ...settings.profile },
       defaultCurrency: settings.defaultCurrency,
+      customInstructions: settings.customInstructions,
+      aiMemories: settings.aiMemories,
       chatMessages,
     }
   }
@@ -575,9 +577,16 @@ export class TraceSqliteEngine {
     this.snapshotChatHashes(chatList)
 
     const currentSettings = loadSettings()
+    const checkpointBundle = bundle as EncryptedCheckpointBundle
     updateSettings({
       tursoLastSyncedAt: new Date().toISOString(),
       defaultCurrency: bundle.defaultCurrency ?? null,
+      ...(typeof checkpointBundle.customInstructions === "string"
+        ? { customInstructions: checkpointBundle.customInstructions }
+        : {}),
+      ...(Array.isArray(checkpointBundle.aiMemories)
+        ? { aiMemories: checkpointBundle.aiMemories }
+        : {}),
       profile: bundle.profile
         ? { ...currentSettings.profile, ...bundle.profile }
         : currentSettings.profile,
@@ -628,6 +637,10 @@ export class TraceSqliteEngine {
         const currentSettings = loadSettings()
         updateSettings({
           defaultCurrency: op.defaultCurrency ?? null,
+          ...(typeof op.customInstructions === "string"
+            ? { customInstructions: op.customInstructions }
+            : {}),
+          ...(Array.isArray(op.aiMemories) ? { aiMemories: op.aiMemories } : {}),
           profile: { ...currentSettings.profile, ...op.profile },
         })
       } else if (op.kind === "chat_clear") {
@@ -1191,6 +1204,8 @@ export class TraceSqliteEngine {
           kind: "meta_update",
           profile: { ...settings.profile },
           defaultCurrency: settings.defaultCurrency,
+          customInstructions: settings.customInstructions,
+          aiMemories: settings.aiMemories,
         })
         await this.setSyncedSeq(nextSeq)
       } else {

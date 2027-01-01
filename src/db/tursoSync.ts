@@ -1,6 +1,6 @@
 import { INITIAL_SCHEMA_SQL } from "./schema"
 import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
-import type { ChatMessage, UserProfile } from "@/types"
+import type { AiMemoryItem, ChatMessage, UserProfile } from "@/types"
 
 export interface TursoConfig {
   url: string
@@ -48,6 +48,8 @@ export interface EncryptedCheckpointBundle {
   sqliteBase64: string
   profile: UserProfile
   defaultCurrency: string | null
+  customInstructions?: string
+  aiMemories?: AiMemoryItem[]
   chatMessages: ChatMessage[]
 }
 
@@ -63,6 +65,8 @@ export type EncryptedWalOp =
       kind: "meta_update"
       profile: UserProfile
       defaultCurrency: string | null
+      customInstructions?: string
+      aiMemories?: AiMemoryItem[]
     }
   | {
       format: "trace-e2ee-op-v2"

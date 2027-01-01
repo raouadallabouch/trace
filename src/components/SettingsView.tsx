@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
+  Brain,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   Coins,
   Copy,
   Download,
+  Edit3,
   Eye,
   EyeOff,
   Fingerprint,
@@ -18,6 +20,7 @@ import {
   KeyRound,
   Lock,
   Moon,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -29,6 +32,7 @@ import {
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
+import { getBuiltInSystemRulesOverview } from "@/ai/systemPrompt"
 import {
   disableLaunchLockOnly,
   enrollBiometricLock,
@@ -47,7 +51,7 @@ import {
 } from "@/lib/storage"
 import { applyThemeMode } from "@/lib/theme"
 import { normalizeCurrencyCode } from "@/lib/rtl"
-import type { AppSettings, GenderOption, ThemeMode } from "@/types"
+import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode } from "@/types"
 
 interface SettingsViewProps {
   engine: TraceSqliteEngine
@@ -66,10 +70,13 @@ type SettingsSubPage =
   | "appearance"
   | "biometrics"
   | "ai"
+  | "memory"
   | "cloud"
   | "currency"
   | "storage"
   | "reset"
+
+const MEMORY_CATEGORIES = ["Work", "Study", "Income", "Living", "Goal", "Preference"] as const
 
 const CURRENCY_PRESETS = ["MAD", "USD", "EUR", "GBP", "SAR", "AED"]
 
@@ -327,6 +334,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [genderDraft, setGenderDraft] = useState<string>(settings.profile.gender ?? "")
   const [dobDraft, setDobDraft] = useState(settings.profile.dateOfBirth ?? "")
 
+  // AI Instructions & Memory states
+  const [memorySubTab, setMemorySubTab] = useState<"memories" | "instructions">("memories")
+  const [customInstructionsDraft, setCustomInstructionsDraft] = useState(
+    settings.customInstructions ?? ""
+  )
+  const [showAddMemory, setShowAddMemory] = useState(false)
+  const [newMemContent, setNewMemContent] = useState("")
+  const [newMemCategory, setNewMemCategory] = useState<string>("Work")
+  const [editingMemId, setEditingMemId] = useState<string | null>(null)
+  const [editMemContent, setEditMemContent] = useState("")
+  const [editMemCategory, setEditMemCategory] = useState("")
+  const [showBuiltInRules, setShowBuiltInRules] = useState(false)
+
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
@@ -350,6 +370,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setFullNameDraft(settings.profile.fullName ?? "")
     setGenderDraft(settings.profile.gender ?? "")
     setDobDraft(settings.profile.dateOfBirth ?? "")
+    setCustomInstructionsDraft(settings.customInstructions ?? "")
   }, [settings])
 
   useEffect(() => {
@@ -854,6 +875,107 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
+  const handleSaveCustomInstructions = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to update instructions.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      updateSettings({ customInstructions: customInstructionsDraft.trim() })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      notify(true, "Custom instructions saved.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to save instructions.")
+    }
+  }
+
+  const handleAddMemory = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to add memory.")
+      return
+    }
+    const content = newMemContent.trim()
+    if (!content) {
+      notify(false, "Enter a concise fact to memorize.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      const nextItem: AiMemoryItem = {
+        id: `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        content,
+        category: newMemCategory.trim() || null,
+        updatedAt: new Date().toISOString(),
+      }
+      updateSettings({ aiMemories: [nextItem, ...settings.aiMemories] })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      setNewMemContent("")
+      setShowAddMemory(false)
+      notify(true, "Memory saved.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to save memory.")
+    }
+  }
+
+  const handleSaveMemoryEdit = async (item: AiMemoryItem) => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to edit memory.")
+      return
+    }
+    const content = editMemContent.trim()
+    if (!content) {
+      notify(false, "Memory text cannot be empty.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      const next = settings.aiMemories.map((m) =>
+        m.id === item.id
+          ? {
+              ...m,
+              content,
+              category: editMemCategory.trim() || null,
+              updatedAt: new Date().toISOString(),
+            }
+          : m
+      )
+      updateSettings({ aiMemories: next })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      setEditingMemId(null)
+      notify(true, "Memory updated.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to update memory.")
+    }
+  }
+
+  const handleDeleteMemory = async (item: AiMemoryItem) => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to delete memory.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      const next = settings.aiMemories.filter((m) => m.id !== item.id)
+      updateSettings({ aiMemories: next })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      if (editingMemId === item.id) setEditingMemId(null)
+      notify(true, "Memory removed.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to remove memory.")
+    }
+  }
+
   const handleLockNow = () => {
     lockCurrentSession()
     onLockAppNow?.()
@@ -873,6 +995,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     appearance: "Appearance",
     biometrics: `${bioLabel} Lock`,
     ai: "AI Engine",
+    memory: "Instructions & Memory",
     cloud: "Cloud Sync",
     currency: "Default Currency",
     storage: "Storage & Backups",
@@ -1013,6 +1136,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settings.apiKey ? "Flash" : undefined}
                 badge={!settings.apiKey ? 1 : null}
                 onClick={() => openSubPage("ai")}
+              />
+              <SettingsRow
+                icon={<Brain className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#5856d6]"
+                title="Instructions & Memory"
+                value={
+                  settings.aiMemories.length > 0
+                    ? `${settings.aiMemories.length} ${settings.aiMemories.length === 1 ? "memory" : "memories"}`
+                    : settings.customInstructions.trim()
+                      ? "Custom"
+                      : "Default"
+                }
+                hasTopDivider
+                onClick={() => openSubPage("memory")}
               />
               <SettingsRow
                 icon={
@@ -1443,6 +1580,290 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
           </form>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: AI INSTRUCTIONS & SELECTIVE MEMORY                      */}
+        {/* ================================================================= */}
+        {subPage === "memory" && (
+          <div className="px-4 sm:px-0 space-y-5">
+            {/* iOS Segmented Switcher: Memory | System Prompt */}
+            <div className="p-0.5 rounded-[10px] bg-[var(--wa-seg-bg)] grid grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setMemorySubTab("memories")}
+                className={`h-8 rounded-[8px] text-[13.5px] font-semibold transition-all cursor-pointer ${
+                  memorySubTab === "memories"
+                    ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                    : "text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
+                }`}
+              >
+                Memory ({settings.aiMemories.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemorySubTab("instructions")}
+                className={`h-8 rounded-[8px] text-[13.5px] font-semibold transition-all cursor-pointer ${
+                  memorySubTab === "instructions"
+                    ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                    : "text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
+                }`}
+              >
+                System Prompt
+              </button>
+            </div>
+
+            {memorySubTab === "memories" && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <p className="text-[13px] text-[var(--wa-muted)] leading-snug">
+                    Only durable personal context (work, study, living, goals) that helps the AI.
+                  </p>
+                  {!readOnlyOffline && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMemory((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{showAddMemory ? "Close" : "Add"}</span>
+                    </button>
+                  )}
+                </div>
+
+                {showAddMemory && !readOnlyOffline && (
+                  <form
+                    onSubmit={(e) => void handleAddMemory(e)}
+                    className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap gap-1.5">
+                      {MEMORY_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setNewMemCategory(cat)}
+                          className={`px-2.5 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                            newMemCategory === cat
+                              ? "bg-[#5856d6] text-white"
+                              : "bg-[var(--wa-search)] text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      rows={2}
+                      dir="auto"
+                      value={newMemContent}
+                      onChange={(e) => setNewMemContent(e.target.value)}
+                      placeholder="Concise context note (e.g. university, job, recurring financial setup)..."
+                      className="w-full px-3 py-2.5 rounded-[10px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newMemContent.trim()}
+                      className="w-full min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#5856d6] hover:opacity-90 disabled:opacity-45 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity"
+                    >
+                      <Fingerprint className="w-4 h-4" />
+                      <span>Save Memory ({bioLabel})</span>
+                    </button>
+                  </form>
+                )}
+
+                <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+                  {settings.aiMemories.length === 0 ? (
+                    <div className="p-5 text-center space-y-1.5">
+                      <Brain className="w-6 h-6 text-[#5856d6] mx-auto opacity-75" />
+                      <p className="text-[15px] font-medium text-[var(--wa-ink)]">
+                        No memories saved yet
+                      </p>
+                      <p className="text-[13px] text-[var(--wa-muted)] leading-snug max-w-sm mx-auto">
+                        When you mention useful long-term context in Accountant, it will ask your
+                        permission to memorize it here. You can also add or edit items anytime.
+                      </p>
+                    </div>
+                  ) : (
+                    settings.aiMemories.map((item, idx) => {
+                      const isEditing = editingMemId === item.id
+                      return (
+                        <div
+                          key={item.id}
+                          className={`px-4 py-3.5 ${
+                            idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
+                          }`}
+                        >
+                          {isEditing ? (
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap gap-1.5">
+                                {MEMORY_CATEGORIES.map((cat) => (
+                                  <button
+                                    key={cat}
+                                    type="button"
+                                    onClick={() => setEditMemCategory(cat)}
+                                    className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-medium cursor-pointer ${
+                                      editMemCategory === cat
+                                        ? "bg-[#5856d6] text-white"
+                                        : "bg-[var(--wa-search)] text-[var(--wa-muted)]"
+                                    }`}
+                                  >
+                                    {cat}
+                                  </button>
+                                ))}
+                              </div>
+                              <textarea
+                                rows={2}
+                                dir="auto"
+                                value={editMemContent}
+                                onChange={(e) => setEditMemContent(e.target.value)}
+                                className="w-full px-3 py-2 rounded-[9px] bg-[var(--wa-search)] border border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] outline-none resize-none"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMemId(null)}
+                                  className="px-3.5 py-1.5 rounded-full text-[13.5px] text-[var(--wa-muted)] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveMemoryEdit(item)}
+                                  className="px-4 py-1.5 rounded-full bg-[var(--wa-blue)] text-white text-[13.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Fingerprint className="w-3.5 h-3.5" />
+                                  <span>Save</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2">
+                                  {item.category && (
+                                    <span className="px-2 py-0.5 rounded-full bg-[#5856d6]/15 text-[#5856d6] text-[11px] font-semibold">
+                                      {item.category}
+                                    </span>
+                                  )}
+                                  <span className="text-[11.5px] text-[var(--wa-muted)] tabular-nums">
+                                    {item.updatedAt.slice(0, 10)}
+                                  </span>
+                                </div>
+                                <p
+                                  dir="auto"
+                                  className="text-[15px] text-[var(--wa-ink)] leading-snug break-words"
+                                >
+                                  {item.content}
+                                </p>
+                              </div>
+
+                              {!readOnlyOffline && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMemId(item.id)
+                                      setEditMemContent(item.content)
+                                      setEditMemCategory(item.category ?? "Work")
+                                    }}
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-blue)] hover:bg-[var(--wa-search)] cursor-pointer"
+                                    title="Edit memory"
+                                    aria-label="Edit memory"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteMemory(item)}
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-red)] hover:bg-[var(--wa-red)]/10 cursor-pointer"
+                                    title="Delete memory"
+                                    aria-label="Delete memory"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {memorySubTab === "instructions" && (
+              <div className="space-y-4">
+                <form
+                  onSubmit={(e) => void handleSaveCustomInstructions(e)}
+                  className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[15px] font-semibold text-[var(--wa-ink)]">
+                      Your Custom Instructions
+                    </label>
+                    <span className="text-[12px] text-[var(--wa-muted)] tabular-nums">
+                      {customInstructionsDraft.length} / 4000
+                    </span>
+                  </div>
+                  <p className="text-[13px] text-[var(--wa-muted)] leading-snug">
+                    Applied to Accountant, Analyst, and Advisor alongside your saved memories.
+                  </p>
+                  <textarea
+                    rows={6}
+                    dir="auto"
+                    maxLength={4000}
+                    disabled={readOnlyOffline}
+                    value={customInstructionsDraft}
+                    onChange={(e) => setCustomInstructionsDraft(e.target.value)}
+                    placeholder="Write custom rules, budgeting priorities, or formatting preferences for Trace..."
+                    className="w-full px-3.5 py-2.5 rounded-[10px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-y leading-relaxed"
+                  />
+                  <button
+                    type="submit"
+                    disabled={readOnlyOffline}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-[12px] bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Fingerprint className="w-4 h-4" />
+                    <span>Save Instructions ({bioLabel})</span>
+                  </button>
+                </form>
+
+                {/* Built-in System Rules Dynamic Reference */}
+                <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowBuiltInRules((v) => !v)}
+                    className="w-full px-4 py-3.5 flex items-center justify-between text-left text-[15px] font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors"
+                  >
+                    <span>Built-in Core System Rules</span>
+                    {showBuiltInRules ? (
+                      <ChevronDown className="w-4 h-4 text-[var(--wa-muted)]" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-[var(--wa-muted)]" />
+                    )}
+                  </button>
+                  {showBuiltInRules && (
+                    <div className="px-4 pb-4 pt-1 border-t border-[var(--wa-divider)] space-y-3.5">
+                      {getBuiltInSystemRulesOverview().map((sec) => (
+                        <div key={sec.title} className="space-y-1.5">
+                          <p className="text-[12.5px] font-semibold uppercase tracking-wide text-[var(--wa-blue)]">
+                            {sec.title}
+                          </p>
+                          <ul className="space-y-1 text-[13.5px] text-[var(--wa-muted)] list-disc ps-5 leading-snug">
+                            {sec.bullets.map((b) => (
+                              <li key={b}>{b}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* ================================================================= */}

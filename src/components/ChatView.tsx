@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
+  ArrowRight,
+  Brain,
   Check,
   CheckCheck,
   ChevronDown,
@@ -101,6 +103,7 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
   record_transaction: "Transaction",
   record_transfer: "Transfer",
   manage_debt: "Debt & Loan",
+  manage_memory: "Memory",
   update_user_profile: "Profile",
   calculate: "Calculation",
   check_balance_discrepancy: "Balance check",
@@ -116,6 +119,7 @@ const HUMAN_TOOL_PROGRESS: Record<string, string> = {
   record_transaction: "Saving transaction...",
   record_transfer: "Saving transfer...",
   manage_debt: "Updating debt...",
+  manage_memory: "Updating memory...",
   update_user_profile: "Updating profile...",
   calculate: "Calculating...",
   check_balance_discrepancy: "Checking balance...",
@@ -141,15 +145,18 @@ const ToolReceiptCard: React.FC<{
 }> = ({ receipt, onUndo, undoingId }) => {
   const isError = receipt.status === "error"
   const isProfile = receipt.toolName === "update_user_profile"
+  const isMemory = receipt.toolName === "manage_memory"
 
   return (
     <div
       className={`rounded-[8px] border text-[12px] ${
         isError
           ? "border-[var(--wa-red)]/30 bg-[var(--wa-red)]/[0.05]"
-          : isProfile
-            ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
-            : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
+          : isMemory
+            ? "border-[#5856d6]/30 bg-[#5856d6]/10"
+            : isProfile
+              ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
+              : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
       }`}
     >
       <div className="px-2.5 py-2 flex items-start justify-between gap-2">
@@ -159,13 +166,21 @@ const ToolReceiptCard: React.FC<{
               className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
                 isError
                   ? "bg-[var(--wa-red)] text-white"
-                  : receipt.mutatedDb || isProfile
-                    ? "bg-[var(--wa-blue)] text-white"
-                    : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
+                  : isMemory
+                    ? "bg-[#5856d6] text-white"
+                    : receipt.mutatedDb || isProfile
+                      ? "bg-[var(--wa-blue)] text-white"
+                      : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
               }`}
             >
               {formatToolLabel(receipt.toolName)}
             </span>
+            {isMemory && !isError && (
+              <span className="text-[10.5px] font-medium text-[#5856d6] inline-flex items-center gap-0.5">
+                <Brain className="w-3 h-3" />
+                Saved to memory
+              </span>
+            )}
             {receipt.mutatedDb && !isError && (
               <span className="text-[10.5px] font-medium text-[var(--wa-green-text)] inline-flex items-center gap-0.5">
                 <Check className="w-3 h-3" />
@@ -964,10 +979,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {pendingApproval && (
                   <div className="mb-2 rounded-[12px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] p-3 space-y-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
                       {pendingApproval.actions.some((a) => a.destructive) ? (
                         <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-red)]/15 text-[var(--wa-red)] flex items-center justify-center shrink-0">
                           <ShieldAlert className="w-4 h-4" />
+                        </div>
+                      ) : pendingApproval.actions.every((a) => a.tone === "memory") ? (
+                        <div className="w-8 h-8 rounded-[9px] bg-[#5856d6]/15 text-[#5856d6] flex items-center justify-center shrink-0">
+                          <Brain className="w-4 h-4" />
                         </div>
                       ) : (
                         <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
@@ -978,41 +997,134 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <p className="text-[14.5px] font-semibold text-[var(--wa-ink-strong)] leading-tight">
                           {pendingApproval.actions.some((a) => a.destructive)
                             ? "Confirm Sensitive Change"
-                            : pendingApproval.actions.length > 1
-                              ? `Approve ${pendingApproval.actions.length} Changes`
-                              : "Approve Change"}
+                            : pendingApproval.actions.every((a) => a.tone === "memory")
+                              ? pendingApproval.actions.length > 1
+                                ? `Update ${pendingApproval.actions.length} Memories`
+                                : "Save to Memory"
+                              : pendingApproval.actions.length > 1
+                                ? `Approve ${pendingApproval.actions.length} Changes`
+                                : "Approve Change"}
                         </p>
                         <p className="text-[12px] text-[var(--wa-muted)] leading-tight mt-0.5">
-                          Verify with {bioLabel} before Trace updates your records
+                          Verify with {bioLabel} before Trace applies this
                         </p>
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      {pendingApproval.actions.map((action) => (
-                        <div
-                          key={action.toolCallId}
-                          className="rounded-[9px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] px-2.5 py-2 space-y-0.5"
-                        >
-                          <span
-                            className={`inline-block text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
-                              action.destructive
-                                ? "bg-[var(--wa-red)] text-white"
+                    <div className="space-y-2">
+                      {pendingApproval.actions.map((action) => {
+                        const badgeClass =
+                          action.destructive || action.tone === "delete"
+                            ? "bg-[var(--wa-red)] text-white"
+                            : action.tone === "memory"
+                              ? "bg-[#5856d6] text-white"
+                              : action.tone === "create"
+                                ? "bg-[var(--wa-green-text)] text-white"
                                 : "bg-[var(--wa-blue)] text-white"
+
+                        const m = action.meta
+                        const isTransfer = action.tone === "transfer" && m?.fromLabel && m?.toLabel
+
+                        return (
+                          <div
+                            key={action.toolCallId}
+                            className={`rounded-[10px] bg-[var(--wa-surface)] border px-3 py-2.5 space-y-1.5 ${
+                              action.destructive
+                                ? "border-[var(--wa-red)]/35"
+                                : action.tone === "memory"
+                                  ? "border-[#5856d6]/30"
+                                  : "border-[var(--wa-divider)]"
                             }`}
                           >
-                            {action.label}
-                          </span>
-                          <p className="text-[13.5px] font-medium text-[var(--wa-ink)] leading-snug">
-                            {action.summary}
-                          </p>
-                          {action.detail && (
-                            <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
-                              {action.detail}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                            {/* Top dynamic row: Action badge + optional category/date + bold amount */}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`inline-block text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${badgeClass}`}
+                                >
+                                  {action.label}
+                                </span>
+                                {m?.badge && (
+                                  <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[5px] bg-[var(--wa-search)] text-[var(--wa-muted)] capitalize">
+                                    {m.badge}
+                                  </span>
+                                )}
+                                {m?.date && (
+                                  <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
+                                    {m.date}
+                                  </span>
+                                )}
+                              </div>
+
+                              {m?.amountText && (
+                                <span
+                                  dir="ltr"
+                                  className={`text-[14.5px] font-bold tabular-nums shrink-0 ${
+                                    action.destructive || m.amountPositive === false
+                                      ? "text-[var(--wa-red)]"
+                                      : m.amountPositive === true
+                                        ? "text-[var(--wa-green-text)]"
+                                        : "text-[var(--wa-ink-strong)]"
+                                  }`}
+                                >
+                                  {m.amountText}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Dynamic Transfer Route Strip */}
+                            {isTransfer ? (
+                              <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--wa-ink)]">
+                                <span className="px-2 py-0.5 rounded-[6px] bg-[var(--wa-search)] truncate">
+                                  {m.fromLabel}
+                                </span>
+                                <ArrowRight className="w-3.5 h-3.5 text-[var(--wa-blue)] shrink-0" />
+                                <span className="px-2 py-0.5 rounded-[6px] bg-[var(--wa-search)] truncate">
+                                  {m.toLabel}
+                                </span>
+                              </div>
+                            ) : m?.fields && m.fields.length > 0 ? (
+                              <div className="grid grid-cols-1 gap-1 pt-0.5">
+                                {m.fields.map((f) => (
+                                  <div
+                                    key={f.key}
+                                    className="flex items-baseline justify-between gap-2 text-[13px]"
+                                  >
+                                    <span className="text-[var(--wa-muted)]">{f.key}</span>
+                                    <span className="font-medium text-[var(--wa-ink)] text-right truncate">
+                                      {f.value}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-[13.5px] font-medium text-[var(--wa-ink)] leading-snug">
+                                {action.summary}
+                              </p>
+                            )}
+
+                            {/* Live Before -> After Balance Impact Preview */}
+                            {m?.balanceBefore && m?.balanceAfter && (
+                              <div
+                                dir="ltr"
+                                className="flex items-center gap-1.5 text-[11.5px] text-[var(--wa-muted)] tabular-nums pt-0.5"
+                              >
+                                <span>{m.balanceBefore}</span>
+                                <ArrowRight className="w-3 h-3 text-[var(--wa-muted)] shrink-0" />
+                                <span className="font-semibold text-[var(--wa-ink)]">
+                                  {m.balanceAfter}
+                                </span>
+                              </div>
+                            )}
+
+                            {action.detail && (
+                              <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
+                                {action.detail}
+                              </p>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
 
                     {approvalError && (

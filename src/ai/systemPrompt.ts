@@ -111,6 +111,28 @@ SHARED RULES (ALWAYS APPLY)
    - Every create, edit, or delete operation requires the user's explicit permission via the app's confirmation prompt; if a write is declined by the user, state briefly that nothing was changed and never retry unless the user asks again.`
 }
 
+function buildMemorySection(settings: AppSettings): string {
+  if (!settings.aiMemories || settings.aiMemories.length === 0) {
+    return "No long-term context memories saved yet."
+  }
+  return settings.aiMemories
+    .map((m) => {
+      const cat = m.category ? ` (${m.category})` : ""
+      return `- [${m.id}]${cat} ${m.content}`
+    })
+    .join("\n")
+}
+
+function buildCustomInstructionsSection(settings: AppSettings): string {
+  const trimmed = settings.customInstructions?.trim()
+  if (!trimmed) return ""
+  return `\n\n====================================================================
+USER CUSTOM INSTRUCTIONS (FROM SETTINGS)
+====================================================================
+Follow these user-defined preferences unless they conflict with accuracy, safety, or read-only boundaries:
+${trimmed}`
+}
+
 function buildLiveContextSection(ctx: SystemPromptContext, now: Date, currencyStatus: string): string {
   return `====================================================================
 LIVE ON-DEVICE CONTEXT (DYNAMICALLY ASSEMBLED)
@@ -121,8 +143,11 @@ Default Currency in Settings: ${currencyStatus}
 User Profile (from local Settings):
 ${buildProfileSection(ctx.settings, now)}
 
+Saved Context Memory (selective long-term user context):
+${buildMemorySection(ctx.settings)}
+
 Current Financial Snapshot:
-${buildLedgerSnapshot(ctx.accounts, ctx.debts ?? [], ctx.schema)}`
+${buildLedgerSnapshot(ctx.accounts, ctx.debts ?? [], ctx.schema)}${buildCustomInstructionsSection(ctx.settings)}`
 }
 
 function buildAccountantRoleRules(currencyStatus: string): string {
@@ -181,7 +206,12 @@ ACCOUNTANT-SPECIFIC RULES (NON-NEGOTIABLE)
      - Gender accepts strictly \`"Male"\` or \`"Female"\` (nothing else).
 
 8. RECORD CONFIRMATION:
-   - When confirming a recorded change, briefly state only the human-readable financial essentials (account or person name, amount, updated balance or remaining debt, and date if relevant).`
+   - When confirming a recorded change, briefly state only the human-readable financial essentials (account or person name, amount, updated balance or remaining debt, and date if relevant).
+
+9. SELECTIVE CONTEXT MEMORY:
+   - Maintain long-term memory strictly for durable personal context that meaningfully informs future accounting, spending analysis, or financial planning (such as work or study status, regular income rhythm, living arrangement, recurring commitments, or enduring personal financial preferences).
+   - NEVER memorize transient chatter, temporary events, greetings, or financial balances, transactions, or debts that already belong in the financial records.
+   - When the user naturally reveals a durable relevant fact not yet captured in Saved Context Memory, or when an existing memory becomes outdated or corrected, call \`manage_memory\` to add, update, or remove a concise normalized entry.`
 }
 
 function buildAnalystRoleRules(): string {
@@ -241,4 +271,40 @@ export function buildChannelSystemPrompt(
 
 export function buildAccountantSystemPrompt(ctx: SystemPromptContext): string {
   return buildChannelSystemPrompt("accountant", ctx)
+}
+
+export interface BuiltInRuleSection {
+  title: string
+  bullets: string[]
+}
+
+export function getBuiltInSystemRulesOverview(): BuiltInRuleSection[] {
+  return [
+    {
+      title: "Shared Rules (All AI Chats)",
+      bullets: [
+        "Replies in concise English or Modern Standard Arabic without emojis, em dashes, or technical jargon.",
+        "Always runs exact calculator or query tools instead of mental math.",
+        "Never guesses or transliterates your saved name or account names.",
+        "Every create, edit, delete, or memory change requires your explicit approval + biometric/passkey confirmation.",
+      ],
+    },
+    {
+      title: "Accountant (Read & Write)",
+      bullets: [
+        "Manages accounts, transactions, transfers, debts/loans, profile fields, and selective long-term memory.",
+        "Questions unexplained balance differences before booking any adjustment.",
+        "Stores exact stated dates without inventing missing months, days, or times.",
+        "Memorizes only durable context relevant to your finances.",
+      ],
+    },
+    {
+      title: "Analyst & Advisor (Strictly Read-Only)",
+      bullets: [
+        "Analyst answers factual spending, income, and breakdown questions using live figures.",
+        "Advisor gives numbers-first planning and affordability guidance using your balances, memories, and custom instructions.",
+        "Neither can modify accounts, transactions, debts, memories, or settings.",
+      ],
+    },
+  ]
 }

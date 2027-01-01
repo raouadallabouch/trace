@@ -16,6 +16,7 @@ export const MUTATING_TOOL_NAMES = new Set<string>([
   "record_transaction",
   "record_transfer",
   "manage_debt",
+  "manage_memory",
   "execute_sql_write",
   "update_user_profile",
 ])
@@ -24,13 +25,27 @@ export function isMutatingToolName(toolName: string): boolean {
   return MUTATING_TOOL_NAMES.has(toolName)
 }
 
+export type ProposedActionTone = "create" | "update" | "delete" | "memory" | "transfer"
+
 export interface ProposedWriteAction {
   toolCallId: string
   toolName: string
   label: string
+  tone: ProposedActionTone
   summary: string
   detail?: string
   destructive?: boolean
+  meta?: {
+    amountText?: string
+    amountPositive?: boolean
+    fromLabel?: string
+    toLabel?: string
+    balanceBefore?: string
+    balanceAfter?: string
+    badge?: string
+    date?: string
+    fields?: Array<{ key: string; value: string }>
+  }
 }
 
 export interface OpenAiToolDefinition {
@@ -390,6 +405,41 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "manage_memory",
+      description:
+        "Save, update, or remove a selective long-term personal context memory that adds lasting value to financial accounting, analysis, or advice. Never store ephemeral chat details or balances/transactions that belong in financial records.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["add", "update", "delete"],
+            description: "Whether to add a new memory, update an existing memory, or remove an outdated memory.",
+          },
+          memory_id: {
+            type: "string",
+            description: "Existing memory id (required for update or delete).",
+          },
+          content: {
+            type: "string",
+            description: "Concise, normalized factual context statement (required for add or update).",
+          },
+          category: {
+            type: "string",
+            description: "Short optional context label such as Work, Study, Income, Living, Goal, or Preference.",
+          },
+          reason: {
+            type: "string",
+            description: "Brief explanation of why this memory adds relevant financial context.",
+          },
+        },
+        required: ["action"],
+      },
+    },
+  },
 ]
 
 export function getToolsForChannel(channelId: ChatChannelId): OpenAiToolDefinition[] {
@@ -430,14 +480,25 @@ export function describeProposedWriteTool(
       const type = String(args.account_type ?? "account")
       const inst =
         typeof args.institution === "string" && args.institution.trim()
-          ? ` at ${args.institution.trim()}`
-          : ""
+          ? args.institution.trim()
+          : null
+      const amountText = currency ? formatMoney(bal, currency) : String(bal)
       return {
         toolCallId: toolCall.id,
         toolName,
         label: "New account",
-        summary: `Create "${name}" (${type}${inst}) with ${currency ? formatMoney(bal, currency) : bal}`,
+        tone: "create",
+        summary: `Create "${name}"${inst ? ` at ${inst}` : ""} with ${amountText}`,
         detail: reason,
+        meta: {
+          amountText,
+          amountPositive: bal >= 0,
+          badge: type,
+          fields: [
+            { key: "Account", value: name },
+            ...(inst ? [{ key: "Institution", value: inst }] : []),
+          ],
+        },
       }
     }
 
@@ -447,11 +508,12 @@ export function describeProposedWriteTool(
       const currency = acc?.currency ?? ""
       const txType = String(args.type ?? "transaction")
       const rawAmount = typeof args.amount === "number" ? args.amount : 0
-      const formattedAmt = currency
+      const signedDelta = txType === "expense" ? -Math.abs(rawAmount) : rawAmount
+      const amountText = currency
         ? formatMoney(
-            txType === "expense" ? -Math.abs(rawAmount) : rawAmount,
+            signedDelta,
             currency,
-            txType === "income" || txType === "adjustment" || txType === "reconciliation"
+            txType === "income" || txType === "adjustment" || txType === "reconciliation" || txType === "reconciliation_adjustment"
           )
         : String(rawAmount)
 
@@ -461,18 +523,36 @@ export function describeProposedWriteTool(
         opening_balance: "Opening balance",
         adjustment: "Balance adjustment",
         reconciliation: "Reconciliation",
+        reconciliation_adjustment: "Reconciliation",
       }
       const dateStr =
         typeof args.occurred_at === "string" && args.occurred_at.trim()
-          ? ` (${args.occurred_at.trim()})`
-          : ""
+          ? args.occurred_at.trim()
+          : undefined
+      const isDestructive =
+        txType === "adjustment" || txType === "reconciliation" || txType === "reconciliation_adjustment"
+      const balanceBefore = acc ? formatMoney(acc.balance, acc.currency) : undefined
+      const balanceAfter = acc ? formatMoney(acc.balance + signedDelta, acc.currency) : undefined
+      const category =
+        typeof args.category === "string" && args.category.trim() ? args.category.trim() : undefined
+
       return {
         toolCallId: toolCall.id,
         toolName,
         label: labelMap[txType] ?? "Transaction",
-        summary: `${formattedAmt} on "${accName}"${dateStr}`,
+        tone: isDestructive ? "delete" : signedDelta >= 0 ? "create" : "update",
+        summary: `${amountText} on "${accName}"${dateStr ? ` (${dateStr})` : ""}`,
         detail: reason,
-        destructive: txType === "adjustment" || txType === "reconciliation",
+        destructive: isDestructive,
+        meta: {
+          amountText,
+          amountPositive: signedDelta >= 0,
+          fromLabel: accName,
+          balanceBefore,
+          balanceAfter,
+          badge: category,
+          date: dateStr,
+        },
       }
     }
 
@@ -481,12 +561,24 @@ export function describeProposedWriteTool(
       const toAcc = findAccount(args.to_account_id)
       const amount = typeof args.amount === "number" ? args.amount : 0
       const formattedAmt = fromAcc?.currency ? formatMoney(amount, fromAcc.currency) : String(amount)
+      const fromName = fromAcc?.name ?? "account"
+      const toName = toAcc?.name ?? "account"
       return {
         toolCallId: toolCall.id,
         toolName,
         label: "Transfer",
-        summary: `Move ${formattedAmt} from "${fromAcc?.name ?? "account"}" to "${toAcc?.name ?? "account"}"`,
+        tone: "transfer",
+        summary: `Move ${formattedAmt} from "${fromName}" to "${toName}"`,
         detail: reason,
+        meta: {
+          amountText: formattedAmt,
+          fromLabel: fromName,
+          toLabel: toName,
+          balanceBefore: fromAcc ? formatMoney(fromAcc.balance, fromAcc.currency) : undefined,
+          balanceAfter: fromAcc
+            ? formatMoney(fromAcc.balance - Math.abs(amount), fromAcc.currency)
+            : undefined,
+        },
       }
     }
 
@@ -500,26 +592,37 @@ export function describeProposedWriteTool(
 
       if (action === "delete") {
         const who = debt?.person ?? "contact"
-        const amt = debt ? ` (${formatMoney(debt.remaining_amount, debt.currency)})` : ""
+        const amt = debt ? formatMoney(debt.remaining_amount, debt.currency) : undefined
         return {
           toolCallId: toolCall.id,
           toolName,
           label: "Delete debt",
-          summary: `Remove debt with ${who}${amt}`,
+          tone: "delete",
+          summary: `Remove debt with ${who}${amt ? ` (${amt})` : ""}`,
           detail: reason,
           destructive: true,
+          meta: {
+            amountText: amt,
+            fromLabel: who,
+          },
         }
       }
 
       if (action === "settle") {
         const who = debt?.person ?? "contact"
-        const amt = debt ? ` (${formatMoney(debt.remaining_amount, debt.currency)})` : ""
+        const amt = debt ? formatMoney(debt.remaining_amount, debt.currency) : undefined
         return {
           toolCallId: toolCall.id,
           toolName,
           label: "Settle debt",
-          summary: `Mark debt with ${who}${amt} as settled${linkedSuffix}`,
+          tone: "update",
+          summary: `Mark debt with ${who}${amt ? ` (${amt})` : ""} as settled${linkedSuffix}`,
           detail: reason,
+          meta: {
+            amountText: amt,
+            fromLabel: who,
+            toLabel: linkedAcc?.name,
+          },
         }
       }
 
@@ -527,25 +630,86 @@ export function describeProposedWriteTool(
         const who = debt?.person ?? "contact"
         const amt = typeof args.amount === "number" ? args.amount : 0
         const cur = debt?.currency ?? ""
+        const amountText = cur ? formatMoney(amt, cur) : String(amt)
         return {
           toolCallId: toolCall.id,
           toolName,
           label: "Debt payment",
-          summary: `Record ${cur ? formatMoney(amt, cur) : amt} payment for ${who}${linkedSuffix}`,
+          tone: "update",
+          summary: `Record ${amountText} payment for ${who}${linkedSuffix}`,
           detail: reason,
+          meta: {
+            amountText,
+            fromLabel: who,
+            toLabel: linkedAcc?.name,
+          },
         }
       }
 
       const person = String(args.person ?? "contact").trim() || "contact"
-      const dir = args.direction === "owed_to_me" ? `${person} owes you` : `You owe ${person}`
+      const dirLabel = args.direction === "owed_to_me" ? "Owed to you" : "You owe"
+      const dirSentence = args.direction === "owed_to_me" ? `${person} owes you` : `You owe ${person}`
       const amt = typeof args.amount === "number" ? args.amount : 0
       const cur = normalizeCurrencyCode(String(args.currency ?? "")) || linkedAcc?.currency || ""
+      const amountText = cur ? formatMoney(amt, cur) : String(amt)
       return {
         toolCallId: toolCall.id,
         toolName,
         label: "New debt",
-        summary: `${dir} ${cur ? formatMoney(amt, cur) : amt}${linkedSuffix}`,
+        tone: "create",
+        summary: `${dirSentence} ${amountText}${linkedSuffix}`,
         detail: reason,
+        meta: {
+          amountText,
+          amountPositive: args.direction === "owed_to_me",
+          badge: dirLabel,
+          fromLabel: person,
+          toLabel: linkedAcc?.name,
+        },
+      }
+    }
+
+    case "manage_memory": {
+      const action = String(args.action ?? "add")
+      const settings = loadSettings()
+      const existing =
+        typeof args.memory_id === "string"
+          ? settings.aiMemories.find((m) => m.id === args.memory_id) ?? null
+          : null
+      const content =
+        typeof args.content === "string" && args.content.trim()
+          ? args.content.trim()
+          : existing?.content ?? "Context note"
+      const category =
+        typeof args.category === "string" && args.category.trim()
+          ? args.category.trim()
+          : existing?.category ?? undefined
+
+      if (action === "delete") {
+        return {
+          toolCallId: toolCall.id,
+          toolName,
+          label: "Forget memory",
+          tone: "delete",
+          summary: content,
+          detail: reason,
+          destructive: true,
+          meta: {
+            badge: category ?? "Memory",
+          },
+        }
+      }
+
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: action === "update" ? "Update memory" : "Save memory",
+        tone: "memory",
+        summary: content,
+        detail: reason,
+        meta: {
+          badge: category ?? "Context",
+        },
       }
     }
 
@@ -560,6 +724,7 @@ export function describeProposedWriteTool(
         toolCallId: toolCall.id,
         toolName,
         label: destructive ? "Delete / Alter records" : "Update records",
+        tone: destructive ? "delete" : "update",
         summary,
         detail: reason,
         destructive,
@@ -567,32 +732,35 @@ export function describeProposedWriteTool(
     }
 
     case "update_user_profile": {
-      const parts: string[] = []
+      const fields: Array<{ key: string; value: string }> = []
       if ("full_name" in args) {
-        parts.push(args.full_name ? `Name: ${String(args.full_name)}` : "Clear Name")
+        fields.push({ key: "Name", value: args.full_name ? String(args.full_name) : "Cleared" })
       }
       if ("gender" in args) {
-        parts.push(args.gender ? `Gender: ${String(args.gender)}` : "Clear Gender")
+        fields.push({ key: "Gender", value: args.gender ? String(args.gender) : "Cleared" })
       }
       if ("date_of_birth" in args) {
-        parts.push(
-          args.date_of_birth
-            ? `Date of Birth: ${String(args.date_of_birth)}`
-            : "Clear Date of Birth"
-        )
+        fields.push({
+          key: "Date of Birth",
+          value: args.date_of_birth ? String(args.date_of_birth) : "Cleared",
+        })
       }
       if ("default_currency" in args) {
-        parts.push(
-          args.default_currency
-            ? `Default Currency: ${String(args.default_currency).toUpperCase()}`
-            : "Clear Default Currency"
-        )
+        fields.push({
+          key: "Default Currency",
+          value: args.default_currency ? String(args.default_currency).toUpperCase() : "Cleared",
+        })
       }
       return {
         toolCallId: toolCall.id,
         toolName,
         label: "Update Settings",
-        summary: parts.length > 0 ? parts.join(" · ") : "Update local profile settings",
+        tone: "update",
+        summary:
+          fields.length > 0
+            ? fields.map((f) => `${f.key}: ${f.value}`).join(" · ")
+            : "Update local profile settings",
+        meta: { fields },
       }
     }
 
@@ -601,6 +769,7 @@ export function describeProposedWriteTool(
         toolCallId: toolCall.id,
         toolName,
         label: "Modify data",
+        tone: "update",
         summary: "Apply requested change to your records",
         detail: reason,
       }
@@ -927,6 +1096,119 @@ export async function executeToolCall(
             sql,
             snapshotId: res.snapshotId,
             affectedTables: res.affectedTables,
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "manage_memory": {
+        engine.assertWritable()
+        const action = String(args.action ?? "add")
+        const current = loadSettings()
+        const memories = [...current.aiMemories]
+        const nowIso = referenceDate.toISOString()
+
+        if (action === "delete") {
+          const id = String(args.memory_id ?? "").trim()
+          const idx = memories.findIndex((m) => m.id === id)
+          if (idx === -1) {
+            throw new Error(`Memory "${id}" was not found.`)
+          }
+          const [removed] = memories.splice(idx, 1)
+          updateSettings({ aiMemories: memories })
+          if (engine.isCloudEnabled()) {
+            await engine.syncMetaToCloud()
+          }
+          return {
+            toolResultJson: JSON.stringify({
+              ok: true,
+              action: "delete",
+              removed_memory: removed,
+              total_memories: memories.length,
+            }),
+            receipt: {
+              id: makeReceiptId(),
+              toolName,
+              status: "success",
+              mutatedDb: false,
+              summary: `Removed memory: ${removed.content}`,
+              reason: typeof args.reason === "string" ? args.reason : undefined,
+              rawArgs: args,
+            },
+          }
+        }
+
+        const content = String(args.content ?? "").trim()
+        if (!content) {
+          throw new Error("Memory content cannot be empty.")
+        }
+        const category =
+          typeof args.category === "string" && args.category.trim()
+            ? args.category.trim().slice(0, 32)
+            : null
+
+        if (action === "update") {
+          const id = String(args.memory_id ?? "").trim()
+          const idx = memories.findIndex((m) => m.id === id)
+          if (idx === -1) {
+            throw new Error(`Memory "${id}" was not found.`)
+          }
+          const updatedItem = {
+            ...memories[idx],
+            content: content.slice(0, 400),
+            category: category ?? memories[idx].category ?? null,
+            updatedAt: nowIso,
+          }
+          memories[idx] = updatedItem
+          updateSettings({ aiMemories: memories })
+          if (engine.isCloudEnabled()) {
+            await engine.syncMetaToCloud()
+          }
+          return {
+            toolResultJson: JSON.stringify({
+              ok: true,
+              action: "update",
+              memory: updatedItem,
+              total_memories: memories.length,
+            }),
+            receipt: {
+              id: makeReceiptId(),
+              toolName,
+              status: "success",
+              mutatedDb: false,
+              summary: `Updated memory: ${updatedItem.content}`,
+              reason: typeof args.reason === "string" ? args.reason : undefined,
+              rawArgs: args,
+            },
+          }
+        }
+
+        // action === "add"
+        const newItem = {
+          id: `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          content: content.slice(0, 400),
+          category,
+          updatedAt: nowIso,
+        }
+        const nextMemories = [newItem, ...memories]
+        updateSettings({ aiMemories: nextMemories })
+        if (engine.isCloudEnabled()) {
+          await engine.syncMetaToCloud()
+        }
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            action: "add",
+            memory: newItem,
+            total_memories: nextMemories.length,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary: `Memorized: ${newItem.content}`,
+            reason: typeof args.reason === "string" ? args.reason : undefined,
             rawArgs: args,
           },
         }
