@@ -674,11 +674,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
       onChannelMessagesChange(channel.id, [...updatedCurrentMessages, assistantMsg])
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError"
+      const rawErrMsg = err instanceof Error ? err.message : ""
+      const isNetworkFailure =
+        /failed to fetch|load failed|networkerror|network request failed|fetch failed/i.test(
+          rawErrMsg
+        )
       const errText = isAbort
         ? "Stopped."
-        : err instanceof Error
-          ? err.message
-          : "Unexpected error reaching DeepSeek."
+        : isNetworkFailure
+          ? "Could not reach DeepSeek. Check your internet connection and try again."
+          : rawErrMsg || "Could not reach DeepSeek right now. Please try again."
 
       const errorMsg: ChatMessage = {
         id: `msg_${Date.now().toString(36)}_${channel.id}_err`,

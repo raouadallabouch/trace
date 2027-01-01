@@ -327,24 +327,28 @@ export function buildApiHistory(
 }
 
 function classifyApiError(status: number, bodyText: string): string {
+  if (status === 401) {
+    return "Invalid DeepSeek API key. Check your key in Settings."
+  }
+  if (status === 402) {
+    return "Your DeepSeek account is out of credits. Top up your DeepSeek balance and try again."
+  }
+  if (status === 429) {
+    return "Too many requests right now. Wait a few seconds and try again."
+  }
+  if (status >= 500) {
+    return "DeepSeek is temporarily unavailable. Please try again in a moment."
+  }
   let detail = ""
   try {
     const parsed = JSON.parse(bodyText) as { error?: { message?: string } }
     detail = parsed.error?.message ?? ""
   } catch {
-    detail = bodyText.slice(0, 200)
+    detail = ""
   }
-
-  if (status === 401) {
-    return `Authentication failed (401). Check your DeepSeek API key in Settings. ${detail}`.trim()
-  }
-  if (status === 402) {
-    return `Insufficient DeepSeek account balance (402). Please top up your DeepSeek API credits. ${detail}`.trim()
-  }
-  if (status === 429) {
-    return `DeepSeek rate limit reached (429). Please wait a moment and try again. ${detail}`.trim()
-  }
-  return `DeepSeek API error (${status}): ${detail || "Request failed"}`
+  return detail && detail.length <= 160
+    ? `Could not complete the request: ${detail}`
+    : "Could not reach DeepSeek right now. Please try again."
 }
 
 export async function runAccountantTurn(params: {
@@ -578,8 +582,15 @@ export async function runAccountantTurn(params: {
         now,
         channelConfig.allowedTools
       )
-      allReceipts.push(receipt)
-      callbacks.onToolReceipt?.(receipt)
+      // Hide failed read-only internal retries (query_sql / calculate / schema lookups) from
+      // the user's Actions panel while still returning the exact error to the model so it
+      // self-corrects cleanly without alarming non-technical users.
+      const isInternalReadError =
+        receipt.status === "error" && !isMutatingToolName(tc.function.name)
+      if (!isInternalReadError) {
+        allReceipts.push(receipt)
+        callbacks.onToolReceipt?.(receipt)
+      }
 
       const toolMsg: DeepSeekApiMessage = {
         role: "tool",

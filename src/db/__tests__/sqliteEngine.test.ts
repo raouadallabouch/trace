@@ -271,4 +271,43 @@ describe("TraceSqliteEngine (sql.js + snapshots + guardrails)", () => {
       db.close()
     }
   })
+
+  it("normalizes common read-only SQL dialects (ILIKE, NOW(), ::text) and allows write words inside string literals while still blocking writes", async () => {
+    const { account } = await engine.createAccount({
+      name: "Cash in Hand",
+      account_type: "cash",
+      currency: "MAD",
+      initial_balance: 200,
+      reason: "Initial cash before update; drop test.",
+    })
+    await engine.recordTransaction({
+      account_id: account.id,
+      type: "expense",
+      amount: 10,
+      merchant_or_party: "1337 Vending Machine",
+      reason: "Predator energy drink purchase.",
+    })
+
+    // Postgres ILIKE + ::text cast + NOW() all normalize cleanly in SQLite
+    const ilikeRes = engine.queryReadOnly(
+      `SELECT merchant_or_party::text AS m, NOW() AS ts FROM transactions WHERE reason ILIKE '%predator%'`
+    )
+    expect(ilikeRes.rowCount).toBe(1)
+    expect(ilikeRes.rows[0].m).toBe("1337 Vending Machine")
+
+    // String literals containing write keywords or semicolons + scalar REPLACE() are permitted
+    const literalRes = engine.queryReadOnly(
+      `SELECT REPLACE(reason, 'update', 'ok') AS r FROM transactions WHERE reason LIKE '%update; drop%'`
+    )
+    expect(literalRes.rowCount).toBe(1)
+
+    // Real write statements and multi-statement injections remain strictly blocked
+    expect(() => engine.queryReadOnly("DELETE FROM transactions")).toThrow(/read-only/i)
+    expect(() => engine.queryReadOnly("SELECT * FROM accounts; DROP TABLE accounts")).toThrow(
+      /read-only/i
+    )
+    expect(() =>
+      engine.queryReadOnly("REPLACE INTO accounts (id, name, account_type, currency) VALUES ('x','x','cash','MAD')")
+    ).toThrow(/read-only/i)
+  })
 })

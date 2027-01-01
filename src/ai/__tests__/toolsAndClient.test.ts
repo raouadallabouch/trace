@@ -827,4 +827,84 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(cleared.receipt.status).toBe("success")
     expect(loadSettings().customInstructions).toBe("")
   })
+
+  it("silently lets the model self-correct internal read-only lookup/calc errors without showing red error cards to non-technical users", async () => {
+    let round = 0
+    const retryFetch: typeof fetch = async () => {
+      round++
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_bad_read",
+                      type: "function",
+                      function: {
+                        name: "query_sql",
+                        arguments: JSON.stringify({
+                          sql: "SELECT nonexistent_col FROM transactions",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      if (round === 2) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_good_read",
+                      type: "function",
+                      function: {
+                        name: "query_sql",
+                        arguments: JSON.stringify({
+                          sql: "SELECT * FROM transactions LIMIT 5",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: "How much did it cost?" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
+    const turn = await runAccountantTurn({
+      userInput: "I bought a drink",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-retry" },
+      engine,
+      fetchImpl: retryFetch,
+    })
+
+    expect(turn.content).toBe("How much did it cost?")
+    // Only the successful check shows up — zero alarming red error cards for internal read retries
+    expect(turn.toolReceipts).toHaveLength(1)
+    expect(turn.toolReceipts[0].status).toBe("success")
+  })
 })

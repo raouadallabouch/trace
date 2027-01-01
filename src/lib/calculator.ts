@@ -259,13 +259,28 @@ export const estimateDobFromAge = estimateBirthYearFromAge
 
 export interface CalculateToolInput {
   expression?: string
-  operation?: "evaluate" | "diff" | "sum" | "average" | "percent" | "age_to_birth_year" | "age_to_dob"
-  values?: number[]
-  recorded_balance?: number
-  reported_balance?: number
-  part?: number
-  whole?: number
-  age?: number
+  operation?:
+    | "evaluate"
+    | "diff"
+    | "sum"
+    | "average"
+    | "percent"
+    | "age_to_birth_year"
+    | "age_to_dob"
+    | "date_offset"
+  values?: Array<number | string>
+  recorded_balance?: number | string
+  reported_balance?: number | string
+  part?: number | string
+  whole?: number | string
+  age?: number | string
+  base_datetime?: string
+  delta_minutes?: number | string
+  delta_hours?: number | string
+  delta_days?: number | string
+  delta_months?: number | string
+  delta_years?: number | string
+  precision?: "minute" | "date" | "month" | "year"
   decimals?: number
 }
 
@@ -276,6 +291,211 @@ export interface CalculateToolResult {
   details: Record<string, unknown>
 }
 
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string") {
+    const cleaned = value.replace(/,/g, "").trim()
+    if (!cleaned) return null
+    const parsed = Number(cleaned)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0")
+}
+
+function formatLocalDateWithPrecision(
+  d: Date,
+  precision: "minute" | "date" | "month" | "year"
+): string {
+  const yyyy = String(d.getFullYear())
+  const mm = pad2(d.getMonth() + 1)
+  const dd = pad2(d.getDate())
+  const hh = pad2(d.getHours())
+  const min = pad2(d.getMinutes())
+  if (precision === "year") return yyyy
+  if (precision === "month") return `${yyyy}-${mm}`
+  if (precision === "date") return `${yyyy}-${mm}-${dd}`
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`
+}
+
+function parseBaseDateTime(raw: string | undefined, referenceDate: Date): Date {
+  if (!raw || !raw.trim()) return new Date(referenceDate.getTime())
+  const s = raw.trim()
+
+  const dtMatch = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(s)
+  if (dtMatch) {
+    return new Date(
+      Number(dtMatch[1]),
+      Number(dtMatch[2]) - 1,
+      Number(dtMatch[3]),
+      Number(dtMatch[4]),
+      Number(dtMatch[5]),
+      Number(dtMatch[6] ?? 0)
+    )
+  }
+
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
+  if (dateMatch) {
+    return new Date(Number(dateMatch[1]), Number(dateMatch[2]) - 1, Number(dateMatch[3]), 0, 0, 0)
+  }
+
+  const ymMatch = /^(\d{4})-(\d{2})$/.exec(s)
+  if (ymMatch) {
+    return new Date(Number(ymMatch[1]), Number(ymMatch[2]) - 1, 1, 0, 0, 0)
+  }
+
+  const timeOnlyMatch = /^(\d{1,2}):(\d{2})$/.exec(s)
+  if (timeOnlyMatch) {
+    return new Date(
+      referenceDate.getFullYear(),
+      referenceDate.getMonth(),
+      referenceDate.getDate(),
+      Number(timeOnlyMatch[1]),
+      Number(timeOnlyMatch[2]),
+      0
+    )
+  }
+
+  const parsed = new Date(s)
+  if (!Number.isNaN(parsed.getTime())) return parsed
+  throw new Error(`Invalid base_datetime: "${raw}"`)
+}
+
+export function computeDateOffset(
+  params: {
+    base_datetime?: string
+    delta_minutes?: number
+    delta_hours?: number
+    delta_days?: number
+    delta_months?: number
+    delta_years?: number
+    precision?: "minute" | "date" | "month" | "year"
+  },
+  referenceDate: Date = new Date()
+): CalculateToolResult {
+  const base = parseBaseDateTime(params.base_datetime, referenceDate)
+  const dYears = params.delta_years ?? 0
+  const dMonths = params.delta_months ?? 0
+  const dDays = params.delta_days ?? 0
+  const dHours = params.delta_hours ?? 0
+  const dMinutes = params.delta_minutes ?? 0
+
+  const result = new Date(base.getTime())
+  if (dYears) result.setFullYear(result.getFullYear() + Math.trunc(dYears))
+  if (dMonths) result.setMonth(result.getMonth() + Math.trunc(dMonths))
+  if (dDays) result.setDate(result.getDate() + Math.trunc(dDays))
+  if (dHours || dMinutes) {
+    result.setTime(result.getTime() + Math.round((dHours * 60 + dMinutes) * 60 * 1000))
+  }
+
+  const hasTimeInput =
+    Boolean(dMinutes || dHours) ||
+    Boolean(params.base_datetime && /[T ]\d{1,2}:\d{2}|^\d{1,2}:\d{2}$/.test(params.base_datetime.trim()))
+  const precision: "minute" | "date" | "month" | "year" =
+    params.precision ??
+    (hasTimeInput ? "minute" : dDays ? "date" : dMonths ? "month" : dYears ? "year" : "minute")
+
+  const formatted = formatLocalDateWithPrecision(result, precision)
+  return {
+    operation: "date_offset",
+    exactString: formatted,
+    rounded: 0,
+    details: {
+      iso: formatted,
+      precision,
+      delta_minutes: dMinutes,
+      delta_hours: dHours,
+      delta_days: dDays,
+      delta_months: dMonths,
+      delta_years: dYears,
+    },
+  }
+}
+
+/**
+ * Fallback parser so if an AI accidentally sends a date/time offset string
+ * like "2027-01-01T17:51 - 30 minutes" or "17:51 - 30" to evaluate, it
+ * resolves cleanly instead of throwing an unsupported-character error.
+ */
+function tryEvaluateDateOffsetExpression(
+  expr: string,
+  referenceDate: Date
+): CalculateToolResult | null {
+  const s = expr.replace(/[−–]/g, "-").trim()
+  const match =
+    /^(\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}:\d{2})\s*([+-])\s*(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|m|h(?:ou)?rs?|h|days?|d|weeks?|w|months?|mo|years?|y)?$/i.exec(
+      s
+    )
+  if (!match) return null
+
+  const baseStr = match[1]
+  const sign = match[2] === "-" ? -1 : 1
+  const amount = Number(match[3]) * sign
+  const rawUnit = (match[4] ?? "").toLowerCase()
+  const baseHasClock = baseStr.includes(":")
+
+  if (!rawUnit) {
+    return computeDateOffset(
+      baseHasClock
+        ? { base_datetime: baseStr, delta_minutes: amount, precision: "minute" }
+        : { base_datetime: baseStr, delta_days: amount, precision: "date" },
+      referenceDate
+    )
+  }
+  if (rawUnit === "m" || rawUnit.startsWith("min")) {
+    return computeDateOffset({ base_datetime: baseStr, delta_minutes: amount, precision: "minute" }, referenceDate)
+  }
+  if (rawUnit === "h" || rawUnit.startsWith("h")) {
+    return computeDateOffset({ base_datetime: baseStr, delta_hours: amount, precision: "minute" }, referenceDate)
+  }
+  if (rawUnit === "d" || rawUnit.startsWith("day")) {
+    return computeDateOffset(
+      { base_datetime: baseStr, delta_days: amount, precision: baseHasClock ? "minute" : "date" },
+      referenceDate
+    )
+  }
+  if (rawUnit === "w" || rawUnit.startsWith("week")) {
+    return computeDateOffset(
+      { base_datetime: baseStr, delta_days: amount * 7, precision: baseHasClock ? "minute" : "date" },
+      referenceDate
+    )
+  }
+  if (rawUnit === "mo" || rawUnit.startsWith("month")) {
+    return computeDateOffset(
+      { base_datetime: baseStr, delta_months: amount, precision: baseHasClock ? "minute" : "date" },
+      referenceDate
+    )
+  }
+  if (rawUnit === "y" || rawUnit.startsWith("year")) {
+    return computeDateOffset(
+      { base_datetime: baseStr, delta_years: amount, precision: baseHasClock ? "minute" : "date" },
+      referenceDate
+    )
+  }
+  return null
+}
+
+function normalizeAiArithmeticExpression(expr: string): string {
+  let s = expr
+    .replace(/[×✕]/g, "*")
+    .replace(/[÷]/g, "/")
+    .replace(/[−–—]/g, "-")
+    .trim()
+  // Normalize "15% of 200" -> "(15 / 100) * (200)"
+  s = s.replace(/(\d+(?:\.\d+)?)\s*%\s*of\s*(-?\d+(?:,\d{3})*(?:\.\d+)?)/gi, "(($1 / 100) * ($2))")
+  // Normalize "200 + 10%" / "200 - 15%"
+  s = s.replace(
+    /(\d+(?:,\d{3})*(?:\.\d+)?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%(?!\s*\d)/g,
+    "($1 $2 ($1 * $3 / 100))"
+  )
+  // Normalize standalone trailing "%" like "200 * 15%"
+  s = s.replace(/(\d+(?:\.\d+)?)\s*%(?!\s*\d)/g, "($1 / 100)")
+  return s
+}
+
 export function runCalculation(
   input: CalculateToolInput,
   referenceDate: Date = new Date()
@@ -284,12 +504,41 @@ export function runCalculation(
     ? Math.floor(input.decimals)
     : 2
 
-  const op = input.operation ?? (input.expression ? "evaluate" : "diff")
+  const op =
+    input.operation ??
+    (input.delta_minutes !== undefined ||
+    input.delta_hours !== undefined ||
+    input.delta_days !== undefined ||
+    input.delta_months !== undefined ||
+    input.delta_years !== undefined
+      ? "date_offset"
+      : input.expression
+        ? "evaluate"
+        : "diff")
 
   switch (op) {
+    case "date_offset": {
+      return computeDateOffset(
+        {
+          base_datetime: input.base_datetime,
+          delta_minutes: toFiniteNumber(input.delta_minutes) ?? 0,
+          delta_hours: toFiniteNumber(input.delta_hours) ?? 0,
+          delta_days: toFiniteNumber(input.delta_days) ?? 0,
+          delta_months: toFiniteNumber(input.delta_months) ?? 0,
+          delta_years: toFiniteNumber(input.delta_years) ?? 0,
+          precision: input.precision,
+        },
+        referenceDate
+      )
+    }
+
     case "evaluate": {
       if (!input.expression) throw new Error("Missing expression for evaluate operation")
-      const val = evaluateExpression(input.expression)
+      const dateFallback = tryEvaluateDateOffsetExpression(input.expression, referenceDate)
+      if (dateFallback) return dateFallback
+
+      const normalizedExpr = normalizeAiArithmeticExpression(input.expression)
+      const val = evaluateExpression(normalizedExpr)
       return {
         operation: "evaluate",
         exactString: val.toFixed(),
@@ -299,18 +548,20 @@ export function runCalculation(
     }
 
     case "diff": {
-      if (typeof input.recorded_balance !== "number" || typeof input.reported_balance !== "number") {
+      const rec = toFiniteNumber(input.recorded_balance)
+      const rep = toFiniteNumber(input.reported_balance)
+      if (rec === null || rep === null) {
         throw new Error("diff requires numeric recorded_balance and reported_balance")
       }
-      const diff = new Decimal(input.reported_balance).minus(new Decimal(input.recorded_balance))
+      const diff = new Decimal(rep).minus(new Decimal(rec))
       const direction = diff.gt(0) ? "increase" : diff.lt(0) ? "decrease" : "no_change"
       return {
         operation: "diff",
         exactString: diff.toFixed(),
         rounded: diff.toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP).toNumber(),
         details: {
-          recorded_balance: input.recorded_balance,
-          reported_balance: input.reported_balance,
+          recorded_balance: rec,
+          reported_balance: rep,
           absolute_difference: diff.abs().toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP).toNumber(),
           direction,
         },
@@ -318,8 +569,10 @@ export function runCalculation(
     }
 
     case "sum": {
-      const vals = input.values ?? []
-      if (!Array.isArray(vals) || vals.length === 0) {
+      const vals = (input.values ?? [])
+        .map((v) => toFiniteNumber(v))
+        .filter((v): v is number => v !== null)
+      if (vals.length === 0) {
         throw new Error("sum requires a non-empty values array")
       }
       const total = vals.reduce((acc, v) => acc.plus(new Decimal(v)), new Decimal(0))
@@ -332,8 +585,10 @@ export function runCalculation(
     }
 
     case "average": {
-      const vals = input.values ?? []
-      if (!Array.isArray(vals) || vals.length === 0) {
+      const vals = (input.values ?? [])
+        .map((v) => toFiniteNumber(v))
+        .filter((v): v is number => v !== null)
+      if (vals.length === 0) {
         throw new Error("average requires a non-empty values array")
       }
       const total = vals.reduce((acc, v) => acc.plus(new Decimal(v)), new Decimal(0))
@@ -347,31 +602,34 @@ export function runCalculation(
     }
 
     case "percent": {
-      if (typeof input.part !== "number" || typeof input.whole !== "number") {
+      const part = toFiniteNumber(input.part)
+      const whole = toFiniteNumber(input.whole)
+      if (part === null || whole === null) {
         throw new Error("percent requires numeric part and whole")
       }
-      if (input.whole === 0) throw new Error("Cannot compute percentage when whole is 0")
-      const pct = new Decimal(input.part).div(new Decimal(input.whole)).times(100)
+      if (whole === 0) throw new Error("Cannot compute percentage when whole is 0")
+      const pct = new Decimal(part).div(new Decimal(whole)).times(100)
       return {
         operation: "percent",
         exactString: pct.toFixed(),
         rounded: pct.toDecimalPlaces(decimals, Decimal.ROUND_HALF_UP).toNumber(),
-        details: { part: input.part, whole: input.whole },
+        details: { part, whole },
       }
     }
 
     case "age_to_birth_year":
     case "age_to_dob": {
-      if (typeof input.age !== "number") {
+      const age = toFiniteNumber(input.age)
+      if (age === null) {
         throw new Error("age_to_birth_year requires numeric age")
       }
-      const birthYear = estimateBirthYearFromAge(input.age, referenceDate)
+      const birthYear = estimateBirthYearFromAge(age, referenceDate)
       return {
         operation: "age_to_birth_year",
         exactString: birthYear,
         rounded: Number(birthYear),
         details: {
-          age: input.age,
+          age,
           birth_year: birthYear,
         },
       }

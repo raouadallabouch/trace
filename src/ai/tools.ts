@@ -65,19 +65,27 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "calculate",
       description:
-        "Exact high-precision decimal calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, or computing a birth year from an age.",
+        "Exact high-precision decimal and date/time offset calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, computing a birth year from an age, or computing relative dates/times.",
       parameters: {
         type: "object",
         properties: {
           operation: {
             type: "string",
-            enum: ["evaluate", "diff", "sum", "average", "percent", "age_to_birth_year"],
+            enum: [
+              "evaluate",
+              "diff",
+              "sum",
+              "average",
+              "percent",
+              "age_to_birth_year",
+              "date_offset",
+            ],
             description:
-              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', or 'age_to_birth_year'.",
+              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', 'age_to_birth_year', or 'date_offset' for relative past/future date or clock time offsets.",
           },
           expression: {
             type: "string",
-            description: "Arithmetic expression string for operation='evaluate'.",
+            description: "Numeric arithmetic expression string for operation='evaluate'.",
           },
           recorded_balance: {
             type: "number",
@@ -103,6 +111,37 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
           age: {
             type: "number",
             description: "User-stated age in years for operation='age_to_birth_year' (returns YYYY only).",
+          },
+          base_datetime: {
+            type: "string",
+            description:
+              "Optional starting local date/time for operation='date_offset' (omit to use current local date/time).",
+          },
+          delta_minutes: {
+            type: "number",
+            description: "Minutes to add (negative for past) in operation='date_offset'.",
+          },
+          delta_hours: {
+            type: "number",
+            description: "Hours to add (negative for past) in operation='date_offset'.",
+          },
+          delta_days: {
+            type: "number",
+            description: "Days to add (negative for past) in operation='date_offset'.",
+          },
+          delta_months: {
+            type: "number",
+            description: "Months to add (negative for past) in operation='date_offset'.",
+          },
+          delta_years: {
+            type: "number",
+            description: "Years to add (negative for past) in operation='date_offset'.",
+          },
+          precision: {
+            type: "string",
+            enum: ["minute", "date", "month", "year"],
+            description:
+              "Output precision for operation='date_offset' matching only what the user specified.",
           },
           decimals: {
             type: "integer",
@@ -130,7 +169,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "query_sql",
       description:
-        "Execute a single read-only SQLite query (SELECT, WITH, PRAGMA, EXPLAIN) to inspect accounts, transactions, custom tables, or compute exact SQL aggregations.",
+        "Execute a single read-only SQLite query (SELECT, WITH, PRAGMA, EXPLAIN) to inspect accounts, transactions, custom tables, or compute exact SQL aggregations. Uses SQLite syntax (use LIKE rather than ILIKE, and SQLite date/datetime functions rather than NOW()).",
       parameters: {
         type: "object",
         properties: {
@@ -890,13 +929,16 @@ export function describeProposedWriteTool(
   }
 }
 
-function sanitizeUserReceiptError(raw: string): string {
+function sanitizeUserReceiptError(raw: string, isMutating: boolean): string {
+  if (/division by zero|modulo by zero/i.test(raw)) {
+    return "Cannot divide by zero."
+  }
   if (
-    /\b(execute_sql_write|accounts\.balance|record_transaction|record_transfer|delete_transaction|manage_debt|manage_memory|update_custom_instructions|update_user_profile|audit_log|sqlite|sql|rowid|constraint failed|syntax error|no such table|no such column|json)\b/i.test(
+    /\b(execute_sql_write|accounts\.balance|record_transaction|record_transfer|delete_transaction|manage_debt|manage_memory|update_custom_instructions|update_user_profile|audit_log|sqlite|sql|rowid|constraint failed|syntax error|no such table|no such column|json|unsupported character|unexpected token|missing closing|arithmetic expression|typeerror|referenceerror|pragma|query_sql|base_datetime|nan|undefined)\b/i.test(
       raw
     )
   ) {
-    return "Could not apply this change."
+    return isMutating ? "Could not save this change." : "Could not complete this check."
   }
   return raw
 }
@@ -1528,7 +1570,7 @@ export async function executeToolCall(
         status: "error",
         mutatedDb: false,
         summary: "Could not complete action",
-        errorMessage: sanitizeUserReceiptError(message),
+        errorMessage: sanitizeUserReceiptError(message, isMutatingToolName(toolName)),
         rawArgs: args,
       },
     }

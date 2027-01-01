@@ -139,4 +139,39 @@ describe("calculator (decimal.js exact math)", () => {
       })
     ).toThrow(/no account matches/i)
   })
+
+  it("handles date/time offsets natively and as fallback inside evaluate, plus Unicode ops and numeric strings", () => {
+    const ref = new Date(2027, 0, 1, 17, 51, 0)
+
+    // Native date_offset ("30 minutes ago")
+    const thirtyAgo = runCalculation({ operation: "date_offset", delta_minutes: -30 }, ref)
+    expect(thirtyAgo.exactString).toBe("2027-01-01T17:21")
+
+    // Fallback when AI passes an ISO timestamp arithmetic string into evaluate
+    const fallback1 = runCalculation(
+      { operation: "evaluate", expression: "2027-01-01T17:51 - 30 minutes" },
+      ref
+    )
+    expect(fallback1.exactString).toBe("2027-01-01T17:21")
+
+    const fallback2 = runCalculation(
+      { operation: "evaluate", expression: "2027-01-01T17:51 - 30" },
+      ref
+    )
+    expect(fallback2.exactString).toBe("2027-01-01T17:21")
+
+    const fallback3 = runCalculation(
+      { operation: "evaluate", expression: "2027-01-01 - 2 days" },
+      ref
+    )
+    expect(fallback3.exactString).toBe("2026-12-30")
+
+    // Unicode operators, % expressions, and string numbers
+    expect(runCalculation({ operation: "evaluate", expression: "250 × 2 − 100" }).rounded).toBe(400)
+    expect(runCalculation({ operation: "evaluate", expression: "200 - 15%" }).rounded).toBe(170)
+    expect(
+      runCalculation({ operation: "diff", recorded_balance: "1,000", reported_balance: "1,250.50" })
+        .rounded
+    ).toBe(250.5)
+  })
 })

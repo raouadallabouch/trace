@@ -151,16 +151,154 @@ function splitTopLevelSql(sql: string): string[] {
   return out
 }
 
+/**
+ * Strips SQL comments and quoted string/identifier contents so read-only safety
+ * checks inspect ONLY real SQL keywords and never false-positive on words like
+ * "update", "create", or semicolons inside search literals.
+ */
+function stripSqlLiteralsAndComments(sql: string): string {
+  let out = ""
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+
+    if (ch === "-" && next === "-") {
+      const nl = sql.indexOf("\n", i)
+      if (nl === -1) break
+      out += " "
+      i = nl + 1
+      continue
+    }
+    if (ch === "/" && next === "*") {
+      const end = sql.indexOf("*/", i + 2)
+      if (end === -1) break
+      out += " "
+      i = end + 2
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch
+      out += " '' "
+      i++
+      while (i < sql.length) {
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+/**
+ * Normalizes common non-SQLite read query idioms (ILIKE, NOW(), Postgres ::casts,
+ * fenced code blocks) strictly OUTSIDE quoted literals so AI read queries don't
+ * stumble on dialect differences.
+ */
+export function normalizeReadOnlySql(rawSql: string): string {
+  let sql = rawSql.trim()
+  // Strip accidental markdown fences
+  if (sql.startsWith("```")) {
+    sql = sql.replace(/^```(?:sql|sqlite)?\s*/i, "").replace(/\s*```$/, "").trim()
+  }
+
+  let out = ""
+  let buf = ""
+  let i = 0
+
+  const flushCodeSegment = () => {
+    if (!buf) return
+    const normalized = buf
+      // Postgres ILIKE -> SQLite LIKE (ASCII case-insensitive by default in SQLite)
+      .replace(/\bILIKE\b/gi, "LIKE")
+      // MySQL / Postgres NOW() -> SQLite local datetime
+      .replace(/\bNOW\s*\(\s*\)/gi, "datetime('now','localtime')")
+      // CURRENT_DATE() / CURRENT_TIMESTAMP() with parens -> bare SQLite keywords
+      .replace(/\bCURRENT_DATE\s*\(\s*\)/gi, "CURRENT_DATE")
+      .replace(/\bCURRENT_TIMESTAMP\s*\(\s*\)/gi, "CURRENT_TIMESTAMP")
+      // Postgres ::type casts -> remove cast suffix
+      .replace(/::\s*(?:text|varchar|int|integer|bigint|numeric|decimal|real|float|double\s+precision|boolean|date|timestamp)\b/gi, "")
+    out += normalized
+    buf = ""
+  }
+
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+
+    if (ch === "-" && next === "-") {
+      flushCodeSegment()
+      const nl = sql.indexOf("\n", i)
+      if (nl === -1) {
+        out += sql.slice(i)
+        break
+      }
+      out += sql.slice(i, nl + 1)
+      i = nl + 1
+      continue
+    }
+    if (ch === "/" && next === "*") {
+      flushCodeSegment()
+      const end = sql.indexOf("*/", i + 2)
+      if (end === -1) {
+        out += sql.slice(i)
+        break
+      }
+      out += sql.slice(i, end + 2)
+      i = end + 2
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      flushCodeSegment()
+      const quote = ch
+      let lit = ch
+      i++
+      while (i < sql.length) {
+        lit += sql[i]
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            lit += sql[i + 1]
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      out += lit
+      continue
+    }
+    buf += ch
+    i++
+  }
+  flushCodeSegment()
+  return out.trim()
+}
+
 function isReadOnlySql(sql: string): boolean {
   const cleaned = stripLeadingComments(sql)
   if (!cleaned) return false
-  const withoutTrailingSemi = cleaned.replace(/;\s*$/, "")
+  const stripped = stripSqlLiteralsAndComments(cleaned).trim()
+  if (!stripped) return false
+  const withoutTrailingSemi = stripped.replace(/;\s*$/, "")
   if (withoutTrailingSemi.includes(";")) {
     return false
   }
   const firstWord = withoutTrailingSemi.split(/\s+/)[0]?.toUpperCase() ?? ""
   if (firstWord === "SELECT" || firstWord === "WITH" || firstWord === "EXPLAIN") {
-    return !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|VACUUM|REINDEX)\b/i.test(
+    // Allow SQLite scalar REPLACE(...) while blocking REPLACE INTO and all write DDL/DML
+    return !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|VACUUM|REINDEX)\b|\bREPLACE\s+INTO\b/i.test(
       withoutTrailingSemi
     )
   }
@@ -1357,12 +1495,13 @@ export class TraceSqliteEngine {
     params: Array<string | number | null> = [],
     maxRows = MAX_QUERY_ROWS
   ): SqlQueryResult {
-    if (!isReadOnlySql(sql)) {
+    const normalized = normalizeReadOnlySql(sql)
+    if (!isReadOnlySql(normalized)) {
       throw new Error(
         "query_sql only permits single read-only SELECT, WITH, PRAGMA, or EXPLAIN queries. Use a write tool for modifications."
       )
     }
-    return this.runQueryInternal(sql, params, maxRows)
+    return this.runQueryInternal(normalized, params, maxRows)
   }
 
   getSchemaInfo(): TableSchemaInfo[] {
