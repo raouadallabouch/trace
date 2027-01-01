@@ -119,9 +119,9 @@ export const WhatsAppTabBar: React.FC<{
   return (
     <nav
       aria-label="Primary navigation"
-      className={`bg-[var(--wa-tabbar)] border-t-[0.5px] border-[var(--wa-bar-border)] safe-pb-tab shrink-0 select-none ${className}`}
+      className={`bg-[var(--wa-tabbar)] md:bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] safe-pb-tab md:pb-0 md:h-[58px] shrink-0 select-none ${className}`}
     >
-      <div className="grid grid-cols-3 h-[48px] pt-1">
+      <div className="grid grid-cols-3 h-[48px] pt-1 md:h-full md:pt-0">
         {tabs.map((tab) => {
           const Icon = tab.icon
           const active = activeView === tab.id

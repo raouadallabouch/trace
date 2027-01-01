@@ -974,7 +974,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     return (
                       <div
                         key={tx.id}
-                        className={`px-4 py-3 flex items-start justify-between gap-3 ${
+                        className={`wa-virtual-row px-4 py-3 flex items-start justify-between gap-3 ${
                           idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
                         }`}
                       >

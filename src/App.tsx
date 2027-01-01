@@ -159,7 +159,8 @@ export default function App() {
   const tabGestureRef = useRef<TabGesturePair | null>(null)
   const [tabBarPreview, setTabBarPreview] = useState<WorkspaceView | null>(null)
 
-  // Direct DOM refs updated at native 120Hz via translate3d
+  // Direct DOM refs updated at native GPU frame rate via translate3d & Web Animations API
+  const mainPaneRef = useRef<HTMLDivElement | null>(null)
   const chatPaneRefs = useRef<Record<ChatChannelId, HTMLDivElement | null>>({
     accountant: null,
     calculator: null,
@@ -173,8 +174,12 @@ export default function App() {
   })
   const mobileScrimRef = useRef<HTMLDivElement | null>(null)
 
-  const chatSettleCleanupRef = useRef<(() => void) | null>(null)
-  const tabSettleCleanupRef = useRef<(() => void) | null>(null)
+  const chatAnimationsRef = useRef<Animation[]>([])
+  const tabAnimationsRef = useRef<Animation[]>([])
+  const chatDragRafRef = useRef<number>(0)
+  const tabDragRafRef = useRef<number>(0)
+  const chatSettleGenRef = useRef(0)
+  const tabSettleGenRef = useRef(0)
   const pendingChatCloseRef = useRef<boolean | null>(null)
   const pendingTabTargetRef = useRef<WorkspaceView | null>(null)
   const savedChatScrollYRef = useRef<number>(0)
@@ -275,56 +280,65 @@ export default function App() {
     }
   }, [])
 
-  const cancelChatSettle = useCallback(() => {
-    if (chatSettleCleanupRef.current) {
-      chatSettleCleanupRef.current()
-      chatSettleCleanupRef.current = null
+  const cancelChatAnimations = useCallback(() => {
+    chatSettleGenRef.current += 1
+    if (chatDragRafRef.current) {
+      cancelAnimationFrame(chatDragRafRef.current)
+      chatDragRafRef.current = 0
     }
+    for (const anim of chatAnimationsRef.current) {
+      try {
+        anim.cancel()
+      } catch {
+        // ignore
+      }
+    }
+    chatAnimationsRef.current = []
   }, [])
 
-  const cancelTabSettle = useCallback(() => {
-    if (tabSettleCleanupRef.current) {
-      tabSettleCleanupRef.current()
-      tabSettleCleanupRef.current = null
+  const cancelTabAnimations = useCallback(() => {
+    tabSettleGenRef.current += 1
+    if (tabDragRafRef.current) {
+      cancelAnimationFrame(tabDragRafRef.current)
+      tabDragRafRef.current = 0
     }
+    for (const anim of tabAnimationsRef.current) {
+      try {
+        anim.cancel()
+      } catch {
+        // ignore
+      }
+    }
+    tabAnimationsRef.current = []
   }, [])
 
-  const applyChatFrame = useCallback((x: number, animateMs: number) => {
+  const applyChatDragFrame = useCallback((x: number) => {
     const vw = getViewportWidth()
     const progress = Math.min(1, Math.max(0, x / vw))
-    const trans = animateMs > 0 ? `transform ${animateMs}ms ${IOS_SPRING_CURVE}` : "none"
-    const opTrans = animateMs > 0 ? `opacity ${animateMs}ms ${IOS_SPRING_CURVE}` : "none"
 
     const paneEl = chatPaneRefs.current[activeChannelRef.current]
     if (paneEl) {
-      paneEl.style.transition = trans
       paneEl.style.transform = `translate3d(${x}px, 0, 0)`
     }
     const listEl = tabPaneRefs.current.chat
     if (listEl) {
-      listEl.style.transition = trans
       listEl.style.transform = `translate3d(${-24 * (1 - progress)}%, 0, 0)`
     }
     if (mobileScrimRef.current) {
-      mobileScrimRef.current.style.transition = opTrans
       mobileScrimRef.current.style.opacity = String(0.18 * (1 - progress))
     }
   }, [])
 
-  const applyTabFrame = useCallback(
-    (from: WorkspaceView, to: WorkspaceView | null, dir: 1 | -1, x: number, animateMs: number) => {
+  const applyTabDragFrame = useCallback(
+    (from: WorkspaceView, to: WorkspaceView | null, dir: 1 | -1, x: number) => {
       const vw = getViewportWidth()
-      const trans = animateMs > 0 ? `transform ${animateMs}ms ${TAB_SPRING_CURVE}` : "none"
-
       const fromEl = tabPaneRefs.current[from]
       if (fromEl) {
-        fromEl.style.transition = trans
         fromEl.style.transform = `translate3d(${x}px, 0, 0)`
       }
       if (to && to !== from) {
         const toEl = tabPaneRefs.current[to]
         if (toEl) {
-          toEl.style.transition = trans
           toEl.style.transform = `translate3d(${x + dir * vw}px, 0, 0)`
         }
       }
@@ -332,98 +346,208 @@ export default function App() {
     []
   )
 
-  const scheduleTransitionSettle = useCallback(
-    (
-      el: HTMLElement | null,
-      fallbackMs: number,
-      onFinish: () => void,
-      cleanupSlot: React.MutableRefObject<(() => void) | null>
-    ) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        cleanup()
-        cleanupSlot.current = null
+  const animateChatMotion = useCallback(
+    (fromX: number, toX: number, durationMs: number, onFinish: () => void) => {
+      cancelChatAnimations()
+      const gen = chatSettleGenRef.current
+      const vw = getViewportWidth()
+      const fromProgress = Math.min(1, Math.max(0, fromX / vw))
+      const toProgress = Math.min(1, Math.max(0, toX / vw))
+
+      const paneEl = chatPaneRefs.current[activeChannelRef.current]
+      const listEl = tabPaneRefs.current.chat
+      const scrimEl = mobileScrimRef.current
+
+      const opts: KeyframeAnimationOptions = {
+        duration: durationMs,
+        easing: IOS_SPRING_CURVE,
+        fill: "forwards",
+      }
+
+      const anims: Animation[] = []
+      if (paneEl && typeof paneEl.animate === "function") {
+        anims.push(
+          paneEl.animate(
+            [
+              { transform: `translate3d(${fromX}px, 0, 0)` },
+              { transform: `translate3d(${toX}px, 0, 0)` },
+            ],
+            opts
+          )
+        )
+      }
+      if (listEl && typeof listEl.animate === "function") {
+        anims.push(
+          listEl.animate(
+            [
+              { transform: `translate3d(${-24 * (1 - fromProgress)}%, 0, 0)` },
+              { transform: `translate3d(${-24 * (1 - toProgress)}%, 0, 0)` },
+            ],
+            opts
+          )
+        )
+      }
+      if (scrimEl && typeof scrimEl.animate === "function") {
+        anims.push(
+          scrimEl.animate(
+            [
+              { opacity: 0.18 * (1 - fromProgress) },
+              { opacity: 0.18 * (1 - toProgress) },
+            ],
+            opts
+          )
+        )
+      }
+
+      chatAnimationsRef.current = anims
+      if (anims.length === 0) {
         onFinish()
+        return
       }
-      const onEnd = (e: TransitionEvent) => {
-        if (e.target === el && e.propertyName === "transform") {
-          finish()
-        }
-      }
-      const timer = window.setTimeout(finish, fallbackMs)
-      el?.addEventListener("transitionend", onEnd)
-      const cleanup = () => {
-        window.clearTimeout(timer)
-        el?.removeEventListener("transitionend", onEnd)
-      }
-      cleanupSlot.current = cleanup
+
+      void anims[0].finished
+        .then(() => {
+          if (gen !== chatSettleGenRef.current) return
+          onFinish()
+        })
+        .catch(() => {
+          // cancelled by newer gesture
+        })
     },
-    []
+    [cancelChatAnimations]
+  )
+
+  const animateTabMotion = useCallback(
+    (
+      from: WorkspaceView,
+      to: WorkspaceView | null,
+      dir: 1 | -1,
+      fromX: number,
+      toX: number,
+      durationMs: number,
+      onFinish: () => void
+    ) => {
+      cancelTabAnimations()
+      const gen = tabSettleGenRef.current
+      const vw = getViewportWidth()
+
+      const fromEl = tabPaneRefs.current[from]
+      const toEl = to && to !== from ? tabPaneRefs.current[to] : null
+
+      const opts: KeyframeAnimationOptions = {
+        duration: durationMs,
+        easing: TAB_SPRING_CURVE,
+        fill: "forwards",
+      }
+
+      const anims: Animation[] = []
+      if (fromEl && typeof fromEl.animate === "function") {
+        anims.push(
+          fromEl.animate(
+            [
+              { transform: `translate3d(${fromX}px, 0, 0)` },
+              { transform: `translate3d(${toX}px, 0, 0)` },
+            ],
+            opts
+          )
+        )
+      }
+      if (toEl && typeof toEl.animate === "function") {
+        anims.push(
+          toEl.animate(
+            [
+              { transform: `translate3d(${fromX + dir * vw}px, 0, 0)` },
+              { transform: `translate3d(${toX + dir * vw}px, 0, 0)` },
+            ],
+            opts
+          )
+        )
+      }
+
+      tabAnimationsRef.current = anims
+      if (anims.length === 0) {
+        onFinish()
+        return
+      }
+
+      void anims[0].finished
+        .then(() => {
+          if (gen !== tabSettleGenRef.current) return
+          onFinish()
+        })
+        .catch(() => {
+          // cancelled by newer gesture
+        })
+    },
+    [cancelTabAnimations]
   )
 
   /** Synchronously commits any mid-flight tab animation so fast consecutive swipes start cleanly from the real destination */
   const flushPendingTabGesture = useCallback((): WorkspaceView => {
-    cancelTabSettle()
     const pending = pendingTabTargetRef.current
     pendingTabTargetRef.current = null
+    const target = pending ?? activeViewRef.current
+
+    if (pending !== null || tabGestureRef.current !== null) {
+      activeViewRef.current = target
+      if (target === "chat") mobileShowListRef.current = true
+      tabGestureRef.current = null
+      // Commit final DOM visibility FIRST inside flushSync, THEN cancel animations & clear inline styles -> ZERO 1-frame flicker!
+      flushSync(() => {
+        setActiveView(target)
+        if (target === "chat") setMobileShowList(true)
+        setTabGesture(null)
+        setTabBarPreview(null)
+      })
+    }
+
+    cancelTabAnimations()
     clearTabDomStyles()
-
-    if (pending !== null) {
-      activeViewRef.current = pending
-      if (pending === "chat") mobileShowListRef.current = true
-      tabGestureRef.current = null
-      flushSync(() => {
-        setActiveView(pending)
-        if (pending === "chat") setMobileShowList(true)
-        setTabGesture(null)
-        setTabBarPreview(null)
-      })
-      return pending
-    }
-
-    if (tabGestureRef.current !== null) {
-      tabGestureRef.current = null
-      flushSync(() => {
-        setTabGesture(null)
-        setTabBarPreview(null)
-      })
-    }
     return activeViewRef.current
-  }, [cancelTabSettle, clearTabDomStyles])
+  }, [cancelTabAnimations, clearTabDomStyles])
 
   const flushPendingChatGesture = useCallback((): boolean => {
-    cancelChatSettle()
     const pendingClose = pendingChatCloseRef.current
     pendingChatCloseRef.current = null
+
+    if (pendingClose !== null || chatGestureActiveRef.current) {
+      const nextShowList = pendingClose ?? mobileShowListRef.current
+      mobileShowListRef.current = nextShowList
+      chatGestureActiveRef.current = false
+      flushSync(() => {
+        setMobileShowList(nextShowList)
+        setChatGestureActive(false)
+      })
+    }
+
+    cancelChatAnimations()
     clearChatDomStyles()
-
-    if (pendingClose !== null) {
-      mobileShowListRef.current = pendingClose
-      chatGestureActiveRef.current = false
-      flushSync(() => {
-        setMobileShowList(pendingClose)
-        setChatGestureActive(false)
-      })
-      return pendingClose
-    }
-
-    if (chatGestureActiveRef.current) {
-      chatGestureActiveRef.current = false
-      flushSync(() => {
-        setChatGestureActive(false)
-      })
-    }
     return mobileShowListRef.current
-  }, [cancelChatSettle, clearChatDomStyles])
+  }, [cancelChatAnimations, clearChatDomStyles])
 
   useEffect(() => {
     return () => {
-      cancelChatSettle()
-      cancelTabSettle()
+      cancelChatAnimations()
+      cancelTabAnimations()
     }
-  }, [cancelChatSettle, cancelTabSettle])
+  }, [cancelChatAnimations, cancelTabAnimations])
+
+  // Non-passive native touchmove listener: prevents iOS Safari vertical bounce/scroll recognizer
+  // from competing once a horizontal swipe locks, keeping gestures locked smoothly to GPU framerate.
+  useEffect(() => {
+    const el = mainPaneRef.current
+    if (!el) return
+    const onNativeTouchMove = (e: TouchEvent) => {
+      if (
+        chatTouchRef.current?.locked === "horizontal" ||
+        tabTouchRef.current?.locked === "horizontal"
+      ) {
+        if (e.cancelable) e.preventDefault()
+      }
+    }
+    el.addEventListener("touchmove", onNativeTouchMove, { passive: false })
+    return () => el.removeEventListener("touchmove", onNativeTouchMove)
+  }, [ready])
 
   // Sync themeMode (Automatic / Light / Dark) + live OS color-scheme changes with html/body & #metaThemeColor
   useEffect(() => {
@@ -657,7 +781,7 @@ export default function App() {
   }, [])
 
   // =========================================================================
-  // 1. Native 120Hz Chat Push / Pop + Zero-Re-Render Interactive Swipe-Back
+  // 1. Native Core-Animation Chat Push / Pop + Zero-Flicker Swipe-Back
   // =========================================================================
   const handleSelectChannel = useCallback(
     (channelId: ChatChannelId) => {
@@ -675,23 +799,18 @@ export default function App() {
           setActiveView("chat")
           setChatGestureActive(true)
         })
-        applyChatFrame(vw, 0)
-        // Force 1 synchronous style flush so GPU starts exactly at x=vw before transitioning to 0
-        void chatPaneRefs.current[channelId]?.offsetWidth
-        applyChatFrame(0, 260)
 
-        scheduleTransitionSettle(
-          chatPaneRefs.current[channelId],
-          310,
-          () => {
-            pendingChatCloseRef.current = null
-            chatGestureActiveRef.current = false
-            clearChatDomStyles()
-            commitMobileShowList(false)
+        animateChatMotion(vw, 0, 260, () => {
+          pendingChatCloseRef.current = null
+          chatGestureActiveRef.current = false
+          mobileShowListRef.current = false
+          flushSync(() => {
+            setMobileShowList(false)
             setChatGestureActive(false)
-          },
-          chatSettleCleanupRef
-        )
+          })
+          cancelChatAnimations()
+          clearChatDomStyles()
+        })
       } else {
         activeChannelRef.current = channelId
         setActiveChannel(channelId)
@@ -702,8 +821,8 @@ export default function App() {
     [
       flushPendingTabGesture,
       flushPendingChatGesture,
-      applyChatFrame,
-      scheduleTransitionSettle,
+      animateChatMotion,
+      cancelChatAnimations,
       clearChatDomStyles,
       commitActiveView,
       commitMobileShowList,
@@ -728,29 +847,24 @@ export default function App() {
       setChatGestureActive(true)
     })
     freezeChatScrollPosition(activeChannelRef.current, savedY)
-    applyChatFrame(0, 0)
-    const paneEl = chatPaneRefs.current[activeChannelRef.current]
-    void paneEl?.offsetWidth
-    applyChatFrame(vw, 260)
 
-    scheduleTransitionSettle(
-      paneEl,
-      310,
-      () => {
-        pendingChatCloseRef.current = null
-        chatGestureActiveRef.current = false
-        clearChatDomStyles()
-        commitMobileShowList(true)
+    animateChatMotion(0, vw, 260, () => {
+      pendingChatCloseRef.current = null
+      chatGestureActiveRef.current = false
+      mobileShowListRef.current = true
+      flushSync(() => {
+        setMobileShowList(true)
         setChatGestureActive(false)
-      },
-      chatSettleCleanupRef
-    )
+      })
+      cancelChatAnimations()
+      clearChatDomStyles()
+    })
   }, [
     flushPendingTabGesture,
     flushPendingChatGesture,
     freezeChatScrollPosition,
-    applyChatFrame,
-    scheduleTransitionSettle,
+    animateChatMotion,
+    cancelChatAnimations,
     clearChatDomStyles,
     commitMobileShowList,
   ])
@@ -785,7 +899,7 @@ export default function App() {
     if (st.locked === "none") {
       if (dx > 8 && dx > Math.abs(dy) * 1.2) {
         st.locked = "horizontal"
-        cancelChatSettle()
+        cancelChatAnimations()
         if (!chatGestureActiveRef.current) {
           const savedY = typeof window !== "undefined" ? window.scrollY : 0
           savedChatScrollYRef.current = savedY
@@ -811,42 +925,52 @@ export default function App() {
       st.lastT = now
       const clamped = Math.max(0, Math.min(getViewportWidth(), dx))
       st.lastClampedX = clamped
-      // Pure GPU DOM mutation: 0 React re-renders at 120Hz!
-      applyChatFrame(clamped, 0)
+      // Coalesce GPU transform to VSync with 0 React re-renders!
+      if (!chatDragRafRef.current) {
+        chatDragRafRef.current = requestAnimationFrame(() => {
+          chatDragRafRef.current = 0
+          const live = chatTouchRef.current
+          if (live && live.locked === "horizontal") {
+            applyChatDragFrame(live.lastClampedX)
+          }
+        })
+      }
     }
   }
 
   const handleChatTouchEnd = () => {
     const st = chatTouchRef.current
     chatTouchRef.current = null
+    if (chatDragRafRef.current) {
+      cancelAnimationFrame(chatDragRafRef.current)
+      chatDragRafRef.current = 0
+    }
     if (!st || st.locked !== "horizontal" || !chatGestureActiveRef.current) return
 
     const vw = getViewportWidth()
     const shouldCollapse = st.lastClampedX > vw * 0.24 || st.vx > 0.3
     pendingChatCloseRef.current = shouldCollapse
-    applyChatFrame(shouldCollapse ? vw : 0, shouldCollapse ? 250 : 220)
 
-    const paneEl = chatPaneRefs.current[activeChannelRef.current]
-    scheduleTransitionSettle(
-      paneEl,
-      300,
-      () => {
-        pendingChatCloseRef.current = null
-        chatGestureActiveRef.current = false
-        clearChatDomStyles()
-        if (shouldCollapse) {
-          commitMobileShowList(true)
-        } else if (savedChatScrollYRef.current > 0) {
-          window.scrollTo(0, savedChatScrollYRef.current)
-        }
+    animateChatMotion(st.lastClampedX, shouldCollapse ? vw : 0, shouldCollapse ? 240 : 210, () => {
+      pendingChatCloseRef.current = null
+      chatGestureActiveRef.current = false
+      if (shouldCollapse) {
+        mobileShowListRef.current = true
+      }
+      flushSync(() => {
+        if (shouldCollapse) setMobileShowList(true)
         setChatGestureActive(false)
-      },
-      chatSettleCleanupRef
-    )
+      })
+      cancelChatAnimations()
+      clearChatDomStyles()
+      if (!shouldCollapse && savedChatScrollYRef.current > 0) {
+        window.scrollTo(0, savedChatScrollYRef.current)
+      }
+    })
   }
 
   // =========================================================================
-  // 2. Native 120Hz Bottom Tab Bar Slide + Zero-Re-Render Fast-Swipe Gesture
+  // 2. Native Core-Animation Bottom Tab Slide + Zero-Flicker Fast-Swipe
   // =========================================================================
   const handleSelectWorkspaceView = useCallback(
     (target: WorkspaceView) => {
@@ -867,25 +991,21 @@ export default function App() {
           setTabGesture(pair)
           setTabBarPreview(target)
         })
-        applyTabFrame(currentTab, target, dir, 0, 0)
-        const fromEl = tabPaneRefs.current[currentTab]
-        void fromEl?.offsetWidth
-        applyTabFrame(currentTab, target, dir, -dir * vw, 225)
 
-        scheduleTransitionSettle(
-          fromEl,
-          270,
-          () => {
-            pendingTabTargetRef.current = null
-            tabGestureRef.current = null
-            clearTabDomStyles()
-            commitActiveView(target)
-            if (target === "chat") commitMobileShowList(true)
+        animateTabMotion(currentTab, target, dir, 0, -dir * vw, 225, () => {
+          pendingTabTargetRef.current = null
+          tabGestureRef.current = null
+          activeViewRef.current = target
+          if (target === "chat") mobileShowListRef.current = true
+          flushSync(() => {
+            setActiveView(target)
+            if (target === "chat") setMobileShowList(true)
             setTabGesture(null)
             setTabBarPreview(null)
-          },
-          tabSettleCleanupRef
-        )
+          })
+          cancelTabAnimations()
+          clearTabDomStyles()
+        })
         return
       }
 
@@ -897,8 +1017,8 @@ export default function App() {
     [
       flushPendingChatGesture,
       flushPendingTabGesture,
-      applyTabFrame,
-      scheduleTransitionSettle,
+      animateTabMotion,
+      cancelTabAnimations,
       clearTabDomStyles,
       commitActiveView,
       commitMobileShowList,
@@ -950,7 +1070,7 @@ export default function App() {
     if (st.locked === "none") {
       if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.2) {
         st.locked = "horizontal"
-        cancelTabSettle()
+        cancelTabAnimations()
       } else if (Math.abs(dy) > 8) {
         st.locked = "vertical"
         return
@@ -975,7 +1095,6 @@ export default function App() {
           ? TAB_ORDER[targetIdx]
           : null
 
-      // Only notify React ONCE when the gesture begins or if the user reverses across 0 to the opposite neighbor
       const currentPair = tabGestureRef.current
       if (
         !currentPair ||
@@ -1003,14 +1122,26 @@ export default function App() {
       const effectiveX = to ? clampedDx : clampedDx * 0.2
       st.lastEffectiveX = effectiveX
 
-      // Pure GPU DOM mutation: 0 React re-renders at 120Hz!
-      applyTabFrame(st.from, to, dir, effectiveX, 0)
+      // Coalesce GPU transform to VSync with 0 React re-renders!
+      if (!tabDragRafRef.current) {
+        tabDragRafRef.current = requestAnimationFrame(() => {
+          tabDragRafRef.current = 0
+          const live = tabTouchRef.current
+          if (live && live.locked === "horizontal") {
+            applyTabDragFrame(live.from, live.activeTo, live.activeDir, live.lastEffectiveX)
+          }
+        })
+      }
     }
   }
 
   const handleTabAreaTouchEnd = () => {
     const st = tabTouchRef.current
     tabTouchRef.current = null
+    if (tabDragRafRef.current) {
+      cancelAnimationFrame(tabDragRafRef.current)
+      tabDragRafRef.current = 0
+    }
     const livePair = tabGestureRef.current
     if (!st || st.locked !== "horizontal" || !livePair) return
 
@@ -1024,41 +1155,35 @@ export default function App() {
         (dir === 1 && st.vx < -0.28) ||
         (dir === -1 && st.vx > 0.28))
 
-    const fromEl = tabPaneRefs.current[st.from]
-
     if (shouldSwitch && target) {
       pendingTabTargetRef.current = target
-      applyTabFrame(st.from, target, dir, -dir * vw, 210)
       setTabBarPreview(target)
-      scheduleTransitionSettle(
-        fromEl,
-        255,
-        () => {
-          pendingTabTargetRef.current = null
-          tabGestureRef.current = null
-          clearTabDomStyles()
-          commitActiveView(target)
-          if (target === "chat") commitMobileShowList(true)
+      animateTabMotion(st.from, target, dir, st.lastEffectiveX, -dir * vw, 205, () => {
+        pendingTabTargetRef.current = null
+        tabGestureRef.current = null
+        activeViewRef.current = target
+        if (target === "chat") mobileShowListRef.current = true
+        flushSync(() => {
+          setActiveView(target)
+          if (target === "chat") setMobileShowList(true)
           setTabGesture(null)
           setTabBarPreview(null)
-        },
-        tabSettleCleanupRef
-      )
+        })
+        cancelTabAnimations()
+        clearTabDomStyles()
+      })
     } else {
       pendingTabTargetRef.current = st.from
-      applyTabFrame(st.from, target, dir, 0, 195)
-      scheduleTransitionSettle(
-        fromEl,
-        240,
-        () => {
-          pendingTabTargetRef.current = null
-          tabGestureRef.current = null
-          clearTabDomStyles()
+      animateTabMotion(st.from, target, dir, st.lastEffectiveX, 0, 190, () => {
+        pendingTabTargetRef.current = null
+        tabGestureRef.current = null
+        flushSync(() => {
           setTabGesture(null)
           setTabBarPreview(null)
-        },
-        tabSettleCleanupRef
-      )
+        })
+        cancelTabAnimations()
+        clearTabDomStyles()
+      })
     }
   }
 
@@ -1163,6 +1288,7 @@ export default function App() {
 
             {/* Main Right Pane (Full-screen on Mobile, Right column on Desktop) */}
             <div
+              ref={mainPaneRef}
               className="flex-1 min-w-0 flex flex-col min-h-0 bg-[var(--wa-chrome)]"
               onTouchStart={handleTabAreaTouchStart}
               onTouchMove={handleTabAreaTouchMove}

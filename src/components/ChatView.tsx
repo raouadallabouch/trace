@@ -1087,8 +1087,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </button>
       )}
 
-      {/* WhatsApp Bottom Composer Bar (solid, full-width on desktop, fixed bottom on mobile) */}
-      <div className="ios-chat-composer fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb shrink-0">
+      {/* WhatsApp Bottom Composer Bar (solid, full-width on desktop, fixed bottom on mobile, exact 58px desktop height matching sidebar tab bar) */}
+      <div className="ios-chat-composer fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb md:py-[10px] md:min-h-[58px] md:flex md:flex-col md:justify-center shrink-0">
         {readOnlyOffline && (
           <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-center gap-2 text-[12px]">
             <Lock className="w-3.5 h-3.5 shrink-0" />
@@ -1097,8 +1097,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         )}
 
         <div className="w-full flex items-end gap-2.5">
-          {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom) */}
-          <div className="flex-1 min-w-0 bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-4 py-[7px] transition-colors">
+          {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom, exact 38px min-height centered with Send circle) */}
+          <div className="flex-1 min-w-0 min-h-[38px] flex items-center bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-4 py-[7px] transition-colors">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -1110,7 +1110,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onKeyDown={handleKeyDown}
               disabled={isStreaming || readOnlyOffline}
               placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
-              className={`w-full bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none leading-[1.3] max-h-[130px] disabled:cursor-not-allowed ${
+              className={`block w-full m-0 p-0 bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none leading-[22px] max-h-[130px] disabled:cursor-not-allowed ${
                 inputHasArabic ? "font-arabic" : "font-sans"
               }`}
             />
