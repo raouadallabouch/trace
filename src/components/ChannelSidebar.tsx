@@ -119,7 +119,7 @@ export const WhatsAppTabBar: React.FC<{
   return (
     <nav
       aria-label="Primary navigation"
-      className={`bg-[#f7f4f8]/95 backdrop-blur-md border-t-[0.5px] border-[#c6c3c7] safe-pb-tab shrink-0 select-none ${className}`}
+      className={`bg-[#f7f4f8] border-t-[0.5px] border-[#c6c3c7] safe-pb-tab shrink-0 select-none ${className}`}
     >
       <div className="grid grid-cols-3 h-[52px]">
         {tabs.map((tab) => {
@@ -309,33 +309,64 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[#e7e4e8] bg-white min-h-0 select-none"
       }
     >
-      {/* WhatsApp iOS Top Bar + Large 'Chats' Title + #F0EDF1 Search */}
-      <div className="bg-white safe-pt shrink-0">
-        <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2 min-h-[38px]">
-          {renderSyncPill()}
+      {/* Mobile Fixed Opaque Top Bar (iOS 26 no-blur rule) */}
+      {isMobileList && (
+        <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+          <div className="w-full px-4 flex items-center justify-between gap-2">
+            {renderSyncPill()}
 
-          {balancesByCurrency.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => onSelectWorkspaceView("database")}
-              className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
-              dir="ltr"
-              title="Open Database ledger"
-            >
-              {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onSelectWorkspaceView("database")}
-              className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
-            >
-              Ledger
-            </button>
-          )}
-        </div>
+            {balancesByCurrency.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onSelectWorkspaceView("database")}
+                className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
+                dir="ltr"
+                title="Open Database ledger"
+              >
+                {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectWorkspaceView("database")}
+                className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+              >
+                Ledger
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
-        <div className="px-4 pb-2">
+      {/* WhatsApp iOS Large 'Chats' Title + #F0EDF1 Search */}
+      <div className={`bg-white shrink-0 ${isMobileList ? "ios-header-offset" : ""}`}>
+        {!isMobileList && (
+          <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2 min-h-[38px]">
+            {renderSyncPill()}
+
+            {balancesByCurrency.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onSelectWorkspaceView("database")}
+                className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
+                dir="ltr"
+                title="Open Database ledger"
+              >
+                {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectWorkspaceView("database")}
+                className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+              >
+                Ledger
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className={`px-4 pb-2 ${isMobileList ? "pt-3" : ""}`}>
           <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
             Chats
           </h1>
@@ -367,7 +398,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       </div>
 
       {/* Fixed-Order Chats List (Accountant ALWAYS stays #1) */}
-      <div className="flex-1 overflow-y-auto border-t border-[#e7e4e8]">
+      <div className={`flex-1 md:overflow-y-auto border-t border-[#e7e4e8] ${isMobileList ? "pb-[76px]" : ""}`}>
         {visibleChannels.length === 0 ? (
           <div className="px-6 py-10 text-center text-[15px] text-[#838189]">
             No chats match "{search}".

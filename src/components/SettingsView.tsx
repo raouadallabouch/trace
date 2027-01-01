@@ -495,11 +495,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   return (
-    <div className="min-h-full w-full bg-[#f4f2fa] safe-pt pb-12">
-      {/* Sub-page iOS Drill-Down Header (matching Figma settings.3) */}
+    <div className="min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12">
+      {/* Mobile-only Fixed Opaque Header on root Settings (iOS 26 no-blur rule) */}
+      {subPage === "root" && (
+        <header className="md:hidden ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+          <div className="w-full px-4 flex items-center justify-between">
+            <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034]">
+              Settings
+            </span>
+          </div>
+        </header>
+      )}
+
+      {/* Sub-page iOS Drill-Down Header (fixed opaque on mobile, solid sticky on desktop) */}
       {subPage !== "root" && (
-        <header className="sticky top-0 z-20 bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8]">
-          <div className="max-w-3xl mx-auto px-2 sm:px-6 h-[50px] grid grid-cols-3 items-center">
+        <header className="ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8]">
+          <div className="w-full max-w-3xl mx-auto px-2 sm:px-6 md:h-[50px] grid grid-cols-3 items-center">
             <button
               type="button"
               onClick={() => setSubPage("root")}
@@ -516,7 +527,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </header>
       )}
 
-      <div className="max-w-3xl mx-auto sm:px-6 py-4 space-y-6">
+      <div className="ios-header-offset max-w-3xl mx-auto sm:px-6 pt-4 md:py-4 space-y-6">
         {/* Global feedback banner */}
         {feedback && (
           <div className="px-4 sm:px-0">
@@ -554,7 +565,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ================================================================= */}
         {subPage === "root" && (
           <>
-            <div className="px-4 sm:px-0 pt-2">
+            <div className="hidden md:block px-4 sm:px-0 pt-2">
               <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
                 Settings
               </h1>

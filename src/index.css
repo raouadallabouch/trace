@@ -44,7 +44,7 @@
 
   html,
   body {
-    background-color: #ffffff;
+    background-color: #f4f2fa;
     color: var(--wa-ink);
     font-family: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -73,6 +73,29 @@
 
 .safe-pt {
   padding-top: env(safe-area-inset-top);
+}
+
+/* iOS PWA Dynamic Island / No-Blur Top Bar Rule (iPhone 15 Pro / iOS 26+) */
+@media (max-width: 767px) {
+  .ios-fixed-header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    z-index: 40;
+    background-color: #f4f2fa;
+    padding-top: max(6px, calc(env(safe-area-inset-top) - 8px));
+    height: calc(48px + max(0px, env(safe-area-inset-top) - 8px));
+    display: flex;
+    align-items: center;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .ios-header-offset {
+    padding-top: calc(48px + max(0px, env(safe-area-inset-top) - 8px));
+  }
 }
 
 /* Warm WhatsApp conversation canvas (#EFEAE2) with ultra-subtle texture */

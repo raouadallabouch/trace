@@ -242,9 +242,18 @@ export default function App() {
   // On mobile, show the WhatsApp bottom tab bar on Chats List, Database, and Settings (hide inside active chat)
   const showMobileTabBar = activeView !== "chat" || mobileShowList
 
+  // Keep meta[name="theme-color"] and html/body background strictly synced to solid #f4f2fa
+  useEffect(() => {
+    const solidBg = "#f4f2fa"
+    document.documentElement.style.backgroundColor = solidBg
+    document.body.style.backgroundColor = solidBg
+    const meta = document.getElementById("metaThemeColor")
+    if (meta) meta.setAttribute("content", solidBg)
+  }, [])
+
   return (
-    <div className="h-[100dvh] w-full bg-[#f4f2fa] text-[#333034] flex flex-col overflow-hidden">
-      <main className="flex-1 flex min-h-0 w-full overflow-hidden">
+    <div className="min-h-[100dvh] md:h-[100dvh] w-full bg-[#f4f2fa] text-[#333034] flex flex-col md:overflow-hidden">
+      <main className="flex-1 flex min-h-0 w-full md:overflow-hidden">
         {bootError ? (
           <div className="flex-1 flex items-center justify-center p-6">
             <div className="max-w-md w-full p-5 rounded-[12px] bg-white border border-[#e7e4e8] space-y-2">
@@ -352,7 +361,7 @@ export default function App() {
 
               {/* Database View */}
               {activeView === "database" && (
-                <div className="flex-1 overflow-y-auto min-h-0 bg-[#f4f2fa]">
+                <div className="flex-1 md:overflow-y-auto min-h-0 bg-[#f4f2fa]">
                   <DatabaseView
                     engine={dbEngine}
                     settings={settings}
@@ -371,7 +380,7 @@ export default function App() {
 
               {/* Settings View */}
               {activeView === "settings" && (
-                <div className="flex-1 overflow-y-auto min-h-0 bg-[#f4f2fa]">
+                <div className="flex-1 md:overflow-y-auto min-h-0 bg-[#f4f2fa]">
                   <SettingsView
                     engine={dbEngine}
                     settings={settings}
@@ -390,7 +399,7 @@ export default function App() {
                   openDebtsCount={openDebtsCount}
                   missingApiKey={missingApiKey}
                   onSelectView={handleSelectWorkspaceView}
-                  className="md:hidden"
+                  className="md:hidden fixed bottom-0 left-0 right-0 z-40"
                 />
               )}
             </div>

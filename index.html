@@ -1,17 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color: #f4f2fa;">
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Trace — Personal Finance AI Accountant</title>
   <meta name="description"
     content="Trace is a local-first, zero-backend personal finance AI accountant PWA powered by on-device SQLite and DeepSeek V4.1 Flash." />
-  <meta name="theme-color" content="#f4f2fa" />
+  <meta name="theme-color" content="#f4f2fa" id="metaThemeColor" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Trace" />
+  <script>
+    (function () {
+      var bg = "#f4f2fa";
+      document.documentElement.style.backgroundColor = bg;
+      var meta = document.getElementById("metaThemeColor");
+      if (meta) meta.setAttribute("content", bg);
+    })();
+  </script>
 
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
@@ -21,7 +29,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 
-<body>
+<body style="background-color: #f4f2fa;">
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

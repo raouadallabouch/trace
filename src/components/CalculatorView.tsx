@@ -230,9 +230,9 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
-      {/* WhatsApp iOS Contact Header (#F4F2FA) */}
-      <header className="bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8] safe-pt shrink-0">
-        <div className="px-2 sm:px-4 h-[54px] flex items-center justify-between gap-2">
+      {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
+      <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8] shrink-0">
+        <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             {onMobileBack && (
               <button
@@ -311,9 +311,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) */}
-      <div className="flex-1 overflow-y-auto wa-wallpaper px-3 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto space-y-2.5">
+      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) — native scroll on mobile */}
+      <div
+        className={`flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 ${
+          keypadOpen ? "pb-[370px] md:pb-4" : "pb-[125px] md:pb-4"
+        }`}
+      >
+        <div className="max-w-3xl mx-auto pt-3 md:pt-4 space-y-2.5">
           <div className="flex justify-center py-0.5">
             <div className="max-w-[360px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
               <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
@@ -407,7 +411,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       </div>
 
       {/* WhatsApp Composer + Account Balance Chips + Native iOS-Style Keypad */}
-      <div className="shrink-0">
+      <div className="fixed bottom-0 left-0 right-0 z-30 md:static shrink-0">
         {/* Top strip: Balance shortcut pills + Rounded Expression Bar (#F4F2FA) */}
         <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 py-2 space-y-2">
           <div className="max-w-3xl mx-auto space-y-2">

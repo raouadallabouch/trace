@@ -485,11 +485,34 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }
 
   return (
-    <div className="min-h-full w-full bg-[#f4f2fa] safe-pt pb-12">
-      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5">
+    <div className="min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12">
+      {/* Mobile-only Fixed Opaque Header (iOS 26 no-blur rule) */}
+      <header className="md:hidden ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+        <div className="w-full px-4 flex items-center justify-between gap-2">
+          <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034]">
+            Database
+          </span>
+          {cloudStatus?.enabled && !readOnlyOffline && onSyncNow ? (
+            <button
+              type="button"
+              onClick={() => void onSyncNow()}
+              className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Sync</span>
+            </button>
+          ) : (
+            <span className="text-[12px] text-[#838189]">
+              {readOnlyOffline ? "Offline" : "Local"}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="ios-header-offset w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:py-4 space-y-5">
         {/* WhatsApp iOS Large Header + Segmented Control */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="hidden md:flex items-center justify-between gap-2">
             <span className="text-[13px] font-medium text-[#838189]">
               {cloudStatus?.enabled
                 ? readOnlyOffline
@@ -512,7 +535,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+            <h1 className="hidden md:block text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
               Database
             </h1>
 

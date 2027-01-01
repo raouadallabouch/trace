@@ -532,9 +532,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
-      {/* WhatsApp iOS Contact Header (#F4F2FA, hairline #E7E4E8) */}
-      <header className="bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8] safe-pt shrink-0">
-        <div className="px-2 sm:px-4 h-[54px] flex items-center justify-between gap-2">
+      {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
+      <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8] shrink-0">
+        <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             {onMobileBack && (
               <button
@@ -615,9 +615,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) */}
-      <div className="flex-1 overflow-y-auto wa-wallpaper px-3 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto space-y-2.5">
+      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) — native scroll on mobile */}
+      <div className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 pb-[88px] md:pb-4">
+        <div className="max-w-3xl mx-auto pt-3 md:pt-4 space-y-2.5">
           {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
           {messages.length === 0 && (
             <div className="flex justify-center">
@@ -808,8 +808,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </div>
 
-      {/* WhatsApp iOS Bottom Composer Bar (#F4F2FA, 0.5px #C6C3C7 border) */}
-      <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 pt-2 safe-pb shrink-0">
+      {/* WhatsApp iOS Bottom Composer Bar (solid #F4F2FA, fixed bottom on mobile) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 pt-2 safe-pb shrink-0">
         {readOnlyOffline && (
           <div className="max-w-3xl mx-auto mb-2 px-3 py-1.5 rounded-[10px] bg-[#fff7bf] text-[#333034] flex items-center gap-2 text-[12px]">
             <Lock className="w-3.5 h-3.5 shrink-0" />
