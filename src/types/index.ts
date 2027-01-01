@@ -158,7 +158,7 @@ export interface SqlQueryResult {
 export interface ToolExecutionReceipt {
   id: string
   toolName: string
-  status: "success" | "error"
+  status: "success" | "declined" | "error"
   mutatedDb: boolean
   summary: string
   reason?: string

@@ -93,6 +93,7 @@ const iosInputClass =
 const HUMAN_AUDIT_LABELS: Record<string, string> = {
   create_account: "New account",
   record_transaction: "Transaction",
+  delete_transaction: "Deleted transaction",
   record_transfer: "Transfer",
   manage_debt: "Debt & Loan",
   update_user_profile: "Profile",

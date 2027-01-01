@@ -33,6 +33,7 @@ export const ACCOUNTANT_TOOL_NAMES = [
   "query_sql",
   "create_account",
   "record_transaction",
+  "delete_transaction",
   "record_transfer",
   "manage_debt",
   "manage_memory",

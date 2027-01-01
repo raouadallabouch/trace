@@ -191,6 +191,29 @@ function hasDirectAccountBalanceMutation(sql: string): boolean {
   return /\bUPDATE\b[\s\S]{0,80}\baccounts\b[\s\S]{0,120}\bSET\b[\s\S]{0,120}\bbalance\s*=/i.test(sql)
 }
 
+function hasDirectTransactionDeletion(sql: string): boolean {
+  return /\bDELETE\s+FROM\s+"?transactions"?\b/i.test(sql)
+}
+
+export function validateWriteSqlGuards(sql: string, allowBalanceUpdate = false): string | null {
+  const trimmed = (sql ?? "").trim()
+  if (!trimmed) return "SQL statement cannot be empty."
+
+  if (hasProtectedAuditMutation(trimmed)) {
+    return "Modifying or dropping the protected audit_log table is prohibited."
+  }
+
+  if (!allowBalanceUpdate && hasDirectAccountBalanceMutation(trimmed)) {
+    return "Direct UPDATE of accounts.balance via execute_sql_write is blocked to keep transactions and balances reconciled. Use record_transaction, record_transfer, or delete_transaction instead."
+  }
+
+  if (!allowBalanceUpdate && hasDirectTransactionDeletion(trimmed)) {
+    return "Deleting transactions directly via execute_sql_write is blocked to keep account balances reconciled. Use delete_transaction instead."
+  }
+
+  return null
+}
+
 function validateReason(reason: string): string {
   const trimmed = (reason ?? "").trim()
   if (trimmed.length < 3) {
@@ -2195,9 +2218,15 @@ export class TraceSqliteEngine {
     throw new Error(`Unsupported debt action: ${String(input.action)}`)
   }
 
+  getTransactionById(txId: string): TransactionRow | null {
+    const res = this.runQueryInternal(`SELECT * FROM transactions WHERE id = ? LIMIT 1`, [txId])
+    return (res.rows[0] as unknown as TransactionRow) ?? null
+  }
+
   async deleteTransaction(
     txId: string,
-    actor: "ai" | "user" = "user"
+    actor: "ai" | "user" = "user",
+    customReason?: string
   ): Promise<{ deleted: TransactionRow; updatedAccount: AccountRow | null; snapshotId: string }> {
     this.assertWritable()
     const db = this.requireDb()
@@ -2208,8 +2237,11 @@ export class TraceSqliteEngine {
     }
     const acc = this.getAccountById(tx.account_id)
     const batchId = makeId("batch")
-    const summary = `Deleted transaction ${tx.id} (${tx.amount.toFixed(2)} ${tx.currency})`
-    const reason = `Deleted transaction "${tx.reason}" (${tx.amount.toFixed(2)} ${tx.currency}) and reconciled account balance.`
+    const summary = `Deleted transaction (${tx.amount.toFixed(2)} ${tx.currency})`
+    const reason =
+      customReason && customReason.trim()
+        ? customReason.trim()
+        : `Deleted transaction "${tx.reason}" (${tx.amount.toFixed(2)} ${tx.currency}) and reconciled account balance.`
     const { snapshotId, preBytes } = await this.capturePreWriteSnapshot(batchId, summary)
     const now = new Date().toISOString()
 
@@ -2276,16 +2308,9 @@ export class TraceSqliteEngine {
     this.assertWritable()
     const db = this.requireDb()
     const sql = (input.sql ?? "").trim()
-    if (!sql) throw new Error("SQL statement cannot be empty.")
-
-    if (hasProtectedAuditMutation(sql)) {
-      throw new Error("Modifying or dropping the protected audit_log table is prohibited.")
-    }
-
-    if (!input.allowBalanceUpdate && hasDirectAccountBalanceMutation(sql)) {
-      throw new Error(
-        "Direct UPDATE of accounts.balance via execute_sql_write is blocked to keep transactions and balances reconciled. Use record_transaction or record_transfer instead."
-      )
+    const guardError = validateWriteSqlGuards(sql, input.allowBalanceUpdate === true)
+    if (guardError) {
+      throw new Error(guardError)
     }
 
     const reason = validateReason(input.reason)

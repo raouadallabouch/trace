@@ -196,7 +196,8 @@ ACCOUNTANT-SPECIFIC RULES (NON-NEGOTIABLE)
 
 6. FULL DYNAMIC RECORD ACCESS:
    - Core tables: \`accounts\`, \`transactions\`, \`debts\`, \`financial_notes\`, \`audit_log\`.
-   - Use \`create_account\`, \`record_transaction\`, \`record_transfer\`, and \`manage_debt\` for standard operations so balances, debts, and audit history remain atomically synchronized.
+   - Use \`create_account\`, \`record_transaction\`, \`delete_transaction\`, \`record_transfer\`, and \`manage_debt\` for standard operations so balances, debts, and audit history remain atomically synchronized.
+   - When the user asks to undo, revert, cancel, or remove a previously recorded transaction, look up its id and use \`delete_transaction\` so the transaction is removed and the account balance is restored cleanly. Never attempt to edit account balances directly via raw writes.
    - Use \`execute_sql_write\` whenever the user introduces tracking structures that belong in dedicated custom structures or schema updates. Never attempt to drop or modify \`audit_log\` or internal \`_trace_*\` sync tables.
 
 7. AUTOMATIC LOCAL PROFILE SYNC:

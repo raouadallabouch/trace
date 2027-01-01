@@ -1,4 +1,4 @@
-import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { validateWriteSqlGuards, type TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getChannelConfig } from "./channels"
 import { buildChannelSystemPrompt } from "./systemPrompt"
 import {
@@ -435,9 +435,31 @@ export async function runAccountantTurn(params: {
       break
     }
 
-    // Gate ALL mutating / destructive tool calls in this round behind explicit user permission + Passkey verification
+    // Pre-validate execute_sql_write calls BEFORE asking the user for permission/biometrics so
+    // blocked internal SQL attempts (such as direct accounts.balance edits) bounce straight back
+    // to the model to self-correct without wasting approval prompts or leaking SQL jargon into UI.
+    const preBlockedErrors = new Map<string, string>()
+    for (const tc of completion.toolCalls) {
+      if (
+        tc.function.name === "execute_sql_write" &&
+        channelConfig.allowedTools.includes("execute_sql_write")
+      ) {
+        try {
+          const parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}
+          const guardErr = validateWriteSqlGuards(String(parsedArgs.sql ?? ""), false)
+          if (guardErr) {
+            preBlockedErrors.set(tc.id, guardErr)
+          }
+        } catch {
+          // Malformed JSON will be handled cleanly during execution
+        }
+      }
+    }
+
+    // Gate ALL valid mutating / destructive tool calls in this round behind explicit user permission
     const mutatingCalls = completion.toolCalls.filter(
       (tc) =>
+        !preBlockedErrors.has(tc.id) &&
         isMutatingToolName(tc.function.name) &&
         channelConfig.allowedTools.includes(tc.function.name)
     )
@@ -453,6 +475,21 @@ export async function runAccountantTurn(params: {
 
     // Execute every requested tool sequentially so dependent SQL statements stay deterministic
     for (const tc of completion.toolCalls) {
+      const preGuardErr = preBlockedErrors.get(tc.id)
+      if (preGuardErr) {
+        const toolMsg: DeepSeekApiMessage = {
+          role: "tool",
+          tool_call_id: tc.id,
+          content: JSON.stringify({
+            ok: false,
+            error: preGuardErr,
+          }),
+        }
+        messages.push(toolMsg)
+        turnMessages.push(toolMsg)
+        continue
+      }
+
       const isGatedWrite =
         isMutatingToolName(tc.function.name) &&
         channelConfig.allowedTools.includes(tc.function.name)
@@ -463,10 +500,9 @@ export async function runAccountantTurn(params: {
         const receipt: ToolExecutionReceipt = {
           id: `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
           toolName: tc.function.name,
-          status: "error",
+          status: "declined",
           mutatedDb: false,
-          summary: "Declined by you",
-          errorMessage: declineReason,
+          summary: "Nothing was changed.",
         }
         allReceipts.push(receipt)
         callbacks.onToolReceipt?.(receipt)

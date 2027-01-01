@@ -99,6 +99,7 @@ function getDayKey(iso: string): string {
 const HUMAN_TOOL_LABELS: Record<string, string> = {
   create_account: "New account",
   record_transaction: "Transaction",
+  delete_transaction: "Deleted transaction",
   record_transfer: "Transfer",
   manage_debt: "Debt & Loan",
   manage_memory: "Memory",
@@ -106,6 +107,7 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
   calculate: "Calculation",
   check_balance_discrepancy: "Balance check",
   get_financial_overview: "Account summary",
+  get_database_schema: "Checked records",
   inspect_schema: "Checked records",
   query_sql: "Checked records",
   execute_sql_write: "Updated records",
@@ -115,6 +117,7 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
 const HUMAN_TOOL_PROGRESS: Record<string, string> = {
   create_account: "Creating account...",
   record_transaction: "Saving transaction...",
+  delete_transaction: "Removing transaction...",
   record_transfer: "Saving transfer...",
   manage_debt: "Updating debt...",
   manage_memory: "Updating memory...",
@@ -122,6 +125,7 @@ const HUMAN_TOOL_PROGRESS: Record<string, string> = {
   calculate: "Calculating...",
   check_balance_discrepancy: "Checking balance...",
   get_financial_overview: "Checking accounts...",
+  get_database_schema: "Checking records...",
   inspect_schema: "Checking records...",
   query_sql: "Checking records...",
   execute_sql_write: "Updating records...",
@@ -142,6 +146,7 @@ const ToolReceiptCard: React.FC<{
   undoingId: string | null
 }> = ({ receipt, onUndo, undoingId }) => {
   const isError = receipt.status === "error"
+  const isDeclined = receipt.status === "declined"
   const isProfile = receipt.toolName === "update_user_profile"
   const isMemory = receipt.toolName === "manage_memory"
 
@@ -150,11 +155,13 @@ const ToolReceiptCard: React.FC<{
       className={`rounded-[8px] border text-[12px] ${
         isError
           ? "border-[var(--wa-red)]/30 bg-[var(--wa-red)]/[0.05]"
-          : isMemory
-            ? "border-[#5856d6]/30 bg-[#5856d6]/10"
-            : isProfile
-              ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
-              : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
+          : isDeclined
+            ? "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
+            : isMemory
+              ? "border-[#5856d6]/30 bg-[#5856d6]/10"
+              : isProfile
+                ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
+                : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
       }`}
     >
       <div className="px-2.5 py-2 flex items-start justify-between gap-2">
@@ -164,35 +171,50 @@ const ToolReceiptCard: React.FC<{
               className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
                 isError
                   ? "bg-[var(--wa-red)] text-white"
-                  : isMemory
-                    ? "bg-[#5856d6] text-white"
-                    : receipt.mutatedDb || isProfile
-                      ? "bg-[var(--wa-blue)] text-white"
-                      : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
+                  : isDeclined
+                    ? "bg-[var(--wa-search)] text-[var(--wa-muted)]"
+                    : isMemory
+                      ? "bg-[#5856d6] text-white"
+                      : receipt.mutatedDb || isProfile
+                        ? "bg-[var(--wa-blue)] text-white"
+                        : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
               }`}
             >
               {formatToolLabel(receipt.toolName)}
             </span>
-            {isMemory && !isError && (
+            {isDeclined && (
+              <span className="text-[10.5px] font-medium text-[var(--wa-muted)]">
+                Declined
+              </span>
+            )}
+            {isMemory && !isError && !isDeclined && (
               <span className="text-[10.5px] font-medium text-[#5856d6] inline-flex items-center gap-0.5">
                 <Brain className="w-3 h-3" />
                 Saved to memory
               </span>
             )}
-            {receipt.mutatedDb && !isError && (
+            {receipt.mutatedDb && !isError && !isDeclined && (
               <span className="text-[10.5px] font-medium text-[var(--wa-green-text)] inline-flex items-center gap-0.5">
                 <Check className="w-3 h-3" />
                 {receipt.undone ? "Reverted" : "Saved"}
               </span>
             )}
-            {isProfile && !isError && (
+            {isProfile && !isError && !isDeclined && (
               <span className="text-[10.5px] font-medium text-[var(--wa-blue)] inline-flex items-center gap-0.5">
                 <UserCheck className="w-3 h-3" />
                 Settings updated
               </span>
             )}
           </div>
-          <p className={`text-[12.5px] leading-snug ${isError ? "text-[var(--wa-red)]" : "text-[var(--wa-ink)]"}`}>
+          <p
+            className={`text-[12.5px] leading-snug ${
+              isError
+                ? "text-[var(--wa-red)]"
+                : isDeclined
+                  ? "text-[var(--wa-muted)]"
+                  : "text-[var(--wa-ink)]"
+            }`}
+          >
             {receipt.summary}
           </p>
           {receipt.balanceChange && (
@@ -258,6 +280,7 @@ const ThinkingTraceBlock: React.FC<{
   if (!hasTools && !liveToolStatus) return null
 
   const writeCount = toolReceipts.filter((r) => r.mutatedDb && r.status === "success" && !r.undone).length
+  const declinedCount = toolReceipts.filter((r) => r.status === "declined").length
   const errorCount = toolReceipts.filter((r) => r.status === "error").length
   const profileUpdated = toolReceipts.some(
     (r) => r.toolName === "update_user_profile" && r.status === "success"
@@ -294,6 +317,12 @@ const ThinkingTraceBlock: React.FC<{
             <span className="text-[var(--wa-blue)] font-medium inline-flex items-center gap-0.5">
               <UserCheck className="w-3 h-3" />
               synced
+            </span>
+          )}
+
+          {declinedCount > 0 && (
+            <span className="text-[var(--wa-muted)] font-medium">
+              · {declinedCount} declined
             </span>
           )}
 

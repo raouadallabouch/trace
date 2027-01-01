@@ -525,4 +525,178 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(delRes.receipt.status).toBe("success")
     expect(loadSettings().aiMemories).toHaveLength(0)
   })
+
+  it("pre-blocks direct accounts.balance SQL writes before prompting user, deletes transactions atomically via delete_transaction, and marks declined writes as declined instead of error", async () => {
+    const { account: cash } = await engine.createAccount({
+      name: "Cash in Hand",
+      account_type: "cash",
+      currency: "MAD",
+      initial_balance: 215,
+      reason: "Initial cash balance.",
+    })
+    const { transaction: addedTx } = await engine.recordTransaction({
+      account_id: cash.id,
+      type: "income",
+      amount: 1,
+      reason: "Found 1 MAD coin.",
+    })
+    expect(engine.getAccountById(cash.id)?.balance).toBe(216)
+
+    // Round 1: model mistakenly attempts direct UPDATE accounts SET balance via execute_sql_write
+    // Round 2: after silent guard rejection (ZERO user approval prompt!), model uses delete_transaction
+    let round = 0
+    const selfCorrectingFetch: typeof fetch = async () => {
+      round++
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_bad_sql",
+                      type: "function",
+                      function: {
+                        name: "execute_sql_write",
+                        arguments: JSON.stringify({
+                          sql: `UPDATE accounts SET balance = 215 WHERE id = '${cash.id}'`,
+                          summary: "Revert cash balance",
+                          reason: "Reverting previous addition.",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      if (round === 2) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_del_tx",
+                      type: "function",
+                      function: {
+                        name: "delete_transaction",
+                        arguments: JSON.stringify({
+                          transaction_id: addedTx.id,
+                          reason: "Reverted the 1.00 MAD addition per user request.",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: "Removed the 1.00 MAD entry. Cash in Hand is back to 215.00 MAD.",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
+    let promptCount = 0
+    const approvedTurn = await runAccountantTurn({
+      channelId: "accountant",
+      userInput: "Undo that 1 MAD addition",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-key" },
+      engine,
+      fetchImpl: selfCorrectingFetch,
+      authorizeWriteBatch: async (actions) => {
+        promptCount++
+        expect(actions).toHaveLength(1)
+        expect(actions[0].label).toBe("Delete transaction")
+        expect(actions[0].destructive).toBe(true)
+        expect(actions[0].meta?.balanceBefore).toContain("216.00")
+        expect(actions[0].meta?.balanceAfter).toContain("215.00")
+        return { approved: true }
+      },
+    })
+
+    // User was prompted ONLY ONCE (for delete_transaction), NEVER for the blocked SQL attempt
+    expect(promptCount).toBe(1)
+    expect(engine.getAccountById(cash.id)?.balance).toBe(215)
+    // User-visible receipts contain ZERO technical SQL error leaks
+    expect(approvedTurn.toolReceipts.some((r) => /execute_sql_write|accounts\.balance/i.test(r.summary + (r.errorMessage ?? "")))).toBe(false)
+    expect(approvedTurn.toolReceipts.some((r) => r.status === "error")).toBe(false)
+
+    // Verify declining a write produces status="declined" (NOT "error")
+    let declineRound = 0
+    const declineTurn = await runAccountantTurn({
+      channelId: "accountant",
+      userInput: "Spend 10 MAD",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-key" },
+      engine,
+      fetchImpl: async () => {
+        declineRound++
+        if (declineRound === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "tool_calls",
+                  message: {
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "call_exp_decline",
+                        type: "function",
+                        function: {
+                          name: "record_transaction",
+                          arguments: JSON.stringify({
+                            account_id: cash.id,
+                            type: "expense",
+                            amount: 10,
+                            reason: "Snack expense.",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: "Nothing changed." } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      },
+      authorizeWriteBatch: async () => ({ approved: false }),
+    })
+
+    expect(declineTurn.toolReceipts).toHaveLength(1)
+    expect(declineTurn.toolReceipts[0].status).toBe("declined")
+    expect(declineTurn.toolReceipts[0].errorMessage).toBeUndefined()
+  })
 })

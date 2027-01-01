@@ -14,6 +14,7 @@ import type { ChatChannelId, DebtDirection, DeepSeekToolCall, ToolExecutionRecei
 export const MUTATING_TOOL_NAMES = new Set<string>([
   "create_account",
   "record_transaction",
+  "delete_transaction",
   "record_transfer",
   "manage_debt",
   "manage_memory",
@@ -249,6 +250,29 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "delete_transaction",
+      description:
+        "Delete an existing transaction by id and atomically restore its account balance. Always use this when the user asks to undo, revert, cancel, or remove a recorded transaction instead of editing account balances directly.",
+      parameters: {
+        type: "object",
+        properties: {
+          transaction_id: {
+            type: "string",
+            description: "Existing transaction id to delete.",
+          },
+          reason: {
+            type: "string",
+            description:
+              "Required concise paraphrased accountant audit note explaining why the transaction is being removed.",
+          },
+        },
+        required: ["transaction_id", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "record_transfer",
       description:
         "Atomically transfer money between two accounts, logging linked transfer_out and transfer_in entries and updating both balances.",
@@ -343,7 +367,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "execute_sql_write",
       description:
-        "Execute full SQLite DDL or DML (CREATE TABLE, ALTER TABLE, CREATE INDEX, INSERT, UPDATE, DELETE) for creating custom tables, altering schema, updating account metadata/notes, or managing custom records. Every call captures a pre-write Undo snapshot and logs to audit_log. Do NOT use this to directly overwrite accounts.balance — use record_transaction or record_transfer instead.",
+        "Execute full SQLite DDL or DML (CREATE TABLE, ALTER TABLE, CREATE INDEX, INSERT, UPDATE, DELETE) for creating custom tables, altering schema, updating account metadata/notes, or managing custom records. Every call captures a pre-write Undo snapshot and logs to audit_log. Do NOT use this to directly overwrite accounts.balance or delete transactions; use record_transaction, record_transfer, or delete_transaction instead.",
       parameters: {
         type: "object",
         properties: {
@@ -553,6 +577,39 @@ export function describeProposedWriteTool(
           balanceAfter,
           badge: category,
           date: dateStr,
+        },
+      }
+    }
+
+    case "delete_transaction": {
+      const txId = typeof args.transaction_id === "string" ? args.transaction_id.trim() : ""
+      const tx = txId ? engine.getTransactionById(txId) : null
+      const acc = tx ? findAccount(tx.account_id) : null
+      const accName = acc?.name ?? "account"
+      const amountText = tx ? formatMoney(Math.abs(tx.amount), tx.currency) : undefined
+      const balanceBefore = acc ? formatMoney(acc.balance, acc.currency) : undefined
+      const balanceAfter =
+        acc && tx ? formatMoney(acc.balance - tx.amount, acc.currency) : undefined
+      const txTypeBadge = tx ? tx.category || tx.type.replace(/_/g, " ") : "Transaction"
+
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: "Delete transaction",
+        tone: "delete",
+        destructive: true,
+        summary: tx
+          ? `Remove ${amountText} ${tx.type.replace(/_/g, " ")} on "${accName}"`
+          : "Remove recorded transaction",
+        detail: tx?.reason || reason,
+        meta: {
+          amountText,
+          amountPositive: tx ? -tx.amount >= 0 : false,
+          fromLabel: accName,
+          balanceBefore,
+          balanceAfter,
+          badge: txTypeBadge,
+          date: tx?.occurred_at,
         },
       }
     }
@@ -777,6 +834,17 @@ export function describeProposedWriteTool(
   }
 }
 
+function sanitizeUserReceiptError(raw: string): string {
+  if (
+    /\b(execute_sql_write|accounts\.balance|record_transaction|record_transfer|delete_transaction|manage_debt|manage_memory|update_user_profile|audit_log|sqlite|sql|rowid|constraint failed|syntax error|no such table|no such column|json)\b/i.test(
+      raw
+    )
+  ) {
+    return "Could not apply this change."
+  }
+  return raw
+}
+
 export async function executeToolCall(
   toolCall: DeepSeekToolCall,
   engine: TraceSqliteEngine,
@@ -798,8 +866,8 @@ export async function executeToolCall(
         toolName,
         status: "error",
         mutatedDb: false,
-        summary: `Blocked "${toolName}" (read-only channel)`,
-        errorMessage: message,
+        summary: "Blocked in read-only chat",
+        errorMessage: "This action is not permitted in a read-only chat. Send write requests to Accountant.",
       },
     }
   }
@@ -815,8 +883,8 @@ export async function executeToolCall(
         toolName,
         status: "error",
         mutatedDb: false,
-        summary: `Failed to parse arguments for ${toolName}`,
-        errorMessage: message,
+        summary: "Could not process request",
+        errorMessage: "Could not apply this change.",
       },
     }
   }
@@ -832,7 +900,7 @@ export async function executeToolCall(
             toolName,
             status: "success",
             mutatedDb: false,
-            summary: `Calculated (${result.operation}) = ${result.exactString}`,
+            summary: `Calculated ${result.exactString}`,
             rawArgs: args,
           },
         }
@@ -847,7 +915,7 @@ export async function executeToolCall(
             toolName,
             status: "success",
             mutatedDb: false,
-            summary: `Inspected SQLite schema (${tables.length} tables)`,
+            summary: "Checked financial overview",
           },
         }
       }
@@ -865,7 +933,7 @@ export async function executeToolCall(
             toolName,
             status: "success",
             mutatedDb: false,
-            summary: `Queried database (${result.rowCount} row${result.rowCount === 1 ? "" : "s"})`,
+            summary: `Reviewed ${result.rowCount} ${result.rowCount === 1 ? "record" : "records"}`,
             sql,
             rawArgs: args,
           },
@@ -955,6 +1023,53 @@ export async function executeToolCall(
               after: res.balanceAfter,
               delta: res.delta,
             },
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "delete_transaction": {
+        const txId = String(args.transaction_id ?? "").trim()
+        const customReason = typeof args.reason === "string" ? args.reason.trim() : ""
+        if (!txId) {
+          throw new Error("Transaction id is required.")
+        }
+        const beforeTx = engine.getTransactionById(txId)
+        const beforeAcc = beforeTx ? engine.getAccountById(beforeTx.account_id) : null
+        const balanceBefore = beforeAcc ? beforeAcc.balance : null
+        const res = await engine.deleteTransaction(txId, "ai", customReason || undefined)
+        const acc = res.updatedAccount
+        const delta = -res.deleted.amount
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            deleted_transaction: res.deleted,
+            account: acc,
+            balance_before: balanceBefore,
+            balance_after: acc ? acc.balance : null,
+            delta,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: true,
+            summary: `Removed ${formatMoney(Math.abs(res.deleted.amount), res.deleted.currency)} from "${acc?.name ?? "account"}"`,
+            reason: customReason || res.deleted.reason,
+            snapshotId: res.snapshotId,
+            affectedTables: acc ? ["transactions", "accounts"] : ["transactions"],
+            ...(acc && balanceBefore !== null
+              ? {
+                  balanceChange: {
+                    accountName: acc.name,
+                    currency: acc.currency,
+                    before: balanceBefore,
+                    after: acc.balance,
+                    delta,
+                  },
+                }
+              : {}),
             rawArgs: args,
           },
         }
@@ -1269,7 +1384,15 @@ export async function executeToolCall(
           await engine.syncMetaToCloud()
         }
 
-        const summaryParts = Object.entries(changes).map(([k, v]) => `${k}: ${v ?? "cleared"}`)
+        const humanFieldLabels: Record<string, string> = {
+          full_name: "Name",
+          gender: "Gender",
+          date_of_birth: "Date of Birth",
+          default_currency: "Default Currency",
+        }
+        const summaryParts = Object.entries(changes)
+          .filter(([k]) => k !== "dob_is_estimated")
+          .map(([k, v]) => `${humanFieldLabels[k] ?? k}: ${v ?? "cleared"}`)
         return {
           toolResultJson: JSON.stringify({
             ok: true,
@@ -1282,7 +1405,7 @@ export async function executeToolCall(
             toolName,
             status: "success",
             mutatedDb: false,
-            summary: `Updated local Settings (${summaryParts.join(", ")})`,
+            summary: `Updated settings (${summaryParts.join(" · ")})`,
             profileChanges: changes,
             rawArgs: args,
           },
@@ -1301,8 +1424,8 @@ export async function executeToolCall(
         toolName,
         status: "error",
         mutatedDb: false,
-        summary: `${toolName} failed`,
-        errorMessage: message,
+        summary: "Could not complete action",
+        errorMessage: sanitizeUserReceiptError(message),
         rawArgs: args,
       },
     }
