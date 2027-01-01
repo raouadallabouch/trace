@@ -18,7 +18,7 @@ import {
 } from "lucide-react"
 import { getMessageChannelId, TRACE_CHANNELS, type TraceChannelConfig } from "@/ai/channels"
 import type { CloudSyncStatusInfo } from "@/db/sqliteEngine"
-import { formatMoney } from "@/lib/rtl"
+import { formatMoney, hasArabic } from "@/lib/rtl"
 import type { ChatChannelId, ChatMessage } from "@/types"
 
 export type WorkspaceView = "chat" | "database" | "settings"
@@ -121,7 +121,7 @@ export const WhatsAppTabBar: React.FC<{
       aria-label="Primary navigation"
       className={`bg-[#f7f4f8] border-t-[0.5px] border-[#c6c3c7] safe-pb-tab shrink-0 select-none ${className}`}
     >
-      <div className="grid grid-cols-3 h-[52px]">
+      <div className="grid grid-cols-3 h-[48px] pt-1">
         {tabs.map((tab) => {
           const Icon = tab.icon
           const active = activeView === tab.id
@@ -456,9 +456,10 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                       <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8] shrink-0 mt-[3px]" />
                     )}
                     <p
-                      className={`text-[15px] leading-[1.3] line-clamp-2 break-words ${
-                        isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"
-                      }`}
+                      dir="auto"
+                      className={`text-[15px] leading-[1.3] line-clamp-2 break-words flex-1 min-w-0 ${
+                        hasArabic(preview) ? "font-cairo" : ""
+                      } ${isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"}`}
                     >
                       {preview}
                     </p>

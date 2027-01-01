@@ -68,7 +68,7 @@
 }
 
 .safe-pb-tab {
-  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+  padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 16px));
 }
 
 .safe-pt {
