@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
-  Brain,
   Check,
   CheckCheck,
   ChevronDown,
@@ -21,7 +20,7 @@ import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getMessageChannelId, type TraceChannelConfig } from "@/ai/channels"
 import { runAccountantTurn } from "@/ai/deepseekClient"
 import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
-import { loadSettings, updateSettings } from "@/lib/storage"
+import { loadSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
 import { ChannelAvatar } from "./ChannelSidebar"
 import MarkdownContent from "./MarkdownContent"
@@ -245,8 +244,8 @@ const ThinkingTraceBlock: React.FC<{
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[11.5px]">
           <span className="inline-flex items-center gap-1 font-medium text-[#333034]">
-            <Brain className="w-3.5 h-3.5 text-[#0e7ef8] shrink-0" />
-            <span>{isLive ? "Working..." : "Thinking"}</span>
+            <Terminal className="w-3.5 h-3.5 text-[#0e7ef8] shrink-0" />
+            <span>{isLive ? "Working..." : "Actions"}</span>
           </span>
 
           {hasTools && (
@@ -356,10 +355,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     el.style.height = "auto"
     el.style.height = `${Math.min(el.scrollHeight, 130)}px`
   }, [input])
-
-  const handleToggleThink = () => {
-    updateSettings({ thinkingEnabled: !settings.thinkingEnabled })
-  }
 
   const handleUndoReceipt = async (snapshotId: string, receiptId: string) => {
     setUndoingId(receiptId)
@@ -615,9 +610,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) — native scroll on mobile */}
-      <div className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 pb-[88px] md:pb-4">
-        <div className="max-w-3xl mx-auto pt-3 md:pt-4 space-y-2.5">
+      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) — full-width WhatsApp Desktop framing */}
+      <div className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4">
+        <div className="w-full pt-3 md:pt-4 space-y-2.5">
           {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
           {messages.length === 0 && (
             <div className="flex justify-center">
@@ -727,8 +722,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {isUser ? (
                   /* Outgoing Green Bubble (#E4FFD5) */
-                  <div className="flex justify-end">
-                    <div className="max-w-[84%] sm:max-w-[70%] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                  <div className="flex justify-end wa-bubble-in">
+                    <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
                       <p
                         dir={userDir}
                         className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
@@ -747,8 +742,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 ) : (
                   /* Incoming White Bubble (#FFFFFF) */
-                  <div className="flex justify-start">
-                    <div className="max-w-[88%] sm:max-w-[74%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
+                  <div className="flex justify-start wa-bubble-in">
+                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
                       {msg.toolReceipts && msg.toolReceipts.length > 0 && (
                         <ThinkingTraceBlock
                           toolReceipts={msg.toolReceipts}
@@ -782,8 +777,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           {/* Live Streaming Incoming White Bubble */}
           {isStreaming && (
-            <div className="flex justify-start">
-              <div className="max-w-[88%] sm:max-w-[74%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
+            <div className="flex justify-start wa-bubble-in">
+              <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
                 {(liveReceipts.length > 0 || liveToolStatus) && (
                   <ThinkingTraceBlock
                     toolReceipts={liveReceipts}
@@ -797,7 +792,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 ) : (
                   <div className="flex items-center gap-2 py-0.5 text-[14px] text-[#838189]">
                     <Loader2 className="w-3.5 h-3.5 text-[#0e7ef8] animate-spin" />
-                    <span>{settings.thinkingEnabled ? "Thinking..." : "Typing..."}</span>
+                    <span>Typing...</span>
                   </div>
                 )}
               </div>
@@ -808,40 +803,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </div>
 
-      {/* WhatsApp iOS Bottom Composer Bar (solid #F4F2FA, fixed bottom on mobile) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 pt-2 safe-pb shrink-0">
+      {/* WhatsApp Bottom Composer Bar (solid #F4F2FA, full-width on desktop, fixed bottom on mobile) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-3 sm:px-5 pt-2 safe-pb shrink-0">
         {readOnlyOffline && (
-          <div className="max-w-3xl mx-auto mb-2 px-3 py-1.5 rounded-[10px] bg-[#fff7bf] text-[#333034] flex items-center gap-2 text-[12px]">
+          <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[#fff7bf] text-[#333034] flex items-center gap-2 text-[12px]">
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span>Offline read-only mode. Reconnect to send messages (Calculator still works offline).</span>
           </div>
         )}
 
-        <div className="max-w-3xl mx-auto flex items-end gap-2">
-          {/* Think toggle pill — ON by default right in the composer */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.thinkingEnabled}
-            onClick={handleToggleThink}
-            disabled={isStreaming}
-            title={
-              settings.thinkingEnabled
-                ? "Think mode is ON (tap to disable)"
-                : "Think mode is OFF (tap to enable)"
-            }
-            className={`h-[36px] px-2.5 rounded-full inline-flex items-center gap-1 text-[12.5px] font-medium transition-colors cursor-pointer shrink-0 select-none disabled:opacity-50 ${
-              settings.thinkingEnabled
-                ? "bg-[#0e7ef8] text-white"
-                : "bg-white border border-[#c6c3c7] text-[#838189] hover:text-[#333034]"
-            }`}
-          >
-            <Brain className="w-4 h-4 shrink-0" />
-            <span className="hidden xs:inline">Think</span>
-          </button>
-
+        <div className="w-full flex items-end gap-2.5">
           {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom) */}
-          <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-3.5 py-[6px] transition-colors">
+          <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-4 py-[7px] transition-colors">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -863,7 +836,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={handleStop}
               aria-label="Stop generation"
-              className="w-[36px] h-[36px] rounded-full bg-[#333034] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              className="w-[38px] h-[38px] rounded-full bg-[#333034] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
             </button>
@@ -873,7 +846,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onClick={() => void sendMessage()}
               disabled={!input.trim() || readOnlyOffline}
               aria-label="Send message"
-              className="w-[36px] h-[36px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
+              className="w-[38px] h-[38px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               <Send className="w-[17px] h-[17px] -ms-0.5" />
             </button>

@@ -43,10 +43,15 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     engine.close()
   })
 
-  it("defaults defaultCurrency to null and enforces ask-before-guessing in system prompt", () => {
+  it("defaults defaultCurrency to null, disables thinking mode, and strips deepseek-v4-pro back to deepseek-flash", () => {
     const settings = loadSettings()
     expect(settings.defaultCurrency).toBeNull()
-    expect(settings.thinkingEnabled).toBe(true)
+    expect(settings.thinkingEnabled).toBe(false)
+    expect(settings.model).toBe("deepseek-flash")
+
+    const coerced = updateSettings({ model: "deepseek-v4-pro", thinkingEnabled: true })
+    expect(coerced.model).toBe("deepseek-flash")
+    expect(coerced.thinkingEnabled).toBe(false)
 
     const prompt = buildAccountantSystemPrompt({
       settings,
@@ -113,10 +118,9 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(badGender.receipt.errorMessage).toMatch(/Male.*Female/i)
   })
 
-  it("preserves reasoning_content verbatim across multi-turn DeepSeek tool-calling loops and honors Think toggle", async () => {
+  it("runs multi-turn DeepSeek Flash tool-calling loops with thinking disabled", async () => {
     updateSettings({
       apiKey: "sk-test-key",
-      thinkingEnabled: true,
     })
 
     const capturedPayloads: Array<Record<string, unknown>> = []
@@ -126,9 +130,7 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
       capturedPayloads.push(body)
 
       if (capturedPayloads.length === 1) {
-        // Round 1: stream reasoning_content + chunked tool_calls args
         return createSseResponse([
-          { choices: [{ delta: { reasoning_content: "User wants to create a Cash account with 1500 MAD." } }] },
           {
             choices: [
               {
@@ -166,9 +168,7 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
         ])
       }
 
-      // Round 2: final accountant response
       return createSseResponse([
-        { choices: [{ delta: { reasoning_content: "Account created cleanly; now ask about default currency." } }] },
         {
           choices: [
             {
@@ -193,14 +193,11 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
 
     expect(capturedPayloads).toHaveLength(2)
     expect(capturedPayloads[0].model).toBe("deepseek-flash")
-    expect(capturedPayloads[0].thinking).toEqual({ type: "enabled" })
+    expect(capturedPayloads[0].thinking).toEqual({ type: "disabled" })
+    expect(capturedPayloads[1].thinking).toEqual({ type: "disabled" })
 
-    // Verify Round 2 request preserved Round 1's reasoning_content verbatim on the assistant message!
     const round2Messages = capturedPayloads[1].messages as Array<Record<string, unknown>>
     const assistantWithTool = round2Messages.find((m) => m.role === "assistant")
-    expect(assistantWithTool?.reasoning_content).toBe(
-      "User wants to create a Cash account with 1500 MAD."
-    )
     expect(Array.isArray(assistantWithTool?.tool_calls)).toBe(true)
 
     // Verify DB was updated and receipt captured
@@ -209,29 +206,12 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(result.toolReceipts).toHaveLength(1)
     expect(result.toolReceipts[0].mutatedDb).toBe(true)
     expect(result.content).toContain("MAD")
-
-    // Now test with Think toggled OFF
-    updateSettings({ thinkingEnabled: false })
-    const nonThinkPayloads: Array<Record<string, unknown>> = []
-    await runAccountantTurn({
-      userInput: "Yes, save MAD as default",
-      priorMessages: [],
-      settings: loadSettings(),
-      engine,
-      fetchImpl: async (_url, init) => {
-        nonThinkPayloads.push(JSON.parse(String(init?.body ?? "{}")))
-        return createSseResponse([
-          { choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] },
-        ])
-      },
-    })
-    expect(nonThinkPayloads[0].thinking).toEqual({ type: "disabled" })
   })
 
   it("verifies DeepSeek /models connectivity check", async () => {
     const res = await testDeepSeekConnection("sk-valid", "https://api.deepseek.com", async () => {
       return new Response(
-        JSON.stringify({ data: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }] }),
+        JSON.stringify({ data: [{ id: "deepseek-flash" }] }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )
     })

@@ -11,7 +11,7 @@ export function createDefaultSettings(): AppSettings {
     apiKey: "",
     apiBaseUrl: DEFAULT_API_BASE_URL,
     model: DEFAULT_MODEL_ID,
-    thinkingEnabled: true,
+    thinkingEnabled: false,
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
     tursoUrl: "",
     tursoAuthToken: "",
@@ -170,17 +170,21 @@ export function loadSettings(): AppSettings {
       defaultCurrency = null
     }
 
+    const rawModel =
+      typeof parsed.model === "string" && parsed.model.trim()
+        ? parsed.model.trim()
+        : DEFAULT_MODEL_ID
+    const normalizedModel =
+      /v4[-_]?pro|reasoner/i.test(rawModel) ? DEFAULT_MODEL_ID : rawModel
+
     return {
       apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
       apiBaseUrl:
         typeof parsed.apiBaseUrl === "string" && parsed.apiBaseUrl.trim()
           ? parsed.apiBaseUrl.trim().replace(/\/+$/, "")
           : DEFAULT_API_BASE_URL,
-      model:
-        typeof parsed.model === "string" && parsed.model.trim()
-          ? parsed.model.trim()
-          : DEFAULT_MODEL_ID,
-      thinkingEnabled: typeof parsed.thinkingEnabled === "boolean" ? parsed.thinkingEnabled : true,
+      model: normalizedModel,
+      thinkingEnabled: false,
       defaultCurrency,
       tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl.trim() : "",
       tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken.trim() : "",
@@ -206,11 +210,16 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(next: AppSettings): AppSettings {
+  const candidateModel = next.model.trim() || DEFAULT_MODEL_ID
+  const safeModel = /v4[-_]?pro|reasoner/i.test(candidateModel)
+    ? DEFAULT_MODEL_ID
+    : candidateModel
+
   const sanitized: AppSettings = {
     apiKey: next.apiKey.trim(),
     apiBaseUrl: (next.apiBaseUrl.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, ""),
-    model: next.model.trim() || DEFAULT_MODEL_ID,
-    thinkingEnabled: Boolean(next.thinkingEnabled),
+    model: safeModel,
+    thinkingEnabled: false,
     defaultCurrency: validateCurrencyOrNull(next.defaultCurrency),
     tursoUrl: (next.tursoUrl ?? "").trim(),
     tursoAuthToken: (next.tursoAuthToken ?? "").trim(),

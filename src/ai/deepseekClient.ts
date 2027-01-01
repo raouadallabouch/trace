@@ -330,7 +330,7 @@ export async function runAccountantTurn(params: {
   }
 
   const baseUrl = settings.apiBaseUrl.trim().replace(/\/+$/, "")
-  const thinkingEnabled = settings.thinkingEnabled
+  const thinkingEnabled = false
   const channelConfig = getChannelConfig(channelId)
   const channelTools = getToolsForChannel(channelId)
 
@@ -361,12 +361,12 @@ export async function runAccountantTurn(params: {
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const requestBody: Record<string, unknown> = {
-      model: settings.model || "deepseek-flash",
+      model: "deepseek-flash",
       messages,
       tools: channelTools,
       tool_choice: "auto",
       stream: true,
-      thinking: { type: thinkingEnabled ? "enabled" : "disabled" },
+      thinking: { type: "disabled" },
     }
 
     const res = await fetchImpl(`${baseUrl}/chat/completions`, {

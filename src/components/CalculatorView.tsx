@@ -311,13 +311,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) — native scroll on mobile */}
+      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) — full-width WhatsApp Desktop framing */}
       <div
-        className={`flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 ${
+        className={`flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 ${
           keypadOpen ? "pb-[370px] md:pb-4" : "pb-[125px] md:pb-4"
         }`}
       >
-        <div className="max-w-3xl mx-auto pt-3 md:pt-4 space-y-2.5">
+        <div className="w-full pt-3 md:pt-4 space-y-2.5">
           <div className="flex justify-center py-0.5">
             <div className="max-w-[360px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
               <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
@@ -334,10 +334,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             const breakdown = result?.calcMeta?.resolvedExpression
 
             return (
-              <div key={user.id} className="space-y-1.5">
+              <div key={user.id} className="space-y-1.5 wa-bubble-in">
                 {/* Outgoing Green Bubble: User Expression */}
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] sm:max-w-[70%] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                  <div className="max-w-[85%] sm:max-w-[68%] lg:max-w-[540px] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
                     <p
                       className="text-[16px] leading-[1.35] font-medium tabular-nums break-all"
                       dir="ltr"
@@ -356,7 +356,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 {/* Incoming White Bubble: Exact Result */}
                 {result && (
                   <div className="flex justify-start">
-                    <div className="max-w-[88%] sm:max-w-[72%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3.5 py-2 wa-bubble-shadow space-y-1.5">
+                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[560px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3.5 py-2 wa-bubble-shadow space-y-1.5">
                       {breakdown && (
                         <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
                           {breakdown}
@@ -413,8 +413,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       {/* WhatsApp Composer + Account Balance Chips + Native iOS-Style Keypad */}
       <div className="fixed bottom-0 left-0 right-0 z-30 md:static shrink-0">
         {/* Top strip: Balance shortcut pills + Rounded Expression Bar (#F4F2FA) */}
-        <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 py-2 space-y-2">
-          <div className="max-w-3xl mx-auto space-y-2">
+        <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-3 sm:px-5 py-2 space-y-2">
+          <div className="w-full space-y-2">
             {/* Horizontally scrollable rounded balance chips */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {activeAccounts.length > 0 && (
@@ -517,10 +517,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
           </div>
         </div>
 
-        {/* Native iOS Keyboard Tray (#D1D5DB) matching Figma message.1 keyboard */}
+        {/* Native iOS Keyboard Tray (#CFD3DC) matching Figma message.1 keyboard */}
         {keypadOpen && (
-          <div className="bg-[#cfd3dc] px-2 sm:px-4 pt-2 safe-pb">
-            <div className="max-w-3xl mx-auto grid grid-cols-5 gap-1.5 select-none" dir="ltr">
+          <div className="bg-[#cfd3dc] px-2 sm:px-5 pt-2 safe-pb">
+            <div className="w-full md:max-w-2xl md:mx-auto grid grid-cols-5 gap-1.5 select-none" dir="ltr">
               {/* Row 1 */}
               <button
                 type="button"

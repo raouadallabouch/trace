@@ -125,11 +125,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDatabaseRestored,
 }) => {
   const [subPage, setSubPage] = useState<SettingsSubPage>("root")
+  const [subPageAnim, setSubPageAnim] = useState<"idle" | "in" | "out">("idle")
+  const subAnimTimerRef = useRef<number | null>(null)
+
+  const openSubPage = (target: Exclude<SettingsSubPage, "root">) => {
+    if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
+    setSubPage(target)
+    setSubPageAnim("in")
+    subAnimTimerRef.current = window.setTimeout(() => {
+      setSubPageAnim("idle")
+      subAnimTimerRef.current = null
+    }, 290)
+  }
+
+  const goBackToSettingsRoot = () => {
+    if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
+    setSubPageAnim("out")
+    subAnimTimerRef.current = window.setTimeout(() => {
+      setSubPage("root")
+      setSubPageAnim("idle")
+      subAnimTimerRef.current = null
+    }, 240)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (subAnimTimerRef.current !== null) window.clearTimeout(subAnimTimerRef.current)
+    }
+  }, [])
 
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
   const [showKey, setShowKey] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
-  const [modelDraft, setModelDraft] = useState(settings.model)
   const [baseUrlDraft, setBaseUrlDraft] = useState(settings.apiBaseUrl)
   const [currencyDraft, setCurrencyDraft] = useState(settings.defaultCurrency ?? "")
 
@@ -164,7 +191,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     setApiKeyDraft(settings.apiKey)
-    setModelDraft(settings.model)
     setBaseUrlDraft(settings.apiBaseUrl)
     setCurrencyDraft(settings.defaultCurrency ?? "")
     setTursoUrlDraft(settings.tursoUrl)
@@ -203,7 +229,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       updateSettings({
         apiKey: apiKeyDraft.trim(),
-        model: modelDraft.trim() || DEFAULT_MODEL_ID,
+        model: DEFAULT_MODEL_ID,
+        thinkingEnabled: false,
         apiBaseUrl: baseUrlDraft.trim() || DEFAULT_API_BASE_URL,
       })
       notify(true, "AI settings saved on this device.")
@@ -509,11 +536,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Sub-page iOS Drill-Down Header (fixed opaque on mobile, solid sticky on desktop) */}
       {subPage !== "root" && (
-        <header className="ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8]">
+        <header
+          className={`ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8] ${
+            subPageAnim === "out" ? "wa-ios-slide translate-x-full opacity-80" : ""
+          }`}
+        >
           <div className="w-full max-w-3xl mx-auto px-2 sm:px-6 md:h-[50px] grid grid-cols-3 items-center">
             <button
               type="button"
-              onClick={() => setSubPage("root")}
+              onClick={goBackToSettingsRoot}
               className="inline-flex items-center text-[#0e7ef8] hover:opacity-75 cursor-pointer justify-self-start"
             >
               <ChevronLeft className="w-6 h-6 -ms-1" strokeWidth={2.2} />
@@ -527,7 +558,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </header>
       )}
 
-      <div className="ios-header-offset max-w-3xl mx-auto sm:px-6 pt-4 md:py-4 space-y-6">
+      <div
+        className={`ios-header-offset max-w-3xl mx-auto sm:px-6 pt-4 md:py-4 space-y-6 ${
+          subPage !== "root" && subPageAnim === "in"
+            ? "wa-bubble-in"
+            : subPage !== "root" && subPageAnim === "out"
+              ? "wa-ios-slide translate-x-full opacity-60"
+              : ""
+        }`}
+      >
         {/* Global feedback banner */}
         {feedback && (
           <div className="px-4 sm:px-0">
@@ -575,7 +614,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
               <button
                 type="button"
-                onClick={() => setSubPage("profile")}
+                onClick={() => openSubPage("profile")}
                 className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-[#f7f4f8] active:bg-[#f0edf1] transition-colors cursor-pointer"
               >
                 <div className="w-[56px] h-[56px] rounded-full bg-[#0e7ef8]/12 text-[#0e7ef8] flex items-center justify-center shrink-0 text-[20px] font-semibold">
@@ -605,9 +644,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 icon={<KeyRound className="w-[17px] h-[17px]" />}
                 tileBg="bg-[#0e7ef8]"
                 title="AI Engine & API Key"
-                value={settings.apiKey ? "Ready" : undefined}
+                value={settings.apiKey ? "Flash" : undefined}
                 badge={!settings.apiKey ? 1 : null}
-                onClick={() => setSubPage("ai")}
+                onClick={() => openSubPage("ai")}
               />
               <SettingsRow
                 icon={
@@ -627,7 +666,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : "Off"
                 }
                 hasTopDivider
-                onClick={() => setSubPage("cloud")}
+                onClick={() => openSubPage("cloud")}
               />
             </div>
 
@@ -638,7 +677,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 tileBg="bg-[#40dc5d]"
                 title="Default Currency"
                 value={settings.defaultCurrency ?? "Ask me"}
-                onClick={() => setSubPage("currency")}
+                onClick={() => openSubPage("currency")}
               />
               <SettingsRow
                 icon={<HardDrive className="w-[17px] h-[17px]" />}
@@ -646,7 +685,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 title="Storage & Backups"
                 value={formatBytes(storageStats.sqliteBytes)}
                 hasTopDivider
-                onClick={() => setSubPage("storage")}
+                onClick={() => openSubPage("storage")}
               />
             </div>
 
@@ -656,7 +695,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 icon={<Trash2 className="w-[17px] h-[17px]" />}
                 tileBg="bg-[#f12634]"
                 title="Clear Chats & Reset Data"
-                onClick={() => setSubPage("reset")}
+                onClick={() => openSubPage("reset")}
               />
             </div>
 
@@ -764,6 +803,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
 
+              <div className="pt-2 border-t border-[#e7e4e8] flex items-center justify-between text-[14px]">
+                <span className="text-[#838189]">Engine</span>
+                <span className="font-medium text-[#333034]">DeepSeek Flash (Fast)</span>
+              </div>
+
               <div>
                 <button
                   type="button"
@@ -775,19 +819,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ) : (
                     <ChevronRight className="w-4 h-4" />
                   )}
-                  <span>Advanced endpoint &amp; model</span>
+                  <span>Custom API endpoint</span>
                 </button>
 
                 {showAdvanced && (
                   <div className="mt-3 space-y-3 pt-3 border-t border-[#e7e4e8]">
-                    <div className="space-y-1">
-                      <label className="block text-[12.5px] text-[#838189]">Model ID</label>
-                      <input
-                        value={modelDraft}
-                        onChange={(e) => setModelDraft(e.target.value)}
-                        className={`${iosInputClass} font-mono text-[14px]`}
-                      />
-                    </div>
                     <div className="space-y-1">
                       <label className="block text-[12.5px] text-[#838189]">API Base URL</label>
                       <input

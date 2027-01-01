@@ -22,11 +22,15 @@ import CalculatorView from "@/components/CalculatorView"
 import DatabaseView from "@/components/DatabaseView"
 import SettingsView from "@/components/SettingsView"
 
+type MobileNavAnim = "idle" | "push-init" | "push-run" | "pop-init" | "pop-run"
+
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>("chat")
   const [activeChannel, setActiveChannel] = useState<ChatChannelId>("accountant")
-  // Mobile opens straight inside Accountant; tapping `< Chats` opens Chats List + Bottom Tab Bar
+  // Mobile opens straight inside Accountant; tapping `< Chats` slides chat right to reveal Chats List + Bottom Tab Bar
   const [mobileShowList, setMobileShowList] = useState(false)
+  const [mobileNavAnim, setMobileNavAnim] = useState<MobileNavAnim>("idle")
+  const navAnimTimerRef = useRef<number | null>(null)
 
   const [ready, setReady] = useState(false)
   const [bootError, setBootError] = useState<string | null>(null)
@@ -206,18 +210,78 @@ export default function App() {
     await reloadMessagesAndSettings()
   }, [reloadMessagesAndSettings])
 
-  const handleSelectChannel = useCallback((channelId: ChatChannelId) => {
-    setActiveChannel(channelId)
-    setActiveView("chat")
-    setMobileShowList(false)
-  }, [])
-
-  const handleSelectWorkspaceView = useCallback((view: WorkspaceView) => {
-    setActiveView(view)
-    if (view === "chat") {
-      setMobileShowList(true)
+  const clearNavAnimTimer = useCallback(() => {
+    if (navAnimTimerRef.current !== null) {
+      window.clearTimeout(navAnimTimerRef.current)
+      navAnimTimerRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    return () => clearNavAnimTimer()
+  }, [clearNavAnimTimer])
+
+  const handleSelectChannel = useCallback(
+    (channelId: ChatChannelId) => {
+      const isMobile = typeof window !== "undefined" && window.innerWidth < 768
+      clearNavAnimTimer()
+      setActiveChannel(channelId)
+      setActiveView("chat")
+
+      if (isMobile && mobileShowList) {
+        // WhatsApp iOS push transition: chat slides in smoothly from the right
+        setMobileNavAnim("push-init")
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setMobileNavAnim("push-run")
+          })
+        })
+        navAnimTimerRef.current = window.setTimeout(() => {
+          setMobileShowList(false)
+          setMobileNavAnim("idle")
+          navAnimTimerRef.current = null
+        }, 290)
+      } else {
+        setMobileShowList(false)
+        setMobileNavAnim("idle")
+      }
+    },
+    [mobileShowList, clearNavAnimTimer]
+  )
+
+  const handleMobileBackToChats = useCallback(() => {
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 768
+    clearNavAnimTimer()
+    if (!isMobile) {
+      setMobileShowList(true)
+      setMobileNavAnim("idle")
+      return
+    }
+    // WhatsApp iOS pop transition: active chat slides out smoothly to the right
+    setMobileNavAnim("pop-init")
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setMobileNavAnim("pop-run")
+      })
+    })
+    navAnimTimerRef.current = window.setTimeout(() => {
+      setMobileShowList(true)
+      setMobileNavAnim("idle")
+      navAnimTimerRef.current = null
+    }, 290)
+  }, [clearNavAnimTimer])
+
+  const handleSelectWorkspaceView = useCallback(
+    (view: WorkspaceView) => {
+      clearNavAnimTimer()
+      setMobileNavAnim("idle")
+      setActiveView(view)
+      if (view === "chat") {
+        setMobileShowList(true)
+      }
+    },
+    [clearNavAnimTimer]
+  )
 
   const messagesByChannel = useMemo(() => {
     const map: Record<ChatChannelId, ChatMessage[]> = {
@@ -239,8 +303,20 @@ export default function App() {
 
   const readOnlyOffline = cloudStatus.readOnlyOffline
   const missingApiKey = !settings.apiKey.trim()
-  // On mobile, show the WhatsApp bottom tab bar on Chats List, Database, and Settings (hide inside active chat)
-  const showMobileTabBar = activeView !== "chat" || mobileShowList
+  const isAnimatingMobileNav = mobileNavAnim !== "idle"
+  // On mobile, show the WhatsApp bottom tab bar on Chats List, Database, Settings, or during slide transition
+  const showMobileTabBar = activeView !== "chat" || mobileShowList || isAnimatingMobileNav
+
+  const mobileListSlideClass =
+    mobileNavAnim === "pop-init"
+      ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden -translate-x-[22%]"
+      : mobileNavAnim === "pop-run"
+        ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden wa-ios-slide translate-x-0"
+        : mobileNavAnim === "push-init"
+          ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden translate-x-0"
+          : mobileNavAnim === "push-run"
+            ? "fixed inset-0 z-30 flex flex-col bg-white overflow-hidden wa-ios-slide -translate-x-[22%]"
+            : "flex-1 flex flex-col min-h-0"
 
   // Keep meta[name="theme-color"] and html/body background strictly synced to solid #f4f2fa
   useEffect(() => {
@@ -289,9 +365,9 @@ export default function App() {
 
             {/* Main Right Pane (Full-screen on Mobile, Right column on Desktop) */}
             <div className="flex-1 min-w-0 flex flex-col min-h-0 bg-white">
-              {/* Mobile-Only Fixed-Order Chats List (shown when user taps `< Chats` or Chats tab) */}
-              {activeView === "chat" && mobileShowList && (
-                <div className="md:hidden flex-1 flex flex-col min-h-0">
+              {/* Mobile-Only Fixed-Order Chats List (with WhatsApp iOS parallax slide underneath chat) */}
+              {activeView === "chat" && (mobileShowList || isAnimatingMobileNav) && (
+                <div className={`md:hidden ${mobileListSlideClass}`}>
                   <ChannelSidebar
                     mode="mobile-list"
                     activeView={activeView}
@@ -307,17 +383,41 @@ export default function App() {
                     onSelectWorkspaceView={handleSelectWorkspaceView}
                     onSyncNow={() => void runCloudSync("auto")}
                   />
+                  {isAnimatingMobileNav && (
+                    <WhatsAppTabBar
+                      activeView={activeView}
+                      openDebtsCount={openDebtsCount}
+                      missingApiKey={missingApiKey}
+                      onSelectView={handleSelectWorkspaceView}
+                      className="fixed bottom-0 left-0 right-0 z-40"
+                    />
+                  )}
                 </div>
               )}
 
               {/* Persistent Mounted Channels so switching never aborts an active AI reply */}
               {TRACE_CHANNELS.map((channel) => {
                 const isSelectedChannel = activeView === "chat" && activeChannel === channel.id
-                const channelVisibilityClass = !isSelectedChannel
-                  ? "hidden"
-                  : mobileShowList
-                    ? "hidden md:flex md:flex-col flex-1 min-h-0"
-                    : "flex flex-col flex-1 min-h-0"
+                let channelVisibilityClass = "hidden"
+                if (isSelectedChannel) {
+                  if (mobileNavAnim === "pop-init") {
+                    channelVisibilityClass =
+                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] translate-x-0"
+                  } else if (mobileNavAnim === "pop-run") {
+                    channelVisibilityClass =
+                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] wa-ios-slide translate-x-full md:translate-x-0"
+                  } else if (mobileNavAnim === "push-init") {
+                    channelVisibilityClass =
+                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] translate-x-full md:translate-x-0"
+                  } else if (mobileNavAnim === "push-run") {
+                    channelVisibilityClass =
+                      "fixed inset-0 z-50 md:static md:inset-auto md:z-auto flex flex-col flex-1 min-h-0 overflow-hidden bg-[#efeae2] shadow-[-8px_0_28px_rgba(0,0,0,0.16)] wa-ios-slide translate-x-0"
+                  } else if (mobileShowList) {
+                    channelVisibilityClass = "hidden md:flex md:flex-col flex-1 min-h-0"
+                  } else {
+                    channelVisibilityClass = "flex flex-col flex-1 min-h-0"
+                  }
+                }
 
                 if (channel.kind === "calculator") {
                   return (
@@ -330,7 +430,7 @@ export default function App() {
                         readOnlyOffline={readOnlyOffline}
                         onAppendEntries={handleAppendCalculatorEntries}
                         onClearChannel={() => handleChannelMessagesChange("calculator", [])}
-                        onMobileBack={() => setMobileShowList(true)}
+                        onMobileBack={handleMobileBackToChats}
                       />
                     </div>
                   )
@@ -353,7 +453,7 @@ export default function App() {
                       onStreamingChange={handleStreamingChange}
                       onOpenSettings={() => setActiveView("settings")}
                       onOpenDatabase={() => setActiveView("database")}
-                      onMobileBack={() => setMobileShowList(true)}
+                      onMobileBack={handleMobileBackToChats}
                     />
                   </div>
                 )
@@ -393,7 +493,7 @@ export default function App() {
               )}
 
               {/* Mobile-Only WhatsApp iOS Bottom Tab Bar (Chats | Database | Settings) */}
-              {showMobileTabBar && (
+              {showMobileTabBar && !isAnimatingMobileNav && (
                 <WhatsAppTabBar
                   activeView={activeView}
                   openDebtsCount={openDebtsCount}
