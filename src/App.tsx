@@ -58,6 +58,12 @@ const BiometricLockScreen: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked 
   const [errMsg, setErrMsg] = useState<string | null>(null)
   const autoTriedRef = useRef(false)
   const label = getDeviceBiometricLabel()
+  const isMacChromeStandalone =
+    typeof window !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    /Mac/i.test(navigator.userAgent) &&
+    /Chrome/i.test(navigator.userAgent) &&
+    window.matchMedia?.("(display-mode: standalone)").matches
 
   const triggerUnlock = useCallback(
     async (isAuto: boolean) => {
@@ -72,15 +78,19 @@ const BiometricLockScreen: React.FC<{ onUnlocked: () => void }> = ({ onUnlocked 
         if (!isAuto) setErrMsg(`${label} verification did not complete.`)
       } catch (err) {
         if (!isAuto) {
-          setErrMsg(
+          const baseMsg =
             err instanceof Error ? err.message : `${label} verification failed. Tap to try again.`
+          setErrMsg(
+            isMacChromeStandalone
+              ? `${baseMsg} If Chrome Dock says "No passkeys available", open Trace once in a regular Chrome tab -> Settings -> Touch ID Lock -> Turn Off and Turn On again (or add Trace to Dock from Safari).`
+              : baseMsg
           )
         }
       } finally {
         setBusy(false)
       }
     },
-    [label, onUnlocked]
+    [label, isMacChromeStandalone, onUnlocked]
   )
 
   useEffect(() => {

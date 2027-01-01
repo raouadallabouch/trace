@@ -215,7 +215,10 @@ async function createDevicePasskeyCredential(lockOnLaunch: boolean): Promise<Bio
         authenticatorSelection: {
           ...(hasPlatform ? { authenticatorAttachment: "platform" } : {}),
           userVerification: "required",
-          residentKey: "preferred",
+          // Use non-discoverable local platform credential (residentKey: "discouraged") so macOS Chrome
+          // binds directly to local Touch ID (compatible with BOTH Chrome tabs and installed Dock PWAs)
+          // instead of an iCloud Keychain passkey that Chrome macOS PWA app shims cannot read.
+          residentKey: hasPlatform ? "discouraged" : "preferred",
         },
         timeout: 60000,
         attestation: "none",
@@ -282,18 +285,10 @@ async function assertPasskeyCredential(cfg: BiometricLockConfig): Promise<boolea
 
 /**
  * Enables App Launch Lock on this device.
- * If a passkey already exists on this device (from AI action approvals), verifies and reuses the exact same passkey.
+ * Always creates a fresh local platform Touch ID / Face ID / Windows Hello credential so
+ * turning Lock Off and back On cleanly fixes any mismatched browser/PWA passkey.
  */
 export async function enrollBiometricLock(): Promise<BiometricLockConfig> {
-  const existing = loadStoredPasskey()
-  if (existing) {
-    const ok = await assertPasskeyCredential(existing)
-    if (!ok) throw new Error("Passkey verification was cancelled.")
-    const updated: BiometricLockConfig = { ...existing, enabled: true }
-    savePasskeyRecord(updated)
-    markSessionUnlocked()
-    return updated
-  }
   return createDevicePasskeyCredential(true)
 }
 

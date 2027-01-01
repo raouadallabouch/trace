@@ -1155,6 +1155,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   disabled={bioBusy}
+                  onClick={() => void handleEnableBiometrics()}
+                  className="w-full min-h-[48px] px-4 py-3 border-t border-[var(--wa-divider)] text-left text-[16px] font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {bioBusy ? `Setting up ${bioLabel}...` : `Re-register ${bioLabel} on This Device`}
+                </button>
+                <button
+                  type="button"
+                  disabled={bioBusy}
                   onClick={() => void handleDisableBiometrics()}
                   className="w-full min-h-[48px] px-4 py-3 border-t border-[var(--wa-divider)] text-left text-[16px] font-medium text-[var(--wa-red)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors disabled:opacity-50"
                 >

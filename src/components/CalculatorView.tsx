@@ -239,7 +239,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.key === "=") {
       e.preventDefault()
       handleEvaluate()
     } else if (e.key === "Escape") {
@@ -247,6 +247,73 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       handleClearInput()
     }
   }
+
+  // On Desktop, allow typing numbers/operators directly from physical keyboard even when the input isn't focused
+  const calcActionsRef = useRef({
+    insertToken,
+    handleBackspace,
+    handleEvaluate,
+    handleClearInput,
+  })
+  calcActionsRef.current = {
+    insertToken,
+    handleBackspace,
+    handleEvaluate,
+    handleClearInput,
+  }
+
+  useEffect(() => {
+    if (!isVisible) return
+
+    if (typeof window !== "undefined" && window.innerWidth >= 768) {
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
+
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const active = document.activeElement
+      if (active === inputRef.current) return
+      if (
+        active instanceof HTMLElement &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return
+      }
+
+      const key = e.key
+      if (key === "Enter" || key === "=") {
+        e.preventDefault()
+        calcActionsRef.current.handleEvaluate()
+      } else if (key === "Backspace") {
+        e.preventDefault()
+        calcActionsRef.current.handleBackspace()
+      } else if (key === "Escape") {
+        e.preventDefault()
+        calcActionsRef.current.handleClearInput()
+      } else if (key === "+") {
+        e.preventDefault()
+        calcActionsRef.current.insertToken(" + ")
+      } else if (key === "-") {
+        e.preventDefault()
+        calcActionsRef.current.insertToken(" − ")
+      } else if (key === "*") {
+        e.preventDefault()
+        calcActionsRef.current.insertToken(" × ")
+      } else if (key === "/") {
+        e.preventDefault()
+        calcActionsRef.current.insertToken("/")
+      } else if (/^[0-9.%()^@a-zA-Z ]$/.test(key)) {
+        e.preventDefault()
+        calcActionsRef.current.insertToken(key)
+      }
+    }
+
+    window.addEventListener("keydown", onGlobalKeyDown)
+    return () => window.removeEventListener("keydown", onGlobalKeyDown)
+  }, [isVisible])
 
   const handleCopy = (id: string, value: string) => {
     try {
