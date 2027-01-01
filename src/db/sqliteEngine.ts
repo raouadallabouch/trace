@@ -315,6 +315,7 @@ export class TraceSqliteEngine {
   private opsSinceLastCheckpoint = 0
   private syncedChatHashes = new Map<string, string>()
   private cloudOpChain: Promise<unknown> = Promise.resolve()
+  private syncInFlight = false
 
   private enqueueCloudOp<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.cloudOpChain.then(fn, fn)
@@ -911,31 +912,47 @@ export class TraceSqliteEngine {
    *   - If local device already has the latest checkpoint (`syncedSeq >= latestCheckpointSeq`), downloads ONLY missing tiny encrypted ops (`WHERE seq > syncedSeq`).
    *   - If brand-new device or behind a compaction checkpoint, downloads latest checkpoint + trailing ops.
    */
-  async syncWithCloud(mode: "auto" | "pull" | "push" = "auto"): Promise<{
+  async syncWithCloud(
+    mode: "auto" | "pull" | "push" = "auto",
+    options?: { silent?: boolean }
+  ): Promise<{
     action: "local_only" | "offline_readonly" | "up_to_date" | "pulled" | "pushed"
     revision: number | null
     encrypted?: boolean
     incrementalOpsReplayed?: number
     scrubbedTables?: string[]
   }> {
+    const silent = Boolean(options?.silent)
     const config = this.getTursoConfig()
     if (!config) {
-      this.cloudState = "local_only"
-      this.cloudError = null
-      this.emitChange()
+      if (this.cloudState !== "local_only") {
+        this.cloudState = "local_only"
+        this.cloudError = null
+        this.emitChange()
+      }
       return { action: "local_only", revision: null }
     }
 
     if (!this.isOnline()) {
-      this.cloudState = "offline_readonly"
-      this.cloudError = null
-      this.emitChange()
+      if (this.cloudState !== "offline_readonly") {
+        this.cloudState = "offline_readonly"
+        this.cloudError = null
+        this.emitChange()
+      }
       return { action: "offline_readonly", revision: this.syncedRevision }
     }
 
-    this.cloudState = "syncing"
-    this.cloudError = null
-    this.emitChange()
+    if (this.syncInFlight && silent) {
+      return { action: "up_to_date", revision: this.syncedRevision }
+    }
+
+    this.syncInFlight = true
+    const prevState = this.cloudState
+    if (!silent) {
+      this.cloudState = "syncing"
+      this.cloudError = null
+      this.emitChange()
+    }
 
     try {
       const walStatus = await inspectTursoWalStatus(config, this.fetchImpl)
@@ -963,6 +980,7 @@ export class TraceSqliteEngine {
           this.opsSinceLastCheckpoint = 0
           await this.setSyncedSeq(nextSeq)
           this.cloudState = "synced"
+          this.cloudError = null
           updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
           this.emitChange()
           return { action: "pushed", revision: nextSeq, encrypted: true, scrubbedTables }
@@ -1026,6 +1044,7 @@ export class TraceSqliteEngine {
           this.opsSinceLastCheckpoint = 0
           await this.setSyncedSeq(nextSeq)
           this.cloudState = "synced"
+          this.cloudError = null
           updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
           this.emitChange()
           return { action: "pushed", revision: nextSeq, encrypted: true, scrubbedTables }
@@ -1035,8 +1054,11 @@ export class TraceSqliteEngine {
         if (this.syncedRevision !== null && this.syncedRevision === walStatus.headSeq) {
           this.opsSinceLastCheckpoint = walStatus.opsSinceCheckpoint
           this.cloudState = "synced"
-          updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-          this.emitChange()
+          this.cloudError = null
+          if (!silent || prevState !== "synced") {
+            updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+            this.emitChange()
+          }
           return {
             action: "up_to_date",
             revision: walStatus.headSeq,
@@ -1088,6 +1110,7 @@ export class TraceSqliteEngine {
         const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
         await this.setSyncedSeq(nextRevision)
         this.cloudState = "synced"
+        this.cloudError = null
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
         return { action: "pushed", revision: nextRevision, encrypted: false }
@@ -1127,6 +1150,7 @@ export class TraceSqliteEngine {
         const { nextRevision } = await pushFullStateToTurso(config, payload, this.fetchImpl)
         await this.setSyncedSeq(nextRevision)
         this.cloudState = "synced"
+        this.cloudError = null
         updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
         this.emitChange()
         return { action: "pushed", revision: nextRevision, encrypted: false }
@@ -1134,8 +1158,11 @@ export class TraceSqliteEngine {
 
       if (this.syncedRevision !== null && remoteStats.revision === this.syncedRevision) {
         this.cloudState = "synced"
-        updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
-        this.emitChange()
+        this.cloudError = null
+        if (!silent || prevState !== "synced") {
+          updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
+          this.emitChange()
+        }
         return { action: "up_to_date", revision: remoteStats.revision, encrypted: false }
       }
 
@@ -1147,6 +1174,8 @@ export class TraceSqliteEngine {
       this.cloudError = err instanceof Error ? err.message : "Cloud sync error."
       this.emitChange()
       throw err
+    } finally {
+      this.syncInFlight = false
     }
   }
 

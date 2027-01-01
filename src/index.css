@@ -20,6 +20,7 @@
   --wa-blue: #0e7ef8;
   --wa-blue-hover: #0067da;
   --wa-check: #0e7ef8;
+  --wa-list-bg: #ffffff;
   --wa-surface: #ffffff;
   --wa-surface-hover: #f7f4f8;
   --wa-surface-active: #f0edf1;
@@ -51,37 +52,38 @@
 }
 
 html.dark {
-  --wa-blue: #3b9eff;
-  --wa-blue-hover: #1e87f0;
+  --wa-blue: #0a84ff;
+  --wa-blue-hover: #3b9eff;
   --wa-check: #53bdeb;
-  --wa-surface: #111b21;
-  --wa-surface-hover: #182229;
-  --wa-surface-active: #202c33;
-  --wa-chrome: #0b141a;
-  --wa-tabbar: #111b21;
-  --wa-wallpaper: #0b141a;
-  --wa-wallpaper-dot: rgba(233, 237, 239, 0.035);
-  --wa-bubble-out: #005c4b;
-  --wa-bubble-in: #202c33;
-  --wa-banner-bg: #182229;
-  --wa-banner-ink: #ffd279;
-  --wa-date-pill: #182229;
-  --wa-search: #202c33;
-  --wa-seg-bg: #202c33;
-  --wa-ink: #e9edef;
+  --wa-list-bg: #000000;
+  --wa-surface: #141416;
+  --wa-surface-hover: #1c1c1f;
+  --wa-surface-active: #242428;
+  --wa-chrome: #000000;
+  --wa-tabbar: #000000;
+  --wa-wallpaper: #000000;
+  --wa-wallpaper-dot: rgba(255, 255, 255, 0.04);
+  --wa-bubble-out: #074d3b;
+  --wa-bubble-in: #1c1c1e;
+  --wa-banner-bg: #161618;
+  --wa-banner-ink: #ffd479;
+  --wa-date-pill: #1c1c1e;
+  --wa-search: #1c1c1e;
+  --wa-seg-bg: #1c1c1e;
+  --wa-ink: #f5f5f7;
   --wa-ink-strong: #ffffff;
-  --wa-muted: #8696a0;
-  --wa-divider: #222d34;
-  --wa-bar-border: #2a3942;
-  --wa-green: #25d366;
-  --wa-green-text: #40dc5d;
-  --wa-red: #ff4d57;
-  --wa-keypad-tray: #111b21;
-  --wa-keypad-digit: #2a3942;
-  --wa-keypad-digit-hover: #364752;
-  --wa-keypad-util: #1c2830;
-  --wa-keypad-util-hover: #24333d;
-  --wa-keypad-ink: #e9edef;
+  --wa-muted: #8e8e93;
+  --wa-divider: #222225;
+  --wa-bar-border: #262629;
+  --wa-green: #30d158;
+  --wa-green-text: #30d158;
+  --wa-red: #ff453a;
+  --wa-keypad-tray: #000000;
+  --wa-keypad-digit: #2c2c2e;
+  --wa-keypad-digit-hover: #3a3a3c;
+  --wa-keypad-util: #1c1c1e;
+  --wa-keypad-util-hover: #2c2c2e;
+  --wa-keypad-ink: #ffffff;
 }
 
 @layer base {

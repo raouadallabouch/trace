@@ -313,12 +313,14 @@ export default function App() {
   }, [syncLedgerState, updateAllMessagesState])
 
   const runCloudSync = useCallback(
-    async (mode: "auto" | "pull" | "push" = "auto") => {
+    async (mode: "auto" | "pull" | "push" = "auto", options?: { silent?: boolean }) => {
       if (!dbEngine.isCloudEnabled()) return
       if (mode === "auto" && streamingCountRef.current > 0) return
       try {
-        const res = await dbEngine.syncWithCloud(mode)
-        syncLedgerState()
+        const res = await dbEngine.syncWithCloud(mode, options)
+        if (!options?.silent || res.action === "pulled" || res.action === "pushed") {
+          syncLedgerState()
+        }
         if (res.action === "pulled" && streamingCountRef.current === 0) {
           const reloaded = await dbEngine.getPersistence().loadChatMessages()
           updateAllMessagesState(reloaded)
@@ -330,6 +332,22 @@ export default function App() {
     },
     [syncLedgerState, updateAllMessagesState]
   )
+
+  // Live background sync every 3 seconds while app is open & visible
+  useEffect(() => {
+    if (!ready || biometricLocked || !isOnline || !cloudStatus.enabled) return
+    const timer = window.setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        navigator.onLine &&
+        dbEngine.isCloudEnabled() &&
+        streamingCountRef.current === 0
+      ) {
+        void runCloudSync("auto", { silent: true })
+      }
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [ready, biometricLocked, isOnline, cloudStatus.enabled, runCloudSync])
 
   useEffect(() => {
     const unsubSettings = subscribeSettings((next) => {
@@ -883,12 +901,12 @@ export default function App() {
               cloudStatus={cloudStatus}
               onSelectChannel={handleSelectChannel}
               onSelectWorkspaceView={handleSelectWorkspaceView}
-              onSyncNow={() => void runCloudSync("auto")}
+              onSyncNow={() => runCloudSync("auto", { silent: false })}
             />
 
             {/* Main Right Pane (Full-screen on Mobile, Right column on Desktop) */}
             <div
-              className="flex-1 min-w-0 flex flex-col min-h-0 bg-[var(--wa-surface)]"
+              className="flex-1 min-w-0 flex flex-col min-h-0 bg-[var(--wa-chrome)]"
               onTouchStart={handleTabAreaTouchStart}
               onTouchMove={handleTabAreaTouchMove}
               onTouchEnd={handleTabAreaTouchEnd}
@@ -899,7 +917,7 @@ export default function App() {
                 <div
                   className={
                     isChatOverlayActive
-                      ? "md:hidden fixed inset-0 z-30 flex flex-col bg-[var(--wa-surface)] overflow-hidden"
+                      ? "md:hidden fixed inset-0 z-30 flex flex-col bg-[var(--wa-list-bg)] overflow-hidden"
                       : `md:hidden ${chatListTabLayer.className}`
                   }
                   style={isChatOverlayActive ? mobileListStyle : chatListTabLayer.style}
@@ -917,7 +935,7 @@ export default function App() {
                     cloudStatus={cloudStatus}
                     onSelectChannel={handleSelectChannel}
                     onSelectWorkspaceView={handleSelectWorkspaceView}
-                    onSyncNow={() => void runCloudSync("auto")}
+                    onSyncNow={() => runCloudSync("auto", { silent: false })}
                   />
                   {isChatOverlayActive && (
                     <div
@@ -970,6 +988,7 @@ export default function App() {
                       onTouchCancel={handleChatTouchEnd}
                     >
                       <CalculatorView
+                        isVisible={isSelectedChannel}
                         settings={settings}
                         accounts={accounts}
                         balancesByCurrency={balancesByCurrency}

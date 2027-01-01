@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react"
+import React, { useMemo, useRef, useState } from "react"
 import {
   BarChart3,
   BookOpen,
@@ -36,7 +36,7 @@ interface ChannelSidebarProps {
   cloudStatus: CloudSyncStatusInfo
   onSelectChannel: (channelId: ChatChannelId) => void
   onSelectWorkspaceView: (view: WorkspaceView) => void
-  onSyncNow: () => void
+  onSyncNow: () => Promise<void> | void
 }
 
 const CHANNEL_AVATAR_STYLES: Record<ChatChannelId, string> = {
@@ -227,7 +227,93 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onSyncNow,
 }) => {
   const [search, setSearch] = useState("")
+  const [pullPx, setPullPx] = useState(0)
+  const [pullRefreshing, setPullRefreshing] = useState(false)
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const pullTouchRef = useRef<{
+    startX: number
+    startY: number
+    active: boolean
+    locked: "none" | "pull" | "ignore"
+  } | null>(null)
+  const pullPxRef = useRef(0)
   const isMobileList = mode === "mobile-list"
+
+  const updatePullPx = (next: number) => {
+    pullPxRef.current = next
+    setPullPx(next)
+  }
+
+  const handlePullTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1 || pullRefreshing) return
+    const atTop = isMobileList
+      ? typeof window !== "undefined" && window.scrollY <= 1
+      : (listScrollRef.current?.scrollTop ?? 0) <= 1
+    if (!atTop) return
+    const t = e.touches[0]
+    pullTouchRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      active: true,
+      locked: "none",
+    }
+  }
+
+  const handlePullTouchMove = (e: React.TouchEvent) => {
+    const st = pullTouchRef.current
+    if (!st || !st.active || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - st.startX
+    const dy = t.clientY - st.startY
+
+    if (st.locked === "none") {
+      if (dy > 10 && dy > Math.abs(dx) * 1.35) {
+        const atTop = isMobileList
+          ? typeof window !== "undefined" && window.scrollY <= 1
+          : (listScrollRef.current?.scrollTop ?? 0) <= 1
+        if (atTop) {
+          st.locked = "pull"
+        } else {
+          st.locked = "ignore"
+          return
+        }
+      } else if (Math.abs(dx) > 10 || dy < -6) {
+        st.locked = "ignore"
+        return
+      } else {
+        return
+      }
+    }
+
+    if (st.locked === "pull") {
+      const clamped = Math.max(0, Math.min(82, (dy - 10) * 0.48))
+      updatePullPx(clamped)
+    }
+  }
+
+  const handlePullTouchEnd = () => {
+    const st = pullTouchRef.current
+    pullTouchRef.current = null
+    const distance = pullPxRef.current
+    if (!st || st.locked !== "pull") {
+      if (distance > 0) updatePullPx(0)
+      return
+    }
+    if (distance >= 50) {
+      setPullRefreshing(true)
+      updatePullPx(46)
+      const started = Date.now()
+      void Promise.resolve(onSyncNow()).finally(() => {
+        const wait = Math.max(0, 420 - (Date.now() - started))
+        window.setTimeout(() => {
+          setPullRefreshing(false)
+          updatePullPx(0)
+        }, wait)
+      })
+    } else {
+      updatePullPx(0)
+    }
+  }
 
   // Always preserve fixed order (Accountant #1); search filters by name, subtitle, or message content
   const visibleChannels = useMemo(() => {
@@ -276,7 +362,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       return (
         <button
           type="button"
-          onClick={onSyncNow}
+          onClick={() => void onSyncNow()}
           title={cloudStatus.encrypted ? "Encrypted cloud sync — tap to refresh" : "Tap to sync"}
           className="inline-flex items-center gap-1 text-[15px] text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
         >
@@ -303,10 +389,14 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   return (
     <aside
       aria-label="Chats"
+      onTouchStart={handlePullTouchStart}
+      onTouchMove={handlePullTouchMove}
+      onTouchEnd={handlePullTouchEnd}
+      onTouchCancel={handlePullTouchEnd}
       className={
         isMobileList
-          ? "flex-1 flex flex-col min-h-0 w-full bg-[var(--wa-surface)]"
-          : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[var(--wa-divider)] bg-[var(--wa-surface)] min-h-0 select-none"
+          ? "flex-1 flex flex-col min-h-0 w-full bg-[var(--wa-list-bg)]"
+          : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[var(--wa-divider)] bg-[var(--wa-list-bg)] min-h-0 select-none"
       }
     >
       {/* Mobile Fixed Opaque Top Bar (iOS 26 no-blur rule) */}
@@ -338,8 +428,33 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         </header>
       )}
 
-      {/* WhatsApp iOS Large 'Chats' Title + #F0EDF1 Search */}
-      <div className={`bg-[var(--wa-surface)] shrink-0 ${isMobileList ? "ios-header-offset" : ""}`}>
+      {/* WhatsApp iOS Large 'Chats' Title + Search + Pull-to-Refresh Indicator */}
+      <div className={`bg-[var(--wa-list-bg)] shrink-0 ${isMobileList ? "ios-header-offset" : ""}`}>
+        {(pullPx > 0 || pullRefreshing) && (
+          <div
+            className="flex items-center justify-center gap-2 overflow-hidden text-[13px] font-medium text-[var(--wa-muted)]"
+            style={{
+              height: `${pullRefreshing ? 46 : pullPx}px`,
+              transition: pullTouchRef.current?.locked === "pull" ? "none" : "height 200ms ease-out",
+            }}
+          >
+            <RefreshCw
+              className={`w-4 h-4 text-[var(--wa-blue)] ${pullRefreshing ? "animate-spin" : ""}`}
+              style={
+                !pullRefreshing
+                  ? { transform: `rotate(${Math.min(360, pullPx * 5.2)}deg)` }
+                  : undefined
+              }
+            />
+            <span>
+              {pullRefreshing
+                ? "Syncing..."
+                : pullPx >= 50
+                  ? "Release to sync"
+                  : "Pull to sync"}
+            </span>
+          </div>
+        )}
         {!isMobileList && (
           <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2 min-h-[38px]">
             {renderSyncPill()}
@@ -398,7 +513,10 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       </div>
 
       {/* Fixed-Order Chats List (Accountant ALWAYS stays #1) */}
-      <div className={`flex-1 md:overflow-y-auto border-t border-[var(--wa-divider)] ${isMobileList ? "pb-[76px]" : ""}`}>
+      <div
+        ref={listScrollRef}
+        className={`flex-1 md:overflow-y-auto border-t border-[var(--wa-divider)] ${isMobileList ? "pb-[76px]" : ""}`}
+      >
         {visibleChannels.length === 0 ? (
           <div className="px-6 py-10 text-center text-[15px] text-[var(--wa-muted)]">
             No chats match "{search}".
@@ -417,7 +535,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 type="button"
                 onClick={() => onSelectChannel(channel.id)}
                 className={`w-full ps-4 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                  isSelected ? "bg-[var(--wa-surface-active)]" : "bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:bg-[var(--wa-search)]"
+                  isSelected ? "bg-[var(--wa-surface-active)]" : "bg-[var(--wa-list-bg)] hover:bg-[var(--wa-surface-hover)] active:bg-[var(--wa-search)]"
                 }`}
               >
                 <ChannelAvatar channelId={channel.id} size="lg" />

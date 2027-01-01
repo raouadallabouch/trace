@@ -114,6 +114,7 @@ describe("themeMode settings & solid theme application", () => {
           : null,
     })
 
+    expect(DARK_SOLID_CHROME_BG).toBe("#000000")
     expect(applyThemeMode("dark")).toBe(true)
     expect(classes.has("dark")).toBe(true)
     expect(htmlStyle.backgroundColor).toBe(DARK_SOLID_CHROME_BG)

@@ -337,16 +337,78 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const [undoBanner, setUndoBanner] = useState<string | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [showScrollDown, setShowScrollDown] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const nearBottomRef = useRef(true)
 
   const inputHasArabic = hasArabic(input)
 
+  const getDistanceFromBottom = (): number => {
+    if (typeof window === "undefined") return 0
+    if (window.innerWidth >= 768 && scrollContainerRef.current) {
+      const el = scrollContainerRef.current
+      return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight)
+    }
+    return Math.max(0, document.documentElement.scrollHeight - window.scrollY - window.innerHeight)
+  }
+
+  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
+    nearBottomRef.current = true
+    setShowScrollDown(false)
+    if (typeof window !== "undefined" && window.innerWidth >= 768 && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({
+        top: scrollContainerRef.current.scrollHeight,
+        behavior,
+      })
+    } else if (typeof window !== "undefined") {
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior,
+      })
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior })
+    }
+  }
+
+  useEffect(() => {
+    if (!isVisible) {
+      setShowScrollDown(false)
+      return
+    }
+    const updateScrollState = () => {
+      const dist = getDistanceFromBottom()
+      nearBottomRef.current = dist < 130
+      setShowScrollDown(dist > 130)
+    }
+    const el = scrollContainerRef.current
+    el?.addEventListener("scroll", updateScrollState, { passive: true })
+    window.addEventListener("scroll", updateScrollState, { passive: true })
+    window.addEventListener("resize", updateScrollState, { passive: true })
+    updateScrollState()
+    return () => {
+      el?.removeEventListener("scroll", updateScrollState)
+      window.removeEventListener("scroll", updateScrollState)
+      window.removeEventListener("resize", updateScrollState)
+    }
+  }, [isVisible])
+
   useEffect(() => {
     if (!isVisible) return
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+    scrollToBottom("auto")
+  }, [isVisible])
+
+  useEffect(() => {
+    if (!isVisible) return
+    if (nearBottomRef.current) {
+      scrollToBottom("smooth")
+    } else {
+      const dist = getDistanceFromBottom()
+      setShowScrollDown(dist > 130)
+    }
   }, [isVisible, messages.length, liveContent, liveReceipts.length, liveToolStatus])
 
   useEffect(() => {
@@ -393,6 +455,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     // Immediate 0ms display & composer clear before any cloud sync or AI network call
+    nearBottomRef.current = true
+    setShowScrollDown(false)
     const optimisticMessages = [...messages, userMsg]
     if (!overrideText) setInput("")
     onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
@@ -526,7 +590,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     : "Your finances stay strictly on this device with no backend server. Only messages you send go directly to DeepSeek."
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 w-full">
+    <div className="relative flex flex-col flex-1 min-h-0 w-full">
       {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
       <header className="ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)] shrink-0">
         <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
@@ -610,8 +674,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) — full-width WhatsApp Desktop framing */}
-      <div className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4">
+      {/* Warm WhatsApp Wallpaper Message Canvas — full-width WhatsApp Desktop framing */}
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4"
+      >
         <div className="w-full pt-3 md:pt-4 space-y-2.5">
           {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
           {messages.length === 0 && (
@@ -803,7 +870,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </div>
 
-      {/* WhatsApp Bottom Composer Bar (solid #F4F2FA, full-width on desktop, fixed bottom on mobile) */}
+      {/* Floating Scroll-to-Bottom Button (WhatsApp style, bottom right above composer) */}
+      {showScrollDown && isVisible && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom("smooth")}
+          aria-label="Scroll to latest message"
+          title="Jump to latest message"
+          className="fixed md:absolute right-3.5 sm:right-5 bottom-[78px] md:bottom-[74px] z-20 w-10 h-10 rounded-full bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:scale-95 border border-[var(--wa-divider)] text-[var(--wa-ink)] shadow-[0_3px_12px_rgba(0,0,0,0.26)] flex items-center justify-center transition-all cursor-pointer"
+        >
+          <ChevronDown className="w-5 h-5" strokeWidth={2.3} />
+        </button>
+      )}
+
+      {/* WhatsApp Bottom Composer Bar (solid, full-width on desktop, fixed bottom on mobile) */}
       <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb shrink-0">
         {readOnlyOffline && (
           <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-center gap-2 text-[12px]">

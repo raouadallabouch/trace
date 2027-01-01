@@ -958,7 +958,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {
                     id: "dark" as const,
                     title: "Dark",
-                    subtitle: "Low-glare dark WhatsApp iOS palette",
+                    subtitle: "Pure black OLED dark mode",
                   },
                 ]
               ).map((opt, idx) => {
@@ -989,83 +989,103 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ================================================================= */}
         {subPage === "biometrics" && (
           <div className="px-4 sm:px-0 space-y-4">
-            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-[10px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
-                  <Fingerprint className="w-6 h-6" />
+            {/* Native iOS Screen Lock Toggle Card */}
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+              <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-[9px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
+                    <Fingerprint className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[16px] font-medium text-[var(--wa-ink)] leading-snug">
+                      Require {bioLabel}
+                    </p>
+                    <p className="text-[12.5px] text-[var(--wa-muted)] leading-snug">
+                      Ask when reopening after fully closing
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0 space-y-1">
-                  <p className="text-[16px] font-semibold text-[var(--wa-ink)]">
-                    Require {bioLabel} on Launch
-                  </p>
-                  <p className="text-[13.5px] text-[var(--wa-muted)] leading-snug">
-                    When enabled on this device, Trace asks for your {bioLabel} whenever you reopen
-                    the app after fully closing it. Brief app switches stay unlocked.
-                  </p>
-                </div>
-              </div>
 
-              {bioSupported === false && (
-                <div className="p-3 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] text-[13px]">
-                  {bioLabel} is not detected in this browser window. Use Trace over HTTPS on Safari
-                  or Chrome on a device with Touch ID or Face ID.
-                </div>
-              )}
-
-              {bioStatus && (
-                <div
-                  className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
-                    bioStatus.ok
-                      ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
-                      : "bg-[#f12634]/10 text-[var(--wa-red)]"
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={bioEnabled}
+                  aria-label={`Require ${bioLabel}`}
+                  disabled={bioBusy || (!bioEnabled && bioSupported === false)}
+                  onClick={() =>
+                    void (bioEnabled ? handleDisableBiometrics() : handleEnableBiometrics())
+                  }
+                  className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer disabled:opacity-45 ${
+                    bioEnabled ? "bg-[var(--wa-green)]" : "bg-[var(--wa-bar-border)]"
                   }`}
                 >
-                  {bioStatus.ok ? (
-                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  )}
-                  <span>{bioStatus.text}</span>
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                {!bioEnabled ? (
-                  <button
-                    type="button"
-                    disabled={bioBusy || bioSupported === false}
-                    onClick={() => void handleEnableBiometrics()}
-                    className="flex-1 h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
-                  >
-                    {bioBusy ? `Setting up ${bioLabel}...` : `Enable ${bioLabel} Lock`}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      disabled={bioBusy}
-                      onClick={handleLockNow}
-                      className="flex-1 h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
-                    >
-                      Lock Now &amp; Test {bioLabel}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={bioBusy}
-                      onClick={() => void handleDisableBiometrics()}
-                      className="h-11 px-4 rounded-[12px] bg-[var(--wa-search)] hover:opacity-85 text-[var(--wa-red)] text-[15px] font-medium cursor-pointer transition-opacity"
-                    >
-                      {bioBusy ? "Verifying..." : "Turn Off"}
-                    </button>
-                  </>
-                )}
+                  <span
+                    className={`inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.28)] transition-transform ${
+                      bioEnabled ? "translate-x-[20px]" : "translate-x-0"
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 
+            {bioSupported === false && (
+              <div className="p-3.5 rounded-[12px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] text-[13.5px] leading-snug">
+                {bioLabel} is not detected in this browser window. Open Trace over HTTPS on Safari
+                or Chrome on a device with Touch ID or Face ID.
+              </div>
+            )}
+
+            {bioStatus && (
+              <div
+                className={`p-3.5 rounded-[12px] text-[13.5px] flex items-start gap-2.5 ${
+                  bioStatus.ok
+                    ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
+                    : "bg-[#f12634]/12 text-[var(--wa-red)]"
+                }`}
+              >
+                {bioStatus.ok ? (
+                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{bioStatus.text}</span>
+              </div>
+            )}
+
+            {/* Full-Height Native iOS Primary Action Button (never squished on mobile) */}
+            {!bioEnabled ? (
+              <button
+                type="button"
+                disabled={bioBusy || bioSupported === false}
+                onClick={() => void handleEnableBiometrics()}
+                className="w-full min-h-[50px] px-4 py-3 rounded-[14px] bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] active:opacity-90 disabled:bg-[var(--wa-bar-border)] text-white text-[16px] font-semibold cursor-pointer transition-colors"
+              >
+                {bioBusy ? `Setting up ${bioLabel}...` : `Enable ${bioLabel} Lock`}
+              </button>
+            ) : (
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+                <button
+                  type="button"
+                  disabled={bioBusy}
+                  onClick={handleLockNow}
+                  className="w-full min-h-[48px] px-4 py-3 text-left text-[16px] font-medium text-[var(--wa-blue)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  Lock Now &amp; Test {bioLabel}
+                </button>
+                <button
+                  type="button"
+                  disabled={bioBusy}
+                  onClick={() => void handleDisableBiometrics()}
+                  className="w-full min-h-[48px] px-4 py-3 border-t border-[var(--wa-divider)] text-left text-[16px] font-medium text-[var(--wa-red)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {bioBusy ? "Verifying..." : `Turn Off ${bioLabel} Lock`}
+                </button>
+              </div>
+            )}
+
             <p className="px-1 text-[12.5px] text-[var(--wa-muted)] leading-relaxed">
-              Biometric lock is saved per device (enable separately on your iPhone 15 Pro for Face
-              ID and on your MacBook Pro for Touch ID). Your encrypted cloud key remains the
-              cryptographic lock for Turso sync.
+              Saved per device, so enable it separately on your phone and computer. Brief app
+              switches stay unlocked; fully closing the app re-locks it.
             </p>
           </div>
         )}

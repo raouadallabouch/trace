@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   Copy,
   Delete,
@@ -16,6 +17,7 @@ import type { AccountRow, AppSettings, ChatMessage } from "@/types"
 import { ChannelAvatar } from "./ChannelSidebar"
 
 interface CalculatorViewProps {
+  isVisible?: boolean
   settings: AppSettings
   accounts: AccountRow[]
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
@@ -39,6 +41,7 @@ function formatTime(iso: string): string {
 }
 
 export const CalculatorView: React.FC<CalculatorViewProps> = ({
+  isVisible = true,
   settings,
   accounts,
   messages,
@@ -53,9 +56,39 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const [useNativeKeyboard, setUseNativeKeyboard] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [showScrollDown, setShowScrollDown] = useState(false)
 
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const nearBottomRef = useRef(true)
+
+  const getDistanceFromBottom = (): number => {
+    if (typeof window === "undefined") return 0
+    if (window.innerWidth >= 768 && scrollContainerRef.current) {
+      const el = scrollContainerRef.current
+      return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight)
+    }
+    return Math.max(0, document.documentElement.scrollHeight - window.scrollY - window.innerHeight)
+  }
+
+  const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
+    nearBottomRef.current = true
+    setShowScrollDown(false)
+    if (typeof window !== "undefined" && window.innerWidth >= 768 && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({
+        top: scrollContainerRef.current.scrollHeight,
+        behavior,
+      })
+    } else if (typeof window !== "undefined") {
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior,
+      })
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior })
+    }
+  }
 
   const lastAnswer = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -82,8 +115,31 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   }, [expression, accounts, settings.defaultCurrency, lastAnswer])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [messages.length])
+    if (!isVisible) {
+      setShowScrollDown(false)
+      return
+    }
+    const updateScrollState = () => {
+      const dist = getDistanceFromBottom()
+      nearBottomRef.current = dist < 130
+      setShowScrollDown(dist > 130)
+    }
+    const el = scrollContainerRef.current
+    el?.addEventListener("scroll", updateScrollState, { passive: true })
+    window.addEventListener("scroll", updateScrollState, { passive: true })
+    window.addEventListener("resize", updateScrollState, { passive: true })
+    updateScrollState()
+    return () => {
+      el?.removeEventListener("scroll", updateScrollState)
+      window.removeEventListener("scroll", updateScrollState)
+      window.removeEventListener("resize", updateScrollState)
+    }
+  }, [isVisible])
+
+  useEffect(() => {
+    if (!isVisible) return
+    scrollToBottom("smooth")
+  }, [isVisible, messages.length])
 
   const insertToken = (token: string) => {
     setErrorMsg(null)
@@ -229,7 +285,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     "h-11 sm:h-12 rounded-[7px] bg-[var(--wa-keypad-util)] hover:bg-[var(--wa-keypad-util-hover)] active:opacity-80 text-[var(--wa-keypad-ink)] text-[15px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 w-full">
+    <div className="relative flex flex-col flex-1 min-h-0 w-full">
       {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
       <header className="ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)] shrink-0">
         <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
@@ -311,8 +367,9 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         </div>
       </header>
 
-      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) — full-width WhatsApp Desktop framing */}
+      {/* Warm WhatsApp Wallpaper Tape Stream — full-width WhatsApp Desktop framing */}
       <div
+        ref={scrollContainerRef}
         className={`flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 ${
           keypadOpen ? "pb-[370px] md:pb-4" : "pb-[125px] md:pb-4"
         }`}
@@ -409,6 +466,23 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
           <div ref={bottomRef} />
         </div>
       </div>
+
+      {/* Floating Scroll-to-Bottom Button */}
+      {showScrollDown && isVisible && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom("smooth")}
+          aria-label="Scroll to latest calculation"
+          title="Jump to latest calculation"
+          className={`fixed md:absolute right-3.5 sm:right-5 z-20 w-10 h-10 rounded-full bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:scale-95 border border-[var(--wa-divider)] text-[var(--wa-ink)] shadow-[0_3px_12px_rgba(0,0,0,0.26)] flex items-center justify-center transition-all cursor-pointer ${
+            keypadOpen
+              ? "bottom-[362px] md:bottom-[348px]"
+              : "bottom-[118px] md:bottom-[114px]"
+          }`}
+        >
+          <ChevronDown className="w-5 h-5" strokeWidth={2.3} />
+        </button>
+      )}
 
       {/* WhatsApp Composer + Account Balance Chips + Native iOS-Style Keypad */}
       <div className="fixed bottom-0 left-0 right-0 z-30 md:static shrink-0">

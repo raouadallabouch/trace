@@ -25,7 +25,7 @@
         }
       } catch (e) {}
       var isDark = mode === "dark" || (mode === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      var bg = isDark ? "#0b141a" : "#f4f2fa";
+      var bg = isDark ? "#000000" : "#f4f2fa";
       if (isDark) document.documentElement.classList.add("dark");
       else document.documentElement.classList.remove("dark");
       document.documentElement.style.backgroundColor = bg;

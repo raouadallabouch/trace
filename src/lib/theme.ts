@@ -1,7 +1,7 @@
 import type { ThemeMode } from "@/types"
 
 export const LIGHT_SOLID_CHROME_BG = "#f4f2fa"
-export const DARK_SOLID_CHROME_BG = "#0b141a"
+export const DARK_SOLID_CHROME_BG = "#000000"
 
 export function resolveEffectiveDark(mode: ThemeMode): boolean {
   if (mode === "dark") return true
