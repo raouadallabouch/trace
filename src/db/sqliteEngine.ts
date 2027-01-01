@@ -8,8 +8,11 @@ import {
 } from "./persistence"
 import {
   appendEncryptedWalOpToTurso,
+  clearAllVoiceAudioInTurso,
+  deleteVoiceAudioFromTurso,
   executeTursoWriteTransaction,
   fetchTursoRevisionAndStats,
+  fetchVoiceAudioFromTurso,
   inspectTursoWalStatus,
   pullEncryptedWalOpsSince,
   pullFullStateFromTurso,
@@ -18,11 +21,13 @@ import {
   pushChatMessagesToTurso,
   pushFullStateToTurso,
   pushMetaToTurso,
+  uploadVoiceAudioToTurso,
   WAL_COMPACTION_THRESHOLD,
   writeEncryptedWalCheckpointToTurso,
   type EncryptedCheckpointBundle,
   type EncryptedWalOp,
   type LegacyV1VaultBundle,
+  type SyncedVoicePrefs,
   type TursoConfig,
   type TursoFullState,
   type TursoStatement,
@@ -32,6 +37,7 @@ import { normalizeCurrencyCode } from "@/lib/rtl"
 import type {
   AccountRow,
   AccountType,
+  AudioBlobRecord,
   AuditLogRow,
   ChatMessage,
   CloudSyncState,
@@ -320,7 +326,7 @@ function extractAffectedTables(sql: string): string[] {
 }
 
 function hasProtectedAuditMutation(sql: string): boolean {
-  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages|_trace_vault|_trace_vault_checkpoints|_trace_vault_ops)\b/i.test(
+  return /\b(DROP|ALTER|DELETE\s+FROM|TRUNCATE|UPDATE)\b[\s\S]{0,60}\b(?:audit_log|_trace_meta|_trace_chat_messages|_trace_vault|_trace_vault_checkpoints|_trace_vault_ops|_trace_vault_audio)\b/i.test(
     sql
   )
 }
@@ -693,6 +699,17 @@ export class TraceSqliteEngine {
     return { snapshotId, preBytes }
   }
 
+  private getSyncedVoicePrefs(): SyncedVoicePrefs {
+    const vt = loadSettings().voiceTranscription
+    return {
+      language: vt.language,
+      wordTimestamps: vt.wordTimestamps,
+      speakerLabels: vt.speakerLabels,
+      smartTranscription: vt.smartTranscription,
+      customVocabulary: [...vt.customVocabulary],
+    }
+  }
+
   private async buildEncryptedCheckpointBundle(
     chatMessagesOverride?: ChatMessage[]
   ): Promise<EncryptedCheckpointBundle> {
@@ -706,6 +723,7 @@ export class TraceSqliteEngine {
       customInstructions: settings.customInstructions,
       aiMemories: settings.aiMemories,
       tokenUsageTotals: settings.tokenUsageTotals,
+      voicePrefs: this.getSyncedVoicePrefs(),
       chatMessages,
     }
   }
@@ -751,6 +769,15 @@ export class TraceSqliteEngine {
         : {}),
       ...(checkpointBundle.tokenUsageTotals
         ? { tokenUsageTotals: checkpointBundle.tokenUsageTotals }
+        : {}),
+      ...(checkpointBundle.voicePrefs
+        ? {
+            voiceTranscription: {
+              ...currentSettings.voiceTranscription,
+              ...checkpointBundle.voicePrefs,
+              apiKey: currentSettings.voiceTranscription.apiKey,
+            },
+          }
         : {}),
       profile: bundle.profile
         ? { ...currentSettings.profile, ...bundle.profile }
@@ -807,6 +834,15 @@ export class TraceSqliteEngine {
             : {}),
           ...(Array.isArray(op.aiMemories) ? { aiMemories: op.aiMemories } : {}),
           ...(op.tokenUsageTotals ? { tokenUsageTotals: op.tokenUsageTotals } : {}),
+          ...(op.voicePrefs
+            ? {
+                voiceTranscription: {
+                  ...currentSettings.voiceTranscription,
+                  ...op.voicePrefs,
+                  apiKey: currentSettings.voiceTranscription.apiKey,
+                },
+              }
+            : {}),
           profile: { ...currentSettings.profile, ...op.profile },
         })
       } else if (op.kind === "chat_clear") {
@@ -1373,6 +1409,7 @@ export class TraceSqliteEngine {
           customInstructions: settings.customInstructions,
           aiMemories: settings.aiMemories,
           tokenUsageTotals: settings.tokenUsageTotals,
+          voicePrefs: this.getSyncedVoicePrefs(),
         })
         await this.setSyncedSeq(nextSeq)
       } else {
@@ -1389,6 +1426,67 @@ export class TraceSqliteEngine {
       updateSettings({ tursoLastSyncedAt: new Date().toISOString() })
       this.emitChange()
     })
+  }
+
+  /**
+   * Saves a recorded voice clip locally in IndexedDB and uploads it on-demand
+   * (AES-256-GCM encrypted when E2EE is on) to Turso `_trace_vault_audio`.
+   */
+  async saveVoiceAudio(record: AudioBlobRecord): Promise<void> {
+    await this.persistence.saveAudioBlob(record)
+    const config = this.getTursoConfig()
+    if (!config || !this.isOnline()) return
+    const encryptionKey = loadSettings().tursoEncryptionKey.trim() || undefined
+    await uploadVoiceAudioToTurso(
+      config,
+      {
+        id: record.id,
+        mimeType: record.mimeType,
+        base64Data: bytesToBase64(record.bytes),
+        createdAt: record.createdAt,
+        encryptionKey,
+      },
+      this.fetchImpl
+    )
+  }
+
+  /**
+   * Loads a voice clip from local IndexedDB first (0ms), or lazily fetches & decrypts
+   * it from Turso `_trace_vault_audio` on demand and caches it locally for future plays.
+   */
+  async loadVoiceAudio(audioId: string): Promise<AudioBlobRecord | null> {
+    const local = await this.persistence.getAudioBlob(audioId)
+    if (local) return local
+
+    const config = this.getTursoConfig()
+    if (!config || !this.isOnline()) return null
+    const encryptionKey = loadSettings().tursoEncryptionKey.trim() || undefined
+    const remote = await fetchVoiceAudioFromTurso(config, audioId, encryptionKey, this.fetchImpl)
+    if (!remote) return null
+
+    const record: AudioBlobRecord = {
+      id: remote.id,
+      mimeType: remote.mimeType,
+      bytes: base64ToBytes(remote.base64Data),
+      createdAt: remote.createdAt,
+    }
+    await this.persistence.saveAudioBlob(record)
+    return record
+  }
+
+  async deleteVoiceAudio(ids: string[]): Promise<void> {
+    if (ids.length === 0) return
+    await this.persistence.deleteAudioBlobs(ids)
+    const config = this.getTursoConfig()
+    if (!config || !this.isOnline()) return
+    await deleteVoiceAudioFromTurso(config, ids, this.fetchImpl)
+  }
+
+  async clearAllVoiceAudio(): Promise<void> {
+    await this.persistence.clearAudioBlobs()
+    const config = this.getTursoConfig()
+    if (!config || !this.isOnline()) return
+    await clearAllVoiceAudioInTurso(config, this.fetchImpl)
   }
 
   async syncChatMessagesToCloud(messages: ChatMessage[]): Promise<void> {

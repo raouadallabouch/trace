@@ -21,6 +21,15 @@ export interface TokenUsage {
   totalTokens: number
 }
 
+export interface VoiceTranscriptionSettings {
+  apiKey: string
+  language: string // "auto" or BCP-47 code
+  wordTimestamps: boolean
+  speakerLabels: boolean
+  smartTranscription: boolean
+  customVocabulary: string[]
+}
+
 export interface AppSettings {
   apiKey: string
   apiBaseUrl: string
@@ -28,6 +37,7 @@ export interface AppSettings {
   thinkingEnabled: boolean
   showTokenUsage: boolean
   tokenUsageTotals: TokenUsage
+  voiceTranscription: VoiceTranscriptionSettings
   themeMode: ThemeMode
   defaultCurrency: string | null // Strictly unset (null) until user sets or confirms
   tursoUrl: string
@@ -195,6 +205,70 @@ export interface DeepSeekToolCall {
   }
 }
 
+export interface VoiceMessageMeta {
+  audioId: string
+  durationSec: number
+  mimeType: string
+  waveform: number[]
+  transcript: string
+  transcribing?: boolean
+  transcriptionError?: string
+}
+
+export type RichChatCard =
+  | {
+      kind: "balance"
+      title: string
+      accounts: Array<{
+        id: string
+        name: string
+        institution?: string | null
+        accountType: string
+        balance: number
+        currency: string
+      }>
+      totals?: Array<{ currency: string; total: number }>
+    }
+  | {
+      kind: "debt"
+      debts: Array<{
+        id: string
+        person: string
+        direction: DebtDirection
+        originalAmount: number
+        remainingAmount: number
+        currency: string
+        status: DebtStatus
+        occurredAt: string
+        reason?: string
+      }>
+    }
+  | {
+      kind: "receipt"
+      receiptId: string
+      tone: "create" | "update" | "delete" | "transfer" | "memory"
+      label: string
+      title: string
+      subtitle?: string
+      amountText?: string
+      amountPositive?: boolean
+      badge?: string
+      date?: string
+      fromLabel?: string
+      toLabel?: string
+      balanceBefore?: string
+      balanceAfter?: string
+      snapshotId?: string
+      undone?: boolean
+    }
+
+export interface AudioBlobRecord {
+  id: string
+  mimeType: string
+  bytes: Uint8Array
+  createdAt: string
+}
+
 export interface ChatMessage {
   id: string
   channelId?: ChatChannelId
@@ -202,6 +276,8 @@ export interface ChatMessage {
   content: string
   reasoningContent?: string
   toolReceipts?: ToolExecutionReceipt[]
+  richCards?: RichChatCard[]
+  voiceMeta?: VoiceMessageMeta
   tokenUsage?: TokenUsage
   createdAt: string
   error?: string

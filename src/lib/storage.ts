@@ -1,10 +1,59 @@
-import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode, TokenUsage, UserProfile } from "@/types"
+import type {
+  AiMemoryItem,
+  AppSettings,
+  GenderOption,
+  ThemeMode,
+  TokenUsage,
+  UserProfile,
+  VoiceTranscriptionSettings,
+} from "@/types"
 import { normalizeCurrencyCode } from "./rtl"
 
 const STORAGE_KEY = "trace_settings_v1"
 
 export const DEFAULT_API_BASE_URL = "https://api.deepseek.com"
 export const DEFAULT_MODEL_ID = "deepseek-flash"
+
+export function createDefaultVoiceTranscriptionSettings(): VoiceTranscriptionSettings {
+  return {
+    apiKey: "",
+    language: "auto",
+    wordTimestamps: false,
+    speakerLabels: false,
+    smartTranscription: false,
+    customVocabulary: [],
+  }
+}
+
+export function sanitizeVoiceTranscription(raw: unknown): VoiceTranscriptionSettings {
+  const defaults = createDefaultVoiceTranscriptionSettings()
+  if (!raw || typeof raw !== "object") return defaults
+  const rec = raw as Partial<VoiceTranscriptionSettings>
+  const apiKey = typeof rec.apiKey === "string" ? rec.apiKey.trim() : ""
+  const language =
+    typeof rec.language === "string" && rec.language.trim() ? rec.language.trim() : "auto"
+  const smartTranscription = Boolean(rec.smartTranscription)
+  const wordTimestamps = smartTranscription ? false : Boolean(rec.wordTimestamps)
+  const speakerLabels = smartTranscription ? false : Boolean(rec.speakerLabels)
+  const customVocabulary = Array.isArray(rec.customVocabulary)
+    ? Array.from(
+        new Set(
+          rec.customVocabulary
+            .filter((t): t is string => typeof t === "string")
+            .map((t) => t.trim())
+            .filter((t) => t.length > 0 && t.length <= 64)
+        )
+      ).slice(0, 1000)
+    : []
+  return {
+    apiKey,
+    language,
+    wordTimestamps,
+    speakerLabels,
+    smartTranscription,
+    customVocabulary,
+  }
+}
 
 export function createDefaultSettings(): AppSettings {
   return {
@@ -18,6 +67,7 @@ export function createDefaultSettings(): AppSettings {
       completionTokens: 0,
       totalTokens: 0,
     },
+    voiceTranscription: createDefaultVoiceTranscriptionSettings(),
     themeMode: "system",
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
     tursoUrl: "",
@@ -237,6 +287,7 @@ export function loadSettings(): AppSettings {
       thinkingEnabled: false,
       showTokenUsage: Boolean(parsed.showTokenUsage),
       tokenUsageTotals: sanitizeTokenUsage(parsed.tokenUsageTotals),
+      voiceTranscription: sanitizeVoiceTranscription(parsed.voiceTranscription),
       themeMode:
         parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system"
           ? (parsed.themeMode as ThemeMode)
@@ -283,6 +334,7 @@ export function saveSettings(next: AppSettings): AppSettings {
     thinkingEnabled: false,
     showTokenUsage: Boolean(next.showTokenUsage),
     tokenUsageTotals: sanitizeTokenUsage(next.tokenUsageTotals),
+    voiceTranscription: sanitizeVoiceTranscription(next.voiceTranscription),
     themeMode:
       next.themeMode === "light" || next.themeMode === "dark" || next.themeMode === "system"
         ? next.themeMode
@@ -309,7 +361,12 @@ export function saveSettings(next: AppSettings): AppSettings {
   return sanitized
 }
 
-export function updateSettings(partial: Partial<Omit<AppSettings, "profile">> & { profile?: Partial<UserProfile> }): AppSettings {
+export function updateSettings(
+  partial: Partial<Omit<AppSettings, "profile" | "voiceTranscription">> & {
+    profile?: Partial<UserProfile>
+    voiceTranscription?: Partial<VoiceTranscriptionSettings>
+  }
+): AppSettings {
   const current = loadSettings()
   const merged: AppSettings = {
     ...current,
@@ -317,6 +374,10 @@ export function updateSettings(partial: Partial<Omit<AppSettings, "profile">> & 
     profile: {
       ...current.profile,
       ...(partial.profile ?? {}),
+    },
+    voiceTranscription: {
+      ...current.voiceTranscription,
+      ...(partial.voiceTranscription ?? {}),
     },
   }
   return saveSettings(merged)

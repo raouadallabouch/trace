@@ -8,8 +8,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Loader2,
   Lock,
+  Mic,
+  Pause,
   RotateCcw,
   Send,
   Settings,
@@ -22,7 +25,14 @@ import {
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getMessageChannelId, type TraceChannelConfig } from "@/ai/channels"
 import { runAccountantTurn } from "@/ai/deepseekClient"
+import { formatVoicePromptForAi, transcribeVoiceAudio } from "@/ai/geminiTranscribe"
+import { buildRichCardsForTurn, shouldHideActionsTraceBar } from "@/ai/richCards"
 import type { ProposedWriteAction } from "@/ai/tools"
+import {
+  formatVoiceDuration,
+  VoiceAudioRecorder,
+  type RecordedVoiceClip,
+} from "@/lib/audioRecorder"
 import {
   getDeviceBiometricLabel,
   verifyActionPasskey,
@@ -32,6 +42,8 @@ import { addTokenUsage, loadSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
 import { ChannelAvatar } from "./ChannelSidebar"
 import MarkdownContent from "./MarkdownContent"
+import RichChatCards from "./RichChatCards"
+import VoiceMessageBubble from "./VoiceMessageBubble"
 
 interface ChatViewProps {
   channel: TraceChannelConfig
@@ -420,11 +432,50 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [approvalError, setApprovalError] = useState<string | null>(null)
 
+  // WhatsApp Voice Recording State (Hold to record / Release to send / Slide left to cancel / Slide up to lock)
+  const [recPhase, setRecPhase] = useState<"idle" | "holding" | "locked">("idle")
+  const [recElapsedSec, setRecElapsedSec] = useState(0)
+  const [recPaused, setRecPaused] = useState(false)
+  const [recLiveBars, setRecLiveBars] = useState<number[]>([])
+  const [recDragOffset, setRecDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [voiceHint, setVoiceHint] = useState<string | null>(null)
+
+  const recorderRef = useRef<VoiceAudioRecorder | null>(null)
+  const recIntentRef = useRef<"idle" | "starting" | "holding" | "locked" | "cancelled">("idle")
+  const recPointerRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    startedAt: number
+  } | null>(null)
+  const voiceHintTimerRef = useRef<number | null>(null)
+
   const abortRef = useRef<AbortController | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const nearBottomRef = useRef(true)
+
+  const showVoiceHint = (text: string, durationMs = 2400) => {
+    setVoiceHint(text)
+    if (voiceHintTimerRef.current !== null) {
+      window.clearTimeout(voiceHintTimerRef.current)
+    }
+    voiceHintTimerRef.current = window.setTimeout(() => {
+      setVoiceHint(null)
+      voiceHintTimerRef.current = null
+    }, durationMs)
+  }
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel()
+      recorderRef.current = null
+      if (voiceHintTimerRef.current !== null) {
+        window.clearTimeout(voiceHintTimerRef.current)
+      }
+    }
+  }, [])
 
   const inputHasArabic = hasArabic(input)
   const bioLabel = getDeviceBiometricLabel()
@@ -517,6 +568,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
           toolReceipts: msg.toolReceipts.map((r) =>
             r.id === receiptId ? { ...r, undone: true } : r
           ),
+          ...(msg.richCards
+            ? {
+                richCards: msg.richCards.map((c) =>
+                  c.kind === "receipt" && c.receiptId === receiptId ? { ...c, undone: true } : c
+                ),
+              }
+            : {}),
         }
       })
       onChannelMessagesChange(channel.id, updated)
@@ -536,6 +594,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
         setUndoBanner(`${bioLabel} verification was cancelled.`)
         return
       }
+      const audioIds = messages
+        .map((m) => m.voiceMeta?.audioId)
+        .filter((id): id is string => Boolean(id))
+      if (audioIds.length > 0) {
+        void engine.deleteVoiceAudio(audioIds).catch(() => {})
+      }
       onChannelMessagesChange(channel.id, [])
       setConfirmClear(false)
     } catch (err) {
@@ -544,24 +608,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
-  const sendMessage = async (overrideText?: string) => {
-    const text = (overrideText ?? input).trim()
-    if (!text || isStreaming || readOnlyOffline) return
-
-    const userMsg: ChatMessage = {
-      id: `msg_${Date.now().toString(36)}_${channel.id}_u`,
-      channelId: channel.id,
-      role: "user",
-      content: text,
-      createdAt: new Date().toISOString(),
-    }
-
-    // Immediate 0ms display & composer clear before any cloud sync or AI network call
-    nearBottomRef.current = true
-    setShowScrollDown(false)
-    const optimisticMessages = [...messages, userMsg]
-    if (!overrideText) setInput("")
-    onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
+  const executeAiTurn = async (params: {
+    userMsg: ChatMessage
+    promptText: string
+    basePrior: ChatMessage[]
+    optimisticList: ChatMessage[]
+    effectiveSettings: AppSettings
+  }) => {
+    const { userMsg, promptText } = params
+    let basePriorMessages = params.basePrior
+    let currentMessages = params.optimisticList
+    let effectiveSettings = params.effectiveSettings
 
     setIsStreaming(true)
     onStreamingChange?.(channel.id, true)
@@ -575,9 +632,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const accumulatedReceipts: ToolExecutionReceipt[] = []
     let streamedContent = ""
     let streamedReasoning = ""
-    let basePriorMessages = messages
-    let currentMessages = optimisticMessages
-    let effectiveSettings = settings
 
     try {
       if (engine.isCloudEnabled() && engine.isOnline()) {
@@ -603,7 +657,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       const result = await runAccountantTurn({
         channelId: channel.id,
-        userInput: text,
+        userInput: promptText,
         priorMessages: basePriorMessages,
         settings: effectiveSettings,
         engine,
@@ -660,6 +714,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )
           : currentMessages
 
+      const richCards = buildRichCardsForTurn({
+        receipts: result.toolReceipts,
+        engine,
+        userInput: promptText,
+        assistantContent: result.content,
+      })
+
       const assistantMsg: ChatMessage = {
         id: `msg_${Date.now().toString(36)}_${channel.id}_a`,
         channelId: channel.id,
@@ -667,6 +728,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         content: result.content,
         reasoningContent: result.reasoningContent || undefined,
         toolReceipts: result.toolReceipts.length > 0 ? result.toolReceipts : undefined,
+        richCards: richCards.length > 0 ? richCards : undefined,
         tokenUsage: turnUsage,
         apiTurnMessages: result.apiTurnMessages,
         createdAt: new Date().toISOString(),
@@ -708,6 +770,391 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setLiveToolStatus(null)
       setLiveReceipts([])
     }
+  }
+
+  const sendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim()
+    if (!text || isStreaming || readOnlyOffline) return
+
+    const userMsg: ChatMessage = {
+      id: `msg_${Date.now().toString(36)}_${channel.id}_u`,
+      channelId: channel.id,
+      role: "user",
+      content: text,
+      createdAt: new Date().toISOString(),
+    }
+
+    // Immediate 0ms display & composer clear before any cloud sync or AI network call
+    nearBottomRef.current = true
+    setShowScrollDown(false)
+    const optimisticMessages = [...messages, userMsg]
+    if (!overrideText) setInput("")
+    onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
+
+    await executeAiTurn({
+      userMsg,
+      promptText: text,
+      basePrior: messages,
+      optimisticList: optimisticMessages,
+      effectiveSettings: settings,
+    })
+  }
+
+  const sendVoiceClip = async (clip: RecordedVoiceClip) => {
+    if (isStreaming || readOnlyOffline) return
+    const latestSettings = loadSettings()
+    const audioId = `aud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+    const createdAt = new Date().toISOString()
+
+    // Save locally in IndexedDB + upload AES-256-GCM encrypted copy to Turso in background
+    void engine
+      .saveVoiceAudio({
+        id: audioId,
+        mimeType: clip.mimeType,
+        bytes: clip.bytes,
+        createdAt,
+      })
+      .catch(() => {})
+
+    const voiceMsg: ChatMessage = {
+      id: `msg_${Date.now().toString(36)}_${channel.id}_v`,
+      channelId: channel.id,
+      role: "user",
+      content: "",
+      voiceMeta: {
+        audioId,
+        durationSec: clip.durationSec,
+        mimeType: clip.mimeType,
+        waveform: clip.waveform,
+        transcript: "",
+        transcribing: true,
+      },
+      createdAt,
+    }
+
+    nearBottomRef.current = true
+    setShowScrollDown(false)
+    const optimisticMessages = [...messages, voiceMsg]
+    onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
+
+    try {
+      const { transcript } = await transcribeVoiceAudio({
+        audioBytes: clip.bytes,
+        mimeType: clip.mimeType,
+        settings: latestSettings.voiceTranscription,
+      })
+
+      const trimmed = transcript.trim()
+      if (!trimmed) {
+        const emptyUpdated = optimisticMessages.map((m) =>
+          m.id === voiceMsg.id && m.voiceMeta
+            ? {
+                ...m,
+                voiceMeta: {
+                  ...m.voiceMeta,
+                  transcribing: false,
+                  transcriptionError: "No speech detected.",
+                },
+              }
+            : m
+        )
+        onChannelMessagesChange(channel.id, emptyUpdated)
+        return
+      }
+
+      const aiPrompt = formatVoicePromptForAi(trimmed)
+      const finalizedVoiceMsg: ChatMessage = {
+        ...voiceMsg,
+        content: aiPrompt,
+        voiceMeta: {
+          ...voiceMsg.voiceMeta!,
+          transcript: trimmed,
+          transcribing: false,
+          transcriptionError: undefined,
+        },
+      }
+      const listWithTranscript = optimisticMessages.map((m) =>
+        m.id === voiceMsg.id ? finalizedVoiceMsg : m
+      )
+      onChannelMessagesChange(channel.id, listWithTranscript, { skipCloudSync: true })
+
+      await executeAiTurn({
+        userMsg: finalizedVoiceMsg,
+        promptText: aiPrompt,
+        basePrior: messages,
+        optimisticList: listWithTranscript,
+        effectiveSettings: latestSettings,
+      })
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : "Could not transcribe voice message."
+      const failedList = optimisticMessages.map((m) =>
+        m.id === voiceMsg.id && m.voiceMeta
+          ? {
+              ...m,
+              voiceMeta: {
+                ...m.voiceMeta,
+                transcribing: false,
+                transcriptionError: errMsg,
+              },
+            }
+          : m
+      )
+      onChannelMessagesChange(channel.id, failedList)
+    }
+  }
+
+  const handleRetryVoiceTranscribe = async (targetMsg: ChatMessage) => {
+    if (!targetMsg.voiceMeta || isStreaming || readOnlyOffline) return
+    const latestSettings = loadSettings()
+    if (!latestSettings.voiceTranscription.apiKey.trim()) {
+      showVoiceHint("Add your Google Gemini API key in Settings -> Voice Transcription.", 3200)
+      return
+    }
+    const audioRec = await engine.loadVoiceAudio(targetMsg.voiceMeta.audioId)
+    if (!audioRec) {
+      showVoiceHint("Audio file is not available on this device.", 2600)
+      return
+    }
+
+    const markBusy = messages.map((m) =>
+      m.id === targetMsg.id && m.voiceMeta
+        ? {
+            ...m,
+            voiceMeta: { ...m.voiceMeta, transcribing: true, transcriptionError: undefined },
+          }
+        : m
+    )
+    onChannelMessagesChange(channel.id, markBusy, { skipCloudSync: true })
+
+    try {
+      const { transcript } = await transcribeVoiceAudio({
+        audioBytes: audioRec.bytes,
+        mimeType: audioRec.mimeType,
+        settings: latestSettings.voiceTranscription,
+      })
+      const trimmed = transcript.trim()
+      if (!trimmed) {
+        onChannelMessagesChange(
+          channel.id,
+          markBusy.map((m) =>
+            m.id === targetMsg.id && m.voiceMeta
+              ? {
+                  ...m,
+                  voiceMeta: {
+                    ...m.voiceMeta,
+                    transcribing: false,
+                    transcriptionError: "No speech detected.",
+                  },
+                }
+              : m
+          )
+        )
+        return
+      }
+
+      const aiPrompt = formatVoicePromptForAi(trimmed)
+      const finalized: ChatMessage = {
+        ...targetMsg,
+        content: aiPrompt,
+        voiceMeta: {
+          ...targetMsg.voiceMeta,
+          transcript: trimmed,
+          transcribing: false,
+          transcriptionError: undefined,
+        },
+      }
+      const nextList = markBusy.map((m) => (m.id === targetMsg.id ? finalized : m))
+      onChannelMessagesChange(channel.id, nextList, { skipCloudSync: true })
+
+      const idx = nextList.findIndex((m) => m.id === targetMsg.id)
+      await executeAiTurn({
+        userMsg: finalized,
+        promptText: aiPrompt,
+        basePrior: idx >= 0 ? nextList.slice(0, idx) : messages,
+        optimisticList: nextList,
+        effectiveSettings: latestSettings,
+      })
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Could not transcribe voice message."
+      onChannelMessagesChange(
+        channel.id,
+        markBusy.map((m) =>
+          m.id === targetMsg.id && m.voiceMeta
+            ? {
+                ...m,
+                voiceMeta: { ...m.voiceMeta, transcribing: false, transcriptionError: errMsg },
+              }
+            : m
+        )
+      )
+    }
+  }
+
+  const resetRecordingUi = () => {
+    recIntentRef.current = "idle"
+    recPointerRef.current = null
+    setRecPhase("idle")
+    setRecElapsedSec(0)
+    setRecPaused(false)
+    setRecLiveBars([])
+    setRecDragOffset({ x: 0, y: 0 })
+  }
+
+  const handleCancelRecording = () => {
+    recorderRef.current?.cancel()
+    recorderRef.current = null
+    resetRecordingUi()
+  }
+
+  const handleTogglePauseRecording = () => {
+    const rec = recorderRef.current
+    if (!rec) return
+    if (rec.isPaused()) {
+      rec.resume()
+      setRecPaused(false)
+    } else {
+      rec.pause()
+      setRecPaused(true)
+    }
+  }
+
+  const handleFinishAndSendRecording = async () => {
+    const rec = recorderRef.current
+    recorderRef.current = null
+    resetRecordingUi()
+    if (!rec) return
+    try {
+      const clip = await rec.stop()
+      if (clip.bytes.byteLength > 0) {
+        void sendVoiceClip(clip)
+      }
+    } catch (err) {
+      showVoiceHint(err instanceof Error ? err.message : "Could not save audio.", 2600)
+    }
+  }
+
+  const handleMicPointerDown = async (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button === 2 || isStreaming || readOnlyOffline || recIntentRef.current !== "idle") return
+    e.preventDefault()
+
+    const latestSettings = loadSettings()
+    if (!latestSettings.voiceTranscription.apiKey.trim()) {
+      showVoiceHint("Add your Google Gemini API key in Settings -> Voice Transcription.", 3200)
+      return
+    }
+    if (!latestSettings.apiKey.trim()) {
+      showVoiceHint("Add your DeepSeek API key in Settings first.", 2800)
+      return
+    }
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // ignore on unsupported pointer capture
+    }
+
+    recIntentRef.current = "starting"
+    recPointerRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startedAt: performance.now(),
+    }
+    setRecPhase("holding")
+    setRecElapsedSec(0)
+    setRecPaused(false)
+    setRecLiveBars([])
+    setRecDragOffset({ x: 0, y: 0 })
+
+    const rec = new VoiceAudioRecorder()
+    recorderRef.current = rec
+    try {
+      await rec.start({
+        onLevel: (level, elapsedSec) => {
+          setRecElapsedSec(elapsedSec)
+          setRecLiveBars((prev) => {
+            const next = [...prev, level]
+            return next.length > 32 ? next.slice(next.length - 32) : next
+          })
+        },
+        onAutoStop: () => {
+          void handleFinishAndSendRecording()
+        },
+      })
+      const currentIntent: string = recIntentRef.current
+      if (currentIntent === "cancelled") {
+        rec.cancel()
+        recorderRef.current = null
+        resetRecordingUi()
+        return
+      }
+      if (currentIntent === "starting") {
+        recIntentRef.current = "holding"
+      }
+    } catch (err) {
+      rec.cancel()
+      recorderRef.current = null
+      resetRecordingUi()
+      const msg =
+        err instanceof DOMException && err.name === "NotAllowedError"
+          ? "Microphone permission was denied. Allow mic access in browser settings."
+          : err instanceof Error
+            ? err.message
+            : "Could not start microphone."
+      showVoiceHint(msg, 3400)
+    }
+  }
+
+  const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const pt = recPointerRef.current
+    if (!pt || pt.pointerId !== e.pointerId) return
+    if (recIntentRef.current !== "holding" && recIntentRef.current !== "starting") return
+
+    const dx = Math.min(0, e.clientX - pt.startX)
+    const dy = Math.min(0, e.clientY - pt.startY)
+    setRecDragOffset({ x: dx, y: dy })
+
+    // Slide left to cancel (exact WhatsApp feel)
+    if (dx <= -88) {
+      recIntentRef.current = "cancelled"
+      handleCancelRecording()
+      showVoiceHint("Recording cancelled", 1400)
+      return
+    }
+
+    // Slide up to lock hands-free mode
+    if (dy <= -52) {
+      recIntentRef.current = "locked"
+      recPointerRef.current = null
+      setRecPhase("locked")
+      setRecDragOffset({ x: 0, y: 0 })
+      try {
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          navigator.vibrate(12)
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const handleMicPointerUpOrCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const pt = recPointerRef.current
+    if (!pt || pt.pointerId !== e.pointerId) return
+    if (recIntentRef.current === "locked" || recIntentRef.current === "idle") return
+
+    const heldMs = performance.now() - pt.startedAt
+    if (recIntentRef.current === "starting" || heldMs < 350) {
+      recIntentRef.current = "cancelled"
+      recorderRef.current?.cancel()
+      recorderRef.current = null
+      resetRecordingUi()
+      showVoiceHint("Hold to record, release to send", 2200)
+      return
+    }
+
+    void handleFinishAndSendRecording()
   }
 
   const handleApprovePending = async () => {
@@ -988,42 +1435,76 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 )}
 
                 {isUser ? (
-                  /* Outgoing Green Bubble (#E4FFD5) */
-                  <div className="flex justify-end wa-bubble-in">
-                    <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
-                      <p
-                        dir={userDir}
-                        lang={userDir === "rtl" ? "ar" : undefined}
-                        className={`text-[15.5px] leading-[1.44] whitespace-pre-wrap break-words text-pretty ${
-                          userDir === "rtl" ? "font-arabic text-right" : "font-sans text-left"
-                        }`}
-                      >
-                        {msg.content}
-                      </p>
-                      <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
-                        {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0 && (
-                          <span
-                            dir="ltr"
-                            className="text-[10.5px] text-[var(--wa-ink)]/50 tabular-nums me-1"
-                            title={`Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} tokens`}
-                          >
-                            {formatCompactTokens(msg.tokenUsage.promptTokens)} tok
+                  msg.voiceMeta ? (
+                    <VoiceMessageBubble
+                      message={msg}
+                      engine={engine}
+                      timeLabel={formatTime(msg.createdAt)}
+                      tokenLabel={
+                        settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0
+                          ? `${formatCompactTokens(msg.tokenUsage.promptTokens)} tok`
+                          : null
+                      }
+                      tokenTooltip={
+                        settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0
+                          ? `Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} tokens`
+                          : undefined
+                      }
+                      onRetryTranscribe={
+                        readOnlyOffline ? undefined : (m) => void handleRetryVoiceTranscribe(m)
+                      }
+                    />
+                  ) : (
+                    /* Outgoing Green Bubble (#E4FFD5) */
+                    <div className="flex justify-end wa-bubble-in">
+                      <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                        <p
+                          dir={userDir}
+                          lang={userDir === "rtl" ? "ar" : undefined}
+                          className={`text-[15.5px] leading-[1.44] whitespace-pre-wrap break-words text-pretty ${
+                            userDir === "rtl" ? "font-arabic text-right" : "font-sans text-left"
+                          }`}
+                        >
+                          {msg.content}
+                        </p>
+                        <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
+                          {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0 && (
+                            <span
+                              dir="ltr"
+                              className="text-[10.5px] text-[var(--wa-ink)]/50 tabular-nums me-1"
+                              title={`Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} tokens`}
+                            >
+                              {formatCompactTokens(msg.tokenUsage.promptTokens)} tok
+                            </span>
+                          )}
+                          <span className="text-[11px] text-[var(--wa-ink)]/65 tabular-nums">
+                            {formatTime(msg.createdAt)}
                           </span>
-                        )}
-                        <span className="text-[11px] text-[var(--wa-ink)]/65 tabular-nums">
-                          {formatTime(msg.createdAt)}
-                        </span>
-                        <CheckCheck className="w-[15px] h-[15px] text-[var(--wa-check)]" />
+                          <CheckCheck className="w-[15px] h-[15px] text-[var(--wa-check)]" />
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )
                 ) : (
                   /* Incoming White Bubble (#FFFFFF) */
                   <div className="flex justify-start wa-bubble-in">
                     <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2.5 wa-bubble-shadow">
-                      {msg.toolReceipts && msg.toolReceipts.length > 0 && (
-                        <ThinkingTraceBlock
-                          toolReceipts={msg.toolReceipts}
+                      {msg.toolReceipts &&
+                        msg.toolReceipts.length > 0 &&
+                        !shouldHideActionsTraceBar(msg.toolReceipts, msg.richCards) && (
+                          <ThinkingTraceBlock
+                            toolReceipts={msg.toolReceipts}
+                            onUndo={
+                              readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
+                            }
+                            undoingId={undoingId}
+                          />
+                        )}
+
+                      {msg.richCards && msg.richCards.length > 0 && (
+                        <RichChatCards
+                          cards={msg.richCards}
+                          onOpenDatabase={onOpenDatabase}
                           onUndo={
                             readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
                           }
@@ -1302,46 +1783,173 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
         )}
 
-        <div className="w-full flex items-end gap-2.5">
-          {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom, exact 38px min-height centered with Send circle) */}
-          <div className="flex-1 min-w-0 min-h-[38px] flex items-center bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-4 py-[7px] transition-colors">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              dir="auto"
-              enterKeyHint="send"
-              lang={inputHasArabic ? "ar" : undefined}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={isStreaming || readOnlyOffline}
-              placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
-              className={`block w-full m-0 p-0 bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none leading-[22px] max-h-[130px] disabled:cursor-not-allowed ${
-                inputHasArabic ? "font-arabic" : "font-sans"
-              }`}
-            />
-          </div>
+        <div className="relative w-full flex items-end gap-2.5">
+          {/* Brief WhatsApp floating hint tooltip above Mic button (e.g. "Hold to record, release to send") */}
+          {voiceHint && (
+            <div className="pointer-events-none absolute -top-11 right-0 z-30 px-3 py-1.5 rounded-full bg-[var(--wa-ink-strong)] text-[var(--wa-surface)] text-[12px] font-medium shadow-md whitespace-nowrap wa-overlay-in">
+              {voiceHint}
+            </div>
+          )}
 
-          {/* Exact Figma Circular #0E7EF8 Send Button / Stop Button */}
-          {isStreaming ? (
-            <button
-              type="button"
-              onClick={handleStop}
-              aria-label="Stop generation"
-              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-red)] hover:opacity-90 text-white flex items-center justify-center shrink-0 cursor-pointer transition-opacity"
+          {/* Floating Lock capsule sliding up above Mic while holding */}
+          {recPhase === "holding" && (
+            <div
+              style={{
+                transform: `translate3d(0, ${Math.max(-42, recDragOffset.y * 0.7)}px, 0)`,
+              }}
+              className="pointer-events-none absolute -top-[74px] right-[1px] z-30 w-[36px] py-2 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] shadow-[0_6px_20px_rgba(0,0,0,0.2)] flex flex-col items-center gap-1 text-[var(--wa-muted)]"
             >
-              <Square className="w-3.5 h-3.5 fill-current" />
-            </button>
+              <Lock className="w-3.5 h-3.5 text-[var(--wa-blue)]" />
+              <ChevronUp className="w-3 h-3 animate-bounce" />
+            </div>
+          )}
+
+          {recPhase === "locked" ? (
+            /* Hands-free Locked WhatsApp Recording Bar */
+            <div className="w-full min-h-[38px] flex items-center gap-2.5 select-none">
+              <button
+                type="button"
+                onClick={handleCancelRecording}
+                aria-label="Discard voice recording"
+                className="w-[38px] h-[38px] rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[var(--wa-red)] hover:bg-[var(--wa-red)]/10 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-[18px] h-[18px]" />
+              </button>
+
+              <div className="flex-1 min-w-0 h-[38px] rounded-[20px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] px-3.5 flex items-center gap-2.5 overflow-hidden">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    recPaused ? "bg-[var(--wa-muted)]" : "bg-[var(--wa-red)] animate-pulse"
+                  }`}
+                />
+                <span
+                  dir="ltr"
+                  className="text-[14px] font-medium text-[var(--wa-ink)] tabular-nums shrink-0"
+                >
+                  {formatVoiceDuration(recElapsedSec)}
+                </span>
+                <div className="flex-1 flex items-center gap-[2.5px] h-[22px] overflow-hidden">
+                  {(recLiveBars.length > 0 ? recLiveBars : [0.2, 0.35, 0.25, 0.4]).map(
+                    (lvl, idx) => (
+                      <span
+                        key={idx}
+                        style={{ height: `${Math.max(4, Math.round(lvl * 20))}px` }}
+                        className="w-[3px] rounded-full bg-[var(--wa-blue)]/75 shrink-0 transition-[height] duration-75"
+                      />
+                    )
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleTogglePauseRecording}
+                aria-label={recPaused ? "Resume recording" : "Pause recording"}
+                className="w-[38px] h-[38px] rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[var(--wa-red)] hover:bg-[var(--wa-surface-active)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                {recPaused ? (
+                  <Mic className="w-[18px] h-[18px]" />
+                ) : (
+                  <Pause className="w-[17px] h-[17px]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleFinishAndSendRecording()}
+                aria-label="Send voice message"
+                className="w-[38px] h-[38px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <Send className="w-[17px] h-[17px] -translate-x-[1.25px] translate-y-[1.25px]" />
+              </button>
+            </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => void sendMessage()}
-              disabled={!input.trim() || readOnlyOffline}
-              aria-label="Send message"
-              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
-            >
-              <Send className="w-[17px] h-[17px] -translate-x-[1.25px] translate-y-[1.25px]" />
-            </button>
+            <>
+              {recPhase === "holding" ? (
+                /* Active Hold-to-Record Bar with Slide-Left-to-Cancel */
+                <div className="flex-1 min-w-0 h-[38px] flex items-center justify-between gap-2 bg-[var(--wa-surface)] border border-[var(--wa-divider)] rounded-[20px] px-4 overflow-hidden select-none">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--wa-red)] animate-pulse" />
+                    <span
+                      dir="ltr"
+                      className="text-[15px] font-medium text-[var(--wa-ink)] tabular-nums"
+                    >
+                      {formatVoiceDuration(recElapsedSec)}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      transform: `translate3d(${Math.max(-90, recDragOffset.x)}px, 0, 0)`,
+                      opacity: Math.max(0.2, 1 + recDragOffset.x / 100),
+                    }}
+                    className="flex items-center gap-1 text-[13.5px] text-[var(--wa-muted)] whitespace-nowrap"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Slide to cancel</span>
+                  </div>
+                </div>
+              ) : (
+                /* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom, exact 38px min-height centered with Send/Mic circle) */
+                <div className="flex-1 min-w-0 min-h-[38px] flex items-center bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-4 py-[7px] transition-colors">
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    dir="auto"
+                    enterKeyHint="send"
+                    lang={inputHasArabic ? "ar" : undefined}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    disabled={isStreaming || readOnlyOffline}
+                    placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
+                    className={`block w-full m-0 p-0 bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none leading-[22px] max-h-[130px] disabled:cursor-not-allowed ${
+                      inputHasArabic ? "font-arabic" : "font-sans"
+                    }`}
+                  />
+                </div>
+              )}
+
+              {/* Circular Action Button: Stop (streaming) | Send (text non-empty) | Mic (text empty) */}
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  aria-label="Stop generation"
+                  className="w-[38px] h-[38px] rounded-full bg-[var(--wa-red)] hover:opacity-90 text-white flex items-center justify-center shrink-0 cursor-pointer transition-opacity"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : input.trim() && recPhase === "idle" ? (
+                <button
+                  type="button"
+                  onClick={() => void sendMessage()}
+                  disabled={readOnlyOffline}
+                  aria-label="Send message"
+                  className="w-[38px] h-[38px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <Send className="w-[17px] h-[17px] -translate-x-[1.25px] translate-y-[1.25px]" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={readOnlyOffline}
+                  onPointerDown={(e) => void handleMicPointerDown(e)}
+                  onPointerMove={handleMicPointerMove}
+                  onPointerUp={handleMicPointerUpOrCancel}
+                  onPointerCancel={handleMicPointerUpOrCancel}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-label="Hold to record voice message"
+                  className={`w-[38px] h-[38px] rounded-full text-white flex items-center justify-center shrink-0 touch-none select-none cursor-pointer disabled:bg-[var(--wa-bar-border)] disabled:cursor-not-allowed transition-transform duration-150 ${
+                    recPhase === "holding"
+                      ? "bg-[var(--wa-red)] scale-[1.22] shadow-[0_6px_20px_rgba(241,38,52,0.4)]"
+                      : "bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)]"
+                  }`}
+                >
+                  <Mic className="w-[18px] h-[18px]" />
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

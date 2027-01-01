@@ -16,9 +16,11 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  Globe,
   HardDrive,
   KeyRound,
   Lock,
+  Mic,
   Moon,
   Plus,
   RefreshCw,
@@ -28,10 +30,16 @@ import {
   Trash2,
   Upload,
   User,
+  X,
 } from "lucide-react"
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
+import {
+  GEMINI_TRANSCRIBE_MODEL,
+  testGeminiTranscribeConnection,
+  VOICE_LANGUAGE_OPTIONS,
+} from "@/ai/geminiTranscribe"
 import { getBuiltInSystemRulesOverview } from "@/ai/systemPrompt"
 import {
   disableLaunchLockOnly,
@@ -70,6 +78,7 @@ type SettingsSubPage =
   | "appearance"
   | "biometrics"
   | "ai"
+  | "voice"
   | "memory"
   | "cloud"
   | "currency"
@@ -307,8 +316,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
   const [showKey, setShowKey] = useState(false)
-  const [copiedSecret, setCopiedSecret] = useState<"api" | "url" | "token" | "key" | null>(null)
-  const [readyCopySlot, setReadyCopySlot] = useState<"api" | "url" | "token" | "key" | null>(null)
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState(settings.voiceTranscription.apiKey)
+  const [showGeminiKey, setShowGeminiKey] = useState(false)
+  const [testingGemini, setTestingGemini] = useState(false)
+  const [geminiConnResult, setGeminiConnResult] = useState<{ ok: boolean; text: string } | null>(
+    null
+  )
+  const [vocabInput, setVocabInput] = useState("")
+  const [copiedSecret, setCopiedSecret] = useState<"api" | "gemini" | "url" | "token" | "key" | null>(null)
+  const [readyCopySlot, setReadyCopySlot] = useState<"api" | "gemini" | "url" | "token" | "key" | null>(null)
   const readyCopyTimerRef = useRef<number | null>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [baseUrlDraft, setBaseUrlDraft] = useState(settings.apiBaseUrl)
@@ -329,6 +345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Always re-mask all 4 secret fields & clear unlocked copy slots whenever leaving AI or Cloud sub-pages
   useEffect(() => {
     if (subPage !== "ai") setShowKey(false)
+    if (subPage !== "voice") setShowGeminiKey(false)
     if (subPage !== "cloud") {
       setShowTursoUrl(false)
       setShowTursoToken(false)
@@ -373,6 +390,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     setApiKeyDraft(settings.apiKey)
+    setGeminiKeyDraft(settings.voiceTranscription.apiKey)
     setBaseUrlDraft(settings.apiBaseUrl)
     setCurrencyDraft(settings.defaultCurrency ?? "")
     setTursoUrlDraft(settings.tursoUrl)
@@ -449,7 +467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
-  const markCopied = (slot: "api" | "url" | "token" | "key") => {
+  const markCopied = (slot: "api" | "gemini" | "url" | "token" | "key") => {
     setReadyCopySlot(null)
     if (readyCopyTimerRef.current !== null) {
       window.clearTimeout(readyCopyTimerRef.current)
@@ -464,7 +482,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const copyTextSecurely = async (
     value: string,
-    slot: "api" | "url" | "token" | "key"
+    slot: "api" | "gemini" | "url" | "token" | "key"
   ) => {
     const trimmed = value.trim()
     if (!trimmed) {
@@ -580,6 +598,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Invalid currency code.")
     }
+  }
+
+  const handleSaveGeminiKey = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!(await confirmManualBiometric())) return
+    updateSettings({
+      voiceTranscription: { apiKey: geminiKeyDraft.trim() },
+    })
+    notify(true, geminiKeyDraft.trim() ? "Gemini API key saved on this device." : "Gemini API key cleared.")
+  }
+
+  const handleTestGeminiConnection = async () => {
+    setTestingGemini(true)
+    setGeminiConnResult(null)
+    try {
+      const res = await testGeminiTranscribeConnection(geminiKeyDraft)
+      setGeminiConnResult({ ok: res.ok, text: res.message })
+    } finally {
+      setTestingGemini(false)
+    }
+  }
+
+  const updateVoicePref = (
+    patch: Partial<Omit<AppSettings["voiceTranscription"], "apiKey">>
+  ) => {
+    updateSettings({ voiceTranscription: patch })
+    if (engine.isCloudEnabled() && !readOnlyOffline) {
+      void engine.syncMetaToCloud().catch(() => {})
+    }
+  }
+
+  const handleAddVocabularyTerm = (e?: React.FormEvent) => {
+    e?.preventDefault()
+    const raw = vocabInput
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (raw.length === 0) return
+    const nextVocab = Array.from(
+      new Set([...settings.voiceTranscription.customVocabulary, ...raw])
+    ).slice(0, 1000)
+    // Custom vocabulary is mutually exclusive with word timestamps & speaker labels in gemini-transcribe-1
+    updateVoicePref({
+      customVocabulary: nextVocab,
+      wordTimestamps: false,
+      speakerLabels: false,
+    })
+    setVocabInput("")
+  }
+
+  const handleRemoveVocabularyTerm = (term: string) => {
+    updateVoicePref({
+      customVocabulary: settings.voiceTranscription.customVocabulary.filter((t) => t !== term),
+    })
   }
 
   const handleTestConnection = async () => {
@@ -1006,6 +1078,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     appearance: "Appearance",
     biometrics: `${bioLabel} Lock`,
     ai: "AI Engine",
+    voice: "Voice Transcription",
     memory: "Instructions & Memory",
     cloud: "Cloud Sync",
     currency: "Default Currency",
@@ -1147,6 +1220,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settings.apiKey ? "Flash" : undefined}
                 badge={!settings.apiKey ? 1 : null}
                 onClick={() => openSubPage("ai")}
+              />
+              <SettingsRow
+                icon={<Mic className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#34c759]"
+                title="Voice Transcription"
+                value={settings.voiceTranscription.apiKey ? "Ready" : "Off"}
+                hasTopDivider
+                onClick={() => openSubPage("voice")}
               />
               <SettingsRow
                 icon={<Brain className="w-[17px] h-[17px]" />}
@@ -1694,6 +1775,307 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: VOICE TRANSCRIPTION (GEMINI TRANSCRIBE 1)               */}
+        {/* ================================================================= */}
+        {subPage === "voice" && (
+          <div className="px-4 sm:px-0 space-y-5">
+            {/* Gemini API Key Card */}
+            <form onSubmit={(e) => void handleSaveGeminiKey(e)} className="space-y-4">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
+                    Google Gemini API Key
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showGeminiKey ? "text" : "password"}
+                      value={geminiKeyDraft}
+                      onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                      placeholder="AIza..."
+                      autoComplete="off"
+                      className={`${iosInputClass} pr-[78px] font-mono text-[14px]`}
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void toggleSecretVisibility(showGeminiKey, setShowGeminiKey)}
+                        className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
+                        aria-label={showGeminiKey ? "Hide Gemini API key" : "Show Gemini API key"}
+                        title={showGeminiKey ? "Hide" : "Show"}
+                      >
+                        {showGeminiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!geminiKeyDraft.trim()}
+                        onClick={() => void copyTextSecurely(geminiKeyDraft, "gemini")}
+                        className={`h-8 rounded-[8px] flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors ${
+                          readyCopySlot === "gemini"
+                            ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
+                            : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
+                        }`}
+                        aria-label="Copy Gemini API key"
+                        title={readyCopySlot === "gemini" ? "Tap to copy now" : "Copy"}
+                      >
+                        {copiedSecret === "gemini" ? (
+                          <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                        ) : readyCopySlot === "gemini" ? (
+                          <span>Copy</span>
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[12px] text-[var(--wa-muted)]">
+                    Voice notes are transcribed by Google first, then only the text is sent to DeepSeek. Stored only on this device.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-[var(--wa-divider)] flex items-center justify-between text-[14px]">
+                  <span className="text-[var(--wa-muted)]">Model</span>
+                  <span className="font-mono text-[13px] font-medium text-[var(--wa-ink)]">
+                    {GEMINI_TRANSCRIBE_MODEL}
+                  </span>
+                </div>
+
+                {geminiConnResult && (
+                  <div
+                    className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
+                      geminiConnResult.ok
+                        ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
+                        : "bg-[#f12634]/10 text-[var(--wa-red)]"
+                    }`}
+                  >
+                    {geminiConnResult.ok ? (
+                      <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{geminiConnResult.text}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={testingGemini || !geminiKeyDraft.trim()}
+                  onClick={() => void handleTestGeminiConnection()}
+                  className="h-11 rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] hover:border-[var(--wa-blue)] text-[var(--wa-blue)] text-[15px] font-semibold disabled:opacity-45 cursor-pointer transition-colors"
+                >
+                  {testingGemini ? "Testing..." : "Test Connection"}
+                </button>
+                <button
+                  type="submit"
+                  className="h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+                >
+                  Save Key
+                </button>
+              </div>
+            </form>
+
+            {/* Transcription Controls matching Google AI Studio settings */}
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] divide-y divide-[var(--wa-divider)] overflow-hidden">
+              {/* Primary language */}
+              <div className="p-4 space-y-2">
+                <label className="block text-[15px] font-medium text-[var(--wa-ink)]">
+                  Primary language
+                </label>
+                <div className="relative flex items-center">
+                  <Globe className="w-4 h-4 text-[var(--wa-muted)] absolute left-3 pointer-events-none" />
+                  <select
+                    value={settings.voiceTranscription.language}
+                    onChange={(e) => updateVoicePref({ language: e.target.value })}
+                    className="w-full h-11 pl-9 pr-9 rounded-[11px] bg-[var(--wa-search)] border border-transparent focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] outline-none appearance-none cursor-pointer"
+                  >
+                    {VOICE_LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-[var(--wa-muted)] absolute right-3 pointer-events-none" />
+                </div>
+              </div>
+
+              {/* Word timestamps */}
+              <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[15.5px] font-medium text-[var(--wa-ink)] leading-snug">
+                    Word timestamps
+                  </p>
+                  {(settings.voiceTranscription.smartTranscription ||
+                    settings.voiceTranscription.customVocabulary.length > 0) && (
+                    <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
+                      Unavailable with Smart transcription or Custom vocabulary
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.voiceTranscription.wordTimestamps}
+                  aria-label="Word timestamps"
+                  disabled={
+                    settings.voiceTranscription.smartTranscription ||
+                    settings.voiceTranscription.customVocabulary.length > 0
+                  }
+                  onClick={() =>
+                    updateVoicePref({
+                      wordTimestamps: !settings.voiceTranscription.wordTimestamps,
+                    })
+                  }
+                  className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    settings.voiceTranscription.wordTimestamps
+                      ? "bg-[var(--wa-green)]"
+                      : "bg-[var(--wa-bar-border)]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.28)] transition-transform ${
+                      settings.voiceTranscription.wordTimestamps
+                        ? "translate-x-[20px]"
+                        : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Speaker labels */}
+              <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[15.5px] font-medium text-[var(--wa-ink)] leading-snug">
+                    Speaker labels
+                  </p>
+                  {(settings.voiceTranscription.smartTranscription ||
+                    settings.voiceTranscription.customVocabulary.length > 0) && (
+                    <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
+                      Unavailable with Smart transcription or Custom vocabulary
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.voiceTranscription.speakerLabels}
+                  aria-label="Speaker labels"
+                  disabled={
+                    settings.voiceTranscription.smartTranscription ||
+                    settings.voiceTranscription.customVocabulary.length > 0
+                  }
+                  onClick={() =>
+                    updateVoicePref({
+                      speakerLabels: !settings.voiceTranscription.speakerLabels,
+                    })
+                  }
+                  className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    settings.voiceTranscription.speakerLabels
+                      ? "bg-[var(--wa-green)]"
+                      : "bg-[var(--wa-bar-border)]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.28)] transition-transform ${
+                      settings.voiceTranscription.speakerLabels
+                        ? "translate-x-[20px]"
+                        : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Smart transcription */}
+              <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[15.5px] font-medium text-[var(--wa-ink)] leading-snug">
+                    Smart transcription
+                  </p>
+                  <p className="text-[12px] text-[var(--wa-muted)] leading-snug">
+                    Removes filler words and formats spoken numbers cleanly
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.voiceTranscription.smartTranscription}
+                  aria-label="Smart transcription"
+                  onClick={() => {
+                    const nextSmart = !settings.voiceTranscription.smartTranscription
+                    updateVoicePref({
+                      smartTranscription: nextSmart,
+                      ...(nextSmart ? { wordTimestamps: false, speakerLabels: false } : {}),
+                    })
+                  }}
+                  className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer ${
+                    settings.voiceTranscription.smartTranscription
+                      ? "bg-[var(--wa-green)]"
+                      : "bg-[var(--wa-bar-border)]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.28)] transition-transform ${
+                      settings.voiceTranscription.smartTranscription
+                        ? "translate-x-[20px]"
+                        : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Custom vocabulary */}
+              <div className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <label className="text-[15.5px] font-medium text-[var(--wa-ink)] shrink-0">
+                    Custom vocabulary
+                  </label>
+                  <form
+                    onSubmit={handleAddVocabularyTerm}
+                    className="flex-1 max-w-[240px] flex items-center gap-1.5"
+                  >
+                    <input
+                      value={vocabInput}
+                      onChange={(e) => setVocabInput(e.target.value)}
+                      placeholder="Add vocabulary..."
+                      className="flex-1 min-w-0 h-9 px-3 rounded-[9px] bg-[var(--wa-search)] border border-transparent focus:border-[var(--wa-blue)] text-[14px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!vocabInput.trim()}
+                      aria-label="Add vocabulary term"
+                      className="w-9 h-9 rounded-[9px] bg-[var(--wa-blue)] text-white flex items-center justify-center shrink-0 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
+
+                {settings.voiceTranscription.customVocabulary.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {settings.voiceTranscription.customVocabulary.map((term) => (
+                      <span
+                        key={term}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--wa-search)] text-[12.5px] text-[var(--wa-ink)]"
+                      >
+                        <span>{term}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveVocabularyTerm(term)}
+                          aria-label={`Remove ${term}`}
+                          className="text-[var(--wa-muted)] hover:text-[var(--wa-red)] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

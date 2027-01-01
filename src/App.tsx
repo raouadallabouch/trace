@@ -762,6 +762,7 @@ export default function App() {
     dbEngine.assertWritable()
     updateAllMessagesState([])
     await dbEngine.getPersistence().clearChatMessages()
+    await dbEngine.clearAllVoiceAudio().catch(() => {})
     if (dbEngine.isCloudEnabled() && dbEngine.isOnline()) {
       await dbEngine.syncChatMessagesToCloud([])
     }

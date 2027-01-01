@@ -1,8 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb"
-import type { ChatMessage, SnapshotRecord } from "@/types"
+import type { AudioBlobRecord, ChatMessage, SnapshotRecord } from "@/types"
 
 const IDB_NAME = "trace_local_store_v1"
-const IDB_VERSION = 1
+const IDB_VERSION = 2
 const MAX_SNAPSHOTS = 50
 
 interface TraceIdbSchema extends DBSchema {
@@ -25,6 +25,11 @@ interface TraceIdbSchema extends DBSchema {
     value: ChatMessage
     indexes: { "by-created": string }
   }
+  audio_blobs: {
+    key: string
+    value: AudioBlobRecord
+    indexes: { "by-created": string }
+  }
 }
 
 export interface PersistenceAdapter {
@@ -39,6 +44,10 @@ export interface PersistenceAdapter {
   loadChatMessages(): Promise<ChatMessage[]>
   saveChatMessages(messages: ChatMessage[]): Promise<void>
   clearChatMessages(): Promise<void>
+  saveAudioBlob(record: AudioBlobRecord): Promise<void>
+  getAudioBlob(id: string): Promise<AudioBlobRecord | null>
+  deleteAudioBlobs(ids: string[]): Promise<void>
+  clearAudioBlobs(): Promise<void>
   clearAllSqliteAndSnapshots(): Promise<void>
   getStorageEstimate(): Promise<{ usageBytes: number | null; quotaBytes: number | null }>
 }
@@ -61,6 +70,10 @@ class IndexedDbPersistence implements PersistenceAdapter {
           if (!db.objectStoreNames.contains("chat_messages")) {
             const chatStore = db.createObjectStore("chat_messages", { keyPath: "id" })
             chatStore.createIndex("by-created", "createdAt")
+          }
+          if (!db.objectStoreNames.contains("audio_blobs")) {
+            const audioStore = db.createObjectStore("audio_blobs", { keyPath: "id" })
+            audioStore.createIndex("by-created", "createdAt")
           }
         },
       })
@@ -163,6 +176,39 @@ class IndexedDbPersistence implements PersistenceAdapter {
     await db.clear("chat_messages")
   }
 
+  async saveAudioBlob(record: AudioBlobRecord): Promise<void> {
+    const db = await this.getDb()
+    await db.put("audio_blobs", {
+      ...record,
+      bytes: new Uint8Array(record.bytes),
+    })
+  }
+
+  async getAudioBlob(id: string): Promise<AudioBlobRecord | null> {
+    const db = await this.getDb()
+    const rec = await db.get("audio_blobs", id)
+    if (!rec) return null
+    return {
+      ...rec,
+      bytes: rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes),
+    }
+  }
+
+  async deleteAudioBlobs(ids: string[]): Promise<void> {
+    if (ids.length === 0) return
+    const db = await this.getDb()
+    const tx = db.transaction("audio_blobs", "readwrite")
+    for (const id of ids) {
+      await tx.store.delete(id)
+    }
+    await tx.done
+  }
+
+  async clearAudioBlobs(): Promise<void> {
+    const db = await this.getDb()
+    await db.clear("audio_blobs")
+  }
+
   async clearAllSqliteAndSnapshots(): Promise<void> {
     const db = await this.getDb()
     await db.clear("sqlite_files")
@@ -191,6 +237,7 @@ export class MemoryPersistence implements PersistenceAdapter {
   private syncedSeq: number | null = null
   private snapshots = new Map<string, SnapshotRecord>()
   private messages: ChatMessage[] = []
+  private audioBlobs = new Map<string, AudioBlobRecord>()
 
   async loadSqliteBytes(): Promise<Uint8Array | null> {
     return this.sqliteBytes ? new Uint8Array(this.sqliteBytes) : null
@@ -239,6 +286,25 @@ export class MemoryPersistence implements PersistenceAdapter {
 
   async clearChatMessages(): Promise<void> {
     this.messages = []
+  }
+
+  async saveAudioBlob(record: AudioBlobRecord): Promise<void> {
+    this.audioBlobs.set(record.id, { ...record, bytes: new Uint8Array(record.bytes) })
+  }
+
+  async getAudioBlob(id: string): Promise<AudioBlobRecord | null> {
+    const rec = this.audioBlobs.get(id)
+    return rec ? { ...rec, bytes: new Uint8Array(rec.bytes) } : null
+  }
+
+  async deleteAudioBlobs(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      this.audioBlobs.delete(id)
+    }
+  }
+
+  async clearAudioBlobs(): Promise<void> {
+    this.audioBlobs.clear()
   }
 
   async clearAllSqliteAndSnapshots(): Promise<void> {

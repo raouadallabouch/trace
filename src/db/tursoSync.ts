@@ -1,6 +1,14 @@
 import { INITIAL_SCHEMA_SQL } from "./schema"
 import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
-import type { AiMemoryItem, ChatMessage, TokenUsage, UserProfile } from "@/types"
+import type {
+  AiMemoryItem,
+  ChatMessage,
+  TokenUsage,
+  UserProfile,
+  VoiceTranscriptionSettings,
+} from "@/types"
+
+export type SyncedVoicePrefs = Omit<VoiceTranscriptionSettings, "apiKey">
 
 export interface TursoConfig {
   url: string
@@ -51,6 +59,7 @@ export interface EncryptedCheckpointBundle {
   customInstructions?: string
   aiMemories?: AiMemoryItem[]
   tokenUsageTotals?: TokenUsage
+  voicePrefs?: SyncedVoicePrefs
   chatMessages: ChatMessage[]
 }
 
@@ -69,6 +78,7 @@ export type EncryptedWalOp =
       customInstructions?: string
       aiMemories?: AiMemoryItem[]
       tokenUsageTotals?: TokenUsage
+      voicePrefs?: SyncedVoicePrefs
     }
   | {
       format: "trace-e2ee-op-v2"
@@ -978,4 +988,125 @@ export async function pullLatestEncryptedCheckpointAndOps(
     trailingOps.length > 0 ? trailingOps[trailingOps.length - 1].seq : checkpointSeq
 
   return { checkpointSeq, checkpoint, trailingOps, headSeq }
+}
+
+export const TURSO_AUDIO_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS _trace_vault_audio (
+  id TEXT PRIMARY KEY,
+  mime_type TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`
+
+/**
+ * Uploads a single voice audio clip on-demand to Turso `_trace_vault_audio`.
+ * Encrypted with AES-256-GCM when E2EE key is configured; never bundled into SQLite checkpoints.
+ */
+export async function uploadVoiceAudioToTurso(
+  config: TursoConfig,
+  params: {
+    id: string
+    mimeType: string
+    base64Data: string
+    createdAt: string
+    encryptionKey?: string
+  },
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  const key = params.encryptionKey?.trim() ?? ""
+  const payload = key
+    ? await encryptVaultPayload(params.base64Data, key)
+    : `plain:${params.base64Data}`
+
+  await executeTursoPipeline(
+    config,
+    [
+      { sql: TURSO_AUDIO_SCHEMA_SQL },
+      {
+        sql: `INSERT OR REPLACE INTO _trace_vault_audio (id, mime_type, payload, created_at) VALUES (?, ?, ?, ?)`,
+        args: [params.id, params.mimeType, payload, params.createdAt],
+      },
+    ],
+    fetchImpl
+  )
+}
+
+/**
+ * Fetches & decrypts a single voice audio clip on-demand when user taps Play on another device.
+ */
+export async function fetchVoiceAudioFromTurso(
+  config: TursoConfig,
+  audioId: string,
+  encryptionKey?: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ id: string; mimeType: string; base64Data: string; createdAt: string } | null> {
+  try {
+    const [res] = await executeTursoPipeline(
+      config,
+      [
+        {
+          sql: `SELECT id, mime_type, payload, created_at FROM _trace_vault_audio WHERE id = ? LIMIT 1`,
+          args: [audioId],
+        },
+      ],
+      fetchImpl
+    )
+    const row = res.rows[0]
+    if (!row || typeof row.payload !== "string") return null
+    const rawPayload = row.payload
+    let base64Data: string
+    if (rawPayload.startsWith("plain:")) {
+      base64Data = rawPayload.slice(6)
+    } else {
+      const key = encryptionKey?.trim() ?? ""
+      if (!key) {
+        throw new Error("Encryption key is required to play encrypted voice notes from cloud.")
+      }
+      base64Data = await decryptVaultPayload(rawPayload, key)
+    }
+    return {
+      id: String(row.id),
+      mimeType: String(row.mime_type || "audio/webm"),
+      base64Data,
+      createdAt: String(row.created_at || new Date().toISOString()),
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/no such table/i.test(msg)) return null
+    throw err
+  }
+}
+
+export async function deleteVoiceAudioFromTurso(
+  config: TursoConfig,
+  ids: string[],
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  if (ids.length === 0) return
+  try {
+    await executeTursoPipeline(
+      config,
+      ids.map((id) => ({
+        sql: `DELETE FROM _trace_vault_audio WHERE id = ?`,
+        args: [id],
+      })),
+      fetchImpl
+    )
+  } catch {
+    // Ignore if _trace_vault_audio doesn't exist yet
+  }
+}
+
+export async function clearAllVoiceAudioInTurso(
+  config: TursoConfig,
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  try {
+    await executeTursoPipeline(
+      config,
+      [{ sql: `DELETE FROM _trace_vault_audio` }],
+      fetchImpl
+    )
+  } catch {
+    // Ignore if _trace_vault_audio doesn't exist yet
+  }
 }

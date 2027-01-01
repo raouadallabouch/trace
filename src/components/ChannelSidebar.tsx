@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { getMessageChannelId, TRACE_CHANNELS, type TraceChannelConfig } from "@/ai/channels"
 import type { CloudSyncStatusInfo } from "@/db/sqliteEngine"
+import { formatVoiceDuration } from "@/lib/audioRecorder"
 import { formatMoney, hasArabic } from "@/lib/rtl"
 import type { ChatChannelId, ChatMessage } from "@/types"
 
@@ -201,6 +202,9 @@ function getLastMessageForChannel(
 
 function getPreviewText(channel: TraceChannelConfig, lastMsg: ChatMessage | null): string {
   if (!lastMsg) return channel.shortSubtitle
+  if (lastMsg.voiceMeta) {
+    return `Voice message (${formatVoiceDuration(lastMsg.voiceMeta.durationSec)})`
+  }
   if (channel.id === "calculator" && lastMsg.calcMeta) {
     return `${lastMsg.calcMeta.rawExpression} = ${lastMsg.calcMeta.formattedResult}`
   }
