@@ -88,6 +88,22 @@ function formatCompactCell(
 const iosInputClass =
   "h-10 px-3 rounded-[9px] bg-[var(--wa-search)] border border-transparent focus:bg-[var(--wa-surface)] focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none transition-colors"
 
+const HUMAN_AUDIT_LABELS: Record<string, string> = {
+  create_account: "New account",
+  record_transaction: "Transaction",
+  record_transfer: "Transfer",
+  manage_debt: "Debt & Loan",
+  update_user_profile: "Profile",
+  execute_sql_write: "Updated records",
+  manual_sql: "Manual edit",
+  manual_edit: "Manual edit",
+  undo_last_action: "Undo",
+}
+
+function formatAuditLabel(toolName: string): string {
+  return HUMAN_AUDIT_LABELS[toolName] ?? "Change"
+}
+
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
   engine,
   settings,
@@ -141,6 +157,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [sqlReason, setSqlReason] = useState("")
   const [sqlResult, setSqlResult] = useState<SqlQueryResult | null>(null)
   const [sqlWriteFeedback, setSqlWriteFeedback] = useState<string | null>(null)
+  const [showSqlConsole, setShowSqlConsole] = useState(false)
 
   const accountMap = useMemo(() => {
     const m = new Map<string, AccountRow>()
@@ -1369,85 +1386,97 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </section>
             )}
 
-            {/* Offline SQL Console Card */}
-            <section className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--wa-muted)]">
-                SQL Console
-              </h2>
-              <textarea
-                dir="ltr"
-                rows={3}
-                value={sqlInput}
-                onChange={(e) => setSqlInput(e.target.value)}
-                placeholder="SELECT * FROM accounts;"
-                className="w-full p-3 rounded-[9px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] font-mono text-[13px] text-[var(--wa-ink)] outline-none"
-              />
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-                <input
-                  value={sqlReason}
-                  onChange={(e) => setSqlReason(e.target.value)}
-                  placeholder="Audit note (optional for SELECT)"
-                  className={`${iosInputClass} flex-1`}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleRunSqlConsole()}
-                  className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[14px] font-medium cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Run SQL</span>
-                </button>
-              </div>
+            {/* Collapsible Advanced Query Card (hidden by default to keep UI clean) */}
+            <section className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowSqlConsole((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between text-[14px] font-medium text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors"
+              >
+                <span>Advanced Query Console</span>
+                <span className="text-[12px] text-[var(--wa-blue)]">
+                  {showSqlConsole ? "Hide" : "Open"}
+                </span>
+              </button>
 
-              {sqlWriteFeedback && (
-                <p className="p-3 rounded-[9px] bg-[var(--wa-chrome)] text-[13px] text-[var(--wa-ink)]">
-                  {sqlWriteFeedback}
-                </p>
-              )}
+              {showSqlConsole && (
+                <div className="px-4 pb-4 pt-1 border-t border-[var(--wa-divider)] space-y-3">
+                  <textarea
+                    dir="ltr"
+                    rows={3}
+                    value={sqlInput}
+                    onChange={(e) => setSqlInput(e.target.value)}
+                    placeholder="SELECT * FROM accounts;"
+                    className="w-full p-3 rounded-[9px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] font-mono text-[13px] text-[var(--wa-ink)] outline-none"
+                  />
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                    <input
+                      value={sqlReason}
+                      onChange={(e) => setSqlReason(e.target.value)}
+                      placeholder="Audit note (optional for read)"
+                      className={`${iosInputClass} flex-1`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleRunSqlConsole()}
+                      className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[14px] font-medium cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Run</span>
+                    </button>
+                  </div>
 
-              {sqlResult && (
-                <div data-no-swipe="true" className="overflow-x-auto rounded-[9px] border border-[var(--wa-divider)]">
-                  <table className="w-full text-[12.5px] border-collapse" dir="ltr">
-                    <thead>
-                      <tr className="border-b border-[var(--wa-divider)] bg-[var(--wa-tabbar)]">
-                        {sqlResult.columns.map((c) => (
-                          <th key={c} className="py-2 px-3 text-left text-[11px] font-semibold uppercase text-[var(--wa-muted)]">
-                            {c}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--wa-divider)]">
-                      {sqlResult.rows.map((r, i) => (
-                        <tr key={i}>
-                          {sqlResult.columns.map((c) => {
-                            const isNull = r[c] === null || r[c] === undefined
-                            const cell = isNull ? null : formatCompactCell(c, r[c])
-                            return (
-                              <td
-                                key={c}
-                                title={cell?.full}
-                                className="py-2 px-3 whitespace-nowrap font-mono text-[12px] text-[var(--wa-ink)]"
-                              >
-                                {isNull ? (
-                                  <span className="text-[var(--wa-muted)]">NULL</span>
-                                ) : cell?.truncated ? (
-                                  <span
-                                    title={cell.full}
-                                    className="cursor-help underline decoration-dotted decoration-[var(--wa-muted)] underline-offset-2"
+                  {sqlWriteFeedback && (
+                    <p className="p-3 rounded-[9px] bg-[var(--wa-chrome)] text-[13px] text-[var(--wa-ink)]">
+                      {sqlWriteFeedback}
+                    </p>
+                  )}
+
+                  {sqlResult && (
+                    <div data-no-swipe="true" className="overflow-x-auto rounded-[9px] border border-[var(--wa-divider)]">
+                      <table className="w-full text-[12.5px] border-collapse" dir="ltr">
+                        <thead>
+                          <tr className="border-b border-[var(--wa-divider)] bg-[var(--wa-tabbar)]">
+                            {sqlResult.columns.map((c) => (
+                              <th key={c} className="py-2 px-3 text-left text-[11px] font-semibold uppercase text-[var(--wa-muted)]">
+                                {c}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--wa-divider)]">
+                          {sqlResult.rows.map((r, i) => (
+                            <tr key={i}>
+                              {sqlResult.columns.map((c) => {
+                                const isNull = r[c] === null || r[c] === undefined
+                                const cell = isNull ? null : formatCompactCell(c, r[c])
+                                return (
+                                  <td
+                                    key={c}
+                                    title={cell?.full}
+                                    className="py-2 px-3 whitespace-nowrap font-mono text-[12px] text-[var(--wa-ink)]"
                                   >
-                                    {cell.display}
-                                  </span>
-                                ) : (
-                                  cell?.display
-                                )}
-                              </td>
-                            )
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                                    {isNull ? (
+                                      <span className="text-[var(--wa-muted)]">NULL</span>
+                                    ) : cell?.truncated ? (
+                                      <span
+                                        title={cell.full}
+                                        className="cursor-help underline decoration-dotted decoration-[var(--wa-muted)] underline-offset-2"
+                                      >
+                                        {cell.display}
+                                      </span>
+                                    ) : (
+                                      cell?.display
+                                    )}
+                                  </td>
+                                )
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -1479,13 +1508,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             className={`px-2 py-0.5 rounded-full font-semibold ${
                               log.actor === "ai"
                                 ? "bg-[var(--wa-blue)] text-white"
-                                : "bg-[var(--wa-ink)] text-white"
+                                : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
                             }`}
                           >
                             {log.actor === "ai" ? "AI" : "You"}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-[var(--wa-search)] text-[var(--wa-ink)]">
-                            {log.tool_name.replace(/_/g, " ")}
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--wa-search)] text-[var(--wa-muted)]">
+                            {formatAuditLabel(log.tool_name)}
                           </span>
                           <span className="text-[var(--wa-muted)]">
                             {log.created_at.replace("T", " ").slice(0, 19)}
@@ -1506,15 +1535,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         </button>
                       )}
                     </div>
-
-                    {log.sql_executed && (
-                      <pre
-                        dir="ltr"
-                        className="p-2.5 rounded-[8px] bg-[var(--wa-tabbar)] font-mono text-[11px] text-[var(--wa-muted)] overflow-x-auto whitespace-pre-wrap"
-                      >
-                        {log.sql_executed}
-                      </pre>
-                    )}
                   </div>
                 ))
               )}

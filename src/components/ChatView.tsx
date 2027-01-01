@@ -88,12 +88,49 @@ function getDayKey(iso: string): string {
   }
 }
 
+const HUMAN_TOOL_LABELS: Record<string, string> = {
+  create_account: "New account",
+  record_transaction: "Transaction",
+  record_transfer: "Transfer",
+  manage_debt: "Debt & Loan",
+  update_user_profile: "Profile",
+  calculate: "Calculation",
+  check_balance_discrepancy: "Balance check",
+  get_financial_overview: "Account summary",
+  inspect_schema: "Checked records",
+  query_sql: "Checked records",
+  execute_sql_write: "Updated records",
+  undo_last_action: "Undo",
+}
+
+const HUMAN_TOOL_PROGRESS: Record<string, string> = {
+  create_account: "Creating account...",
+  record_transaction: "Saving transaction...",
+  record_transfer: "Saving transfer...",
+  manage_debt: "Updating debt...",
+  update_user_profile: "Updating profile...",
+  calculate: "Calculating...",
+  check_balance_discrepancy: "Checking balance...",
+  get_financial_overview: "Checking accounts...",
+  inspect_schema: "Checking records...",
+  query_sql: "Checking records...",
+  execute_sql_write: "Updating records...",
+  undo_last_action: "Reverting change...",
+}
+
+function formatToolLabel(toolName: string): string {
+  return HUMAN_TOOL_LABELS[toolName] ?? "Action"
+}
+
+function formatToolProgress(toolName: string): string {
+  return HUMAN_TOOL_PROGRESS[toolName] ?? "Working..."
+}
+
 const ToolReceiptCard: React.FC<{
   receipt: ToolExecutionReceipt
   onUndo?: (snapshotId: string, receiptId: string) => Promise<void>
   undoingId: string | null
 }> = ({ receipt, onUndo, undoingId }) => {
-  const [expanded, setExpanded] = useState(false)
   const isError = receipt.status === "error"
   const isProfile = receipt.toolName === "update_user_profile"
 
@@ -102,73 +139,63 @@ const ToolReceiptCard: React.FC<{
       className={`rounded-[8px] border text-[12px] ${
         isError
           ? "border-[var(--wa-red)]/30 bg-[var(--wa-red)]/[0.05]"
-          : receipt.mutatedDb
-            ? "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
-            : isProfile
-              ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
-              : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
+          : isProfile
+            ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
+            : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
       }`}
     >
       <div className="px-2.5 py-2 flex items-start justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex items-start gap-1.5 text-left min-w-0 flex-1 cursor-pointer"
-        >
-          <span className="pt-0.5 shrink-0 text-[var(--wa-muted)]">
-            {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </span>
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
-                  isError
-                    ? "bg-[var(--wa-red)] text-white"
-                    : receipt.mutatedDb
-                      ? "bg-[var(--wa-ink)] text-white"
-                      : isProfile
-                        ? "bg-[var(--wa-blue)] text-white"
-                        : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
-                }`}
-              >
-                {receipt.toolName.replace(/_/g, " ")}
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
+                isError
+                  ? "bg-[var(--wa-red)] text-white"
+                  : receipt.mutatedDb || isProfile
+                    ? "bg-[var(--wa-blue)] text-white"
+                    : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
+              }`}
+            >
+              {formatToolLabel(receipt.toolName)}
+            </span>
+            {receipt.mutatedDb && !isError && (
+              <span className="text-[10.5px] font-medium text-[var(--wa-green-text)] inline-flex items-center gap-0.5">
+                <Check className="w-3 h-3" />
+                {receipt.undone ? "Reverted" : "Saved"}
               </span>
-              {receipt.mutatedDb && !isError && (
-                <span className="text-[10px] font-medium text-[var(--wa-green-text)] inline-flex items-center gap-0.5">
-                  <Check className="w-3 h-3" />
-                  {receipt.undone ? "Reverted" : "Saved"}
-                </span>
-              )}
-              {isProfile && !isError && (
-                <span className="text-[10px] font-medium text-[var(--wa-blue)] inline-flex items-center gap-0.5">
-                  <UserCheck className="w-3 h-3" />
-                  Settings updated
-                </span>
-              )}
-            </div>
-            <p className={`text-[12.5px] leading-snug ${isError ? "text-[var(--wa-red)]" : "text-[var(--wa-ink)]"}`}>
-              {receipt.summary}
-            </p>
-            {receipt.balanceChange && (
-              <p className="text-[11.5px] text-[var(--wa-muted)] tabular-nums" dir="ltr">
-                {formatMoney(receipt.balanceChange.before, receipt.balanceChange.currency)} →{" "}
-                <span className="text-[var(--wa-ink)] font-semibold">
-                  {formatMoney(receipt.balanceChange.after, receipt.balanceChange.currency)}
-                </span>{" "}
-                <span
-                  className={
-                    receipt.balanceChange.delta >= 0 ? "text-[var(--wa-green-text)]" : "text-[var(--wa-ink)]"
-                  }
-                >
-                  ({formatMoney(receipt.balanceChange.delta, receipt.balanceChange.currency, true)})
-                </span>
-              </p>
             )}
-            {receipt.reason && (
-              <p className="text-[11.5px] text-[var(--wa-muted)] leading-snug">{receipt.reason}</p>
+            {isProfile && !isError && (
+              <span className="text-[10.5px] font-medium text-[var(--wa-blue)] inline-flex items-center gap-0.5">
+                <UserCheck className="w-3 h-3" />
+                Settings updated
+              </span>
             )}
           </div>
-        </button>
+          <p className={`text-[12.5px] leading-snug ${isError ? "text-[var(--wa-red)]" : "text-[var(--wa-ink)]"}`}>
+            {receipt.summary}
+          </p>
+          {receipt.balanceChange && (
+            <p className="text-[11.5px] text-[var(--wa-muted)] tabular-nums" dir="ltr">
+              {formatMoney(receipt.balanceChange.before, receipt.balanceChange.currency)} →{" "}
+              <span className="text-[var(--wa-ink)] font-semibold">
+                {formatMoney(receipt.balanceChange.after, receipt.balanceChange.currency)}
+              </span>{" "}
+              <span
+                className={
+                  receipt.balanceChange.delta >= 0 ? "text-[var(--wa-green-text)]" : "text-[var(--wa-ink)]"
+                }
+              >
+                ({formatMoney(receipt.balanceChange.delta, receipt.balanceChange.currency, true)})
+              </span>
+            </p>
+          )}
+          {receipt.reason && (
+            <p className="text-[11.5px] text-[var(--wa-muted)] leading-snug">{receipt.reason}</p>
+          )}
+          {isError && receipt.errorMessage && (
+            <p className="text-[11.5px] text-[var(--wa-red)] leading-snug">{receipt.errorMessage}</p>
+          )}
+        </div>
 
         {receipt.mutatedDb && receipt.snapshotId && !receipt.undone && onUndo && (
           <button
@@ -187,25 +214,6 @@ const ToolReceiptCard: React.FC<{
           </button>
         )}
       </div>
-
-      {expanded && (
-        <div
-          className="px-2.5 py-2 border-t border-[var(--wa-divider)] bg-[var(--wa-surface-hover)] rounded-b-[8px] space-y-1.5 text-[11px]"
-          dir="ltr"
-        >
-          {receipt.errorMessage && <p className="text-[var(--wa-red)]">{receipt.errorMessage}</p>}
-          {receipt.sql && (
-            <pre className="p-2 rounded-[6px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap text-[var(--wa-ink)]">
-              {receipt.sql}
-            </pre>
-          )}
-          {receipt.rawArgs && (
-            <pre className="p-2 rounded-[6px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap text-[var(--wa-muted)]">
-              {JSON.stringify(receipt.rawArgs, null, 2)}
-            </pre>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -515,7 +523,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             setLiveContent(full)
           },
           onToolStart: (toolName) =>
-            setLiveToolStatus(`Running ${toolName.replace(/_/g, " ")}...`),
+            setLiveToolStatus(formatToolProgress(toolName)),
           onToolReceipt: (receipt) => {
             accumulatedReceipts.push(receipt)
             setLiveReceipts([...accumulatedReceipts])
@@ -916,7 +924,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={handleStop}
               aria-label="Stop generation"
-              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-ink)] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-red)] hover:opacity-90 text-white flex items-center justify-center shrink-0 cursor-pointer transition-opacity"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
             </button>
