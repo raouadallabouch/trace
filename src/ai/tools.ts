@@ -1,4 +1,4 @@
-import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import { validateWriteSqlGuards, type TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getChannelConfig } from "./channels"
 import { runCalculation, type CalculateToolInput } from "@/lib/calculator"
 import { formatMoney, normalizeCurrencyCode } from "@/lib/rtl"
@@ -25,6 +25,246 @@ export const MUTATING_TOOL_NAMES = new Set<string>([
 
 export function isMutatingToolName(toolName: string): boolean {
   return MUTATING_TOOL_NAMES.has(toolName)
+}
+
+/**
+ * Validates EVERY mutating tool's arguments & database preconditions BEFORE showing the
+ * user Approval Card or triggering biometric verification. Returns an error string for
+ * the model to self-correct / ask the user, or null when the write is ready for approval.
+ */
+export function validateProposedWriteTool(
+  toolCall: DeepSeekToolCall,
+  engine: TraceSqliteEngine
+): string | null {
+  const toolName = toolCall.function.name
+  if (!isMutatingToolName(toolName)) return null
+
+  try {
+    engine.assertWritable()
+  } catch (err) {
+    return err instanceof Error ? err.message : "Database is currently read-only."
+  }
+
+  let args: Record<string, unknown>
+  try {
+    args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
+  } catch (err) {
+    return `Invalid JSON arguments for ${toolName}: ${(err as Error).message}`
+  }
+
+  const checkReason = (): string | null => {
+    const r = typeof args.reason === "string" ? args.reason.trim() : ""
+    return r.length < 3
+      ? "An audit reason (paraphrased accountant note of at least 3 characters) is required."
+      : null
+  }
+
+  switch (toolName) {
+    case "create_account": {
+      const name = typeof args.name === "string" ? args.name.trim() : ""
+      if (!name) return "Account name is required."
+      const currency = normalizeCurrencyCode(typeof args.currency === "string" ? args.currency : "")
+      if (!/^[A-Z]{3,5}$/.test(currency)) {
+        return "A valid 3-letter ISO currency code is required. Ask the user if currency is unknown."
+      }
+      if (args.initial_balance !== undefined && !Number.isFinite(Number(args.initial_balance))) {
+        return "initial_balance must be a finite number."
+      }
+      return checkReason()
+    }
+
+    case "record_transaction": {
+      const accId = typeof args.account_id === "string" ? args.account_id.trim() : ""
+      if (!accId || !engine.getAccountById(accId)) {
+        return `Account "${accId}" not found. Inspect accounts or ask the user which account was used.`
+      }
+      const txType = String(args.type ?? "")
+      if (!["income", "expense", "opening_balance", "reconciliation_adjustment"].includes(txType)) {
+        return `Unsupported transaction type "${txType}".`
+      }
+      const amount = Number(args.amount)
+      if (!Number.isFinite(amount) || amount === 0) {
+        return "Transaction amount must be a non-zero finite number. Ask the user for the amount first."
+      }
+      if (txType === "reconciliation_adjustment" && args.user_confirmed_unexplained !== true) {
+        return "STRICT ACCOUNTANT RULE VIOLATION: reconciliation_adjustment requires user_confirmed_unexplained=true AFTER questioning the user and receiving explicit confirmation."
+      }
+      return checkReason()
+    }
+
+    case "delete_transaction": {
+      const txId = typeof args.transaction_id === "string" ? args.transaction_id.trim() : ""
+      if (!txId || !engine.getTransactionById(txId)) {
+        return `Transaction "${txId}" not found. Query transactions first to get the exact transaction_id.`
+      }
+      return checkReason()
+    }
+
+    case "record_transfer": {
+      const fromId = typeof args.from_account_id === "string" ? args.from_account_id.trim() : ""
+      const toId = typeof args.to_account_id === "string" ? args.to_account_id.trim() : ""
+      if (!fromId || !toId) return "Both from_account_id and to_account_id are required."
+      if (fromId === toId) {
+        return "Source and destination accounts must be different for a transfer."
+      }
+      const fromAcc = engine.getAccountById(fromId)
+      const toAcc = engine.getAccountById(toId)
+      if (!fromAcc) return `Source account "${fromId}" not found.`
+      if (!toAcc) return `Destination account "${toId}" not found.`
+      const amt = Math.abs(Number(args.amount))
+      if (!Number.isFinite(amt) || amt <= 0) {
+        return "Transfer amount must be positive."
+      }
+      if (
+        fromAcc.currency !== toAcc.currency &&
+        (typeof args.destination_amount !== "number" ||
+          !Number.isFinite(args.destination_amount) ||
+          args.destination_amount <= 0)
+      ) {
+        return `Cross-currency transfer (${fromAcc.currency} -> ${toAcc.currency}) requires explicit positive destination_amount.`
+      }
+      return checkReason()
+    }
+
+    case "manage_debt": {
+      const action = String(args.action ?? "")
+      if (!["create", "repayment", "settle", "delete"].includes(action)) {
+        return `Unsupported debt action "${action}".`
+      }
+      const reasonErr = checkReason()
+      if (reasonErr) return reasonErr
+
+      const linkedAccId = typeof args.account_id === "string" ? args.account_id.trim() : ""
+      const linkedAcc = linkedAccId ? engine.getAccountById(linkedAccId) : null
+      if (linkedAccId && !linkedAcc) {
+        return `Linked account "${linkedAccId}" not found.`
+      }
+
+      if (action === "create") {
+        const person = typeof args.person === "string" ? args.person.trim() : ""
+        if (!person) {
+          return "Person or counterparty name is required to create a debt. Ask the user for the person's name first."
+        }
+        if (args.direction !== "owed_to_me" && args.direction !== "i_owe") {
+          return "Direction must be 'owed_to_me' or 'i_owe'."
+        }
+        const amt = Math.abs(Number(args.amount))
+        if (!Number.isFinite(amt) || amt <= 0) {
+          return "Debt amount must be a positive number."
+        }
+        const currency = normalizeCurrencyCode(
+          (typeof args.currency === "string" ? args.currency.trim() : "") || linkedAcc?.currency || ""
+        )
+        if (!/^[A-Z]{3,5}$/.test(currency)) {
+          return "Currency is required for a debt record. Ask the user for the currency first."
+        }
+        if (linkedAcc && linkedAcc.currency !== currency) {
+          return `Linked account "${linkedAcc.name}" uses ${linkedAcc.currency}, which does not match debt currency ${currency}.`
+        }
+        return null
+      }
+
+      // repayment / settle / delete: verify target debt resolves cleanly
+      const debtId = typeof args.debt_id === "string" ? args.debt_id.trim() : ""
+      let target = debtId ? engine.getDebtById(debtId) : null
+      if (debtId && !target) {
+        return `Debt "${debtId}" not found.`
+      }
+      if (!target) {
+        const personQuery = typeof args.person === "string" ? args.person.trim().toLowerCase() : ""
+        if (!personQuery) {
+          return "Specify either debt_id or person to identify the debt."
+        }
+        const candidates = engine.listDebts("open").filter((d) => {
+          const nameMatch = d.person.trim().toLowerCase() === personQuery
+          const dirMatch = args.direction ? d.direction === args.direction : true
+          return nameMatch && dirMatch
+        })
+        if (candidates.length === 0) {
+          return `No open debt found for "${String(args.person ?? "")}".`
+        }
+        if (candidates.length > 1) {
+          return `Multiple open debts match "${String(args.person ?? "")}". Specify debt_id or direction to disambiguate.`
+        }
+        target = candidates[0]
+      }
+
+      if (action === "repayment" || action === "settle") {
+        if (target.status === "settled" || target.remaining_amount <= 0) {
+          return `Debt with "${target.person}" is already settled.`
+        }
+        const payMag =
+          action === "settle" && (args.amount === undefined || args.amount === null)
+            ? target.remaining_amount
+            : Math.abs(Number(args.amount))
+        if (!Number.isFinite(payMag) || payMag <= 0) {
+          return "Repayment amount must be a positive number."
+        }
+        if (linkedAcc && linkedAcc.currency !== target.currency) {
+          return `Linked account "${linkedAcc.name}" uses ${linkedAcc.currency}, which does not match debt currency ${target.currency}.`
+        }
+      }
+      return null
+    }
+
+    case "manage_memory": {
+      const action = String(args.action ?? "add")
+      if (!["add", "update", "delete"].includes(action)) {
+        return `Unsupported memory action "${action}".`
+      }
+      const memories = loadSettings().aiMemories
+      if (action === "delete" || action === "update") {
+        const id = typeof args.memory_id === "string" ? args.memory_id.trim() : ""
+        if (!id || !memories.some((m) => m.id === id)) {
+          return `Memory "${id}" was not found.`
+        }
+      }
+      if (action === "add" || action === "update") {
+        const content = typeof args.content === "string" ? args.content.trim() : ""
+        if (!content) return "Memory content cannot be empty."
+      }
+      return null
+    }
+
+    case "update_custom_instructions": {
+      const action = String(args.action ?? "append")
+      if (!["append", "replace", "clear"].includes(action)) {
+        return `Unsupported instruction action "${action}".`
+      }
+      if (action !== "clear") {
+        const text = typeof args.instructions === "string" ? args.instructions.trim() : ""
+        if (!text) return "Instruction text cannot be empty."
+      }
+      return null
+    }
+
+    case "update_user_profile": {
+      const hasAny =
+        "full_name" in args ||
+        "gender" in args ||
+        "date_of_birth" in args ||
+        "default_currency" in args
+      if (!hasAny) return "No profile or settings fields provided to update_user_profile."
+      try {
+        if ("gender" in args) validateGender(args.gender)
+        if ("date_of_birth" in args) validateDateOfBirth(args.date_of_birth)
+        if ("default_currency" in args) validateCurrencyOrNull(args.default_currency)
+      } catch (err) {
+        return err instanceof Error ? err.message : "Invalid profile field value."
+      }
+      return null
+    }
+
+    case "execute_sql_write": {
+      const sql = typeof args.sql === "string" ? args.sql : ""
+      const guardErr = validateWriteSqlGuards(sql, false)
+      if (guardErr) return guardErr
+      return checkReason()
+    }
+
+    default:
+      return null
+  }
 }
 
 export type ProposedActionTone = "create" | "update" | "delete" | "memory" | "transfer"

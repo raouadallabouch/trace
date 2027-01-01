@@ -907,4 +907,75 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(turn.toolReceipts).toHaveLength(1)
     expect(turn.toolReceipts[0].status).toBe("success")
   })
+
+  it("pre-validates incomplete mutating tool calls (like manage_debt without person) BEFORE prompting the user and without showing red error cards", async () => {
+    let round = 0
+    const missingPersonFetch: typeof fetch = async () => {
+      round++
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "tool_calls",
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_debt_missing_person",
+                      type: "function",
+                      function: {
+                        name: "manage_debt",
+                        arguments: JSON.stringify({
+                          action: "create",
+                          direction: "owed_to_me",
+                          amount: 30,
+                          currency: "MAD",
+                          reason: "Lent 30 MAD to friend.",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: "What is your friend's name so I can record the 30 MAD owed to you?",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
+    let promptCount = 0
+    const turn = await runAccountantTurn({
+      channelId: "accountant",
+      userInput: "I lent my friend 30 MAD",
+      priorMessages: [],
+      settings: { ...loadSettings(), apiKey: "sk-test-debt-preval" },
+      engine,
+      fetchImpl: missingPersonFetch,
+      authorizeWriteBatch: async () => {
+        promptCount++
+        return { approved: true }
+      },
+    })
+
+    // User is NEVER prompted for approval/Touch ID on an incomplete tool call
+    expect(promptCount).toBe(0)
+    // ZERO red error cards shown in Actions!
+    expect(turn.toolReceipts).toHaveLength(0)
+    expect(turn.content).toContain("friend's name")
+  })
 })

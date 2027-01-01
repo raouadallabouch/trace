@@ -1,4 +1,4 @@
-import { validateWriteSqlGuards, type TraceSqliteEngine } from "@/db/sqliteEngine"
+import type { TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getChannelConfig } from "./channels"
 import { buildChannelSystemPrompt } from "./systemPrompt"
 import {
@@ -6,6 +6,7 @@ import {
   executeToolCall,
   getToolsForChannel,
   isMutatingToolName,
+  validateProposedWriteTool,
   type ProposedWriteAction,
 } from "./tools"
 import type {
@@ -489,23 +490,19 @@ export async function runAccountantTurn(params: {
       break
     }
 
-    // Pre-validate execute_sql_write calls BEFORE asking the user for permission/biometrics so
-    // blocked internal SQL attempts (such as direct accounts.balance edits) bounce straight back
-    // to the model to self-correct without wasting approval prompts or leaking SQL jargon into UI.
+    // Pre-validate EVERY mutating tool call BEFORE asking the user for approval or biometrics.
+    // Any missing required field (such as a counterparty name, missing amount, unknown account,
+    // blocked SQL guard, or invalid date/currency) bounces straight back to the model so it asks
+    // the user cleanly or self-corrects without wasting approval prompts or showing red errors.
     const preBlockedErrors = new Map<string, string>()
     for (const tc of completion.toolCalls) {
       if (
-        tc.function.name === "execute_sql_write" &&
-        channelConfig.allowedTools.includes("execute_sql_write")
+        isMutatingToolName(tc.function.name) &&
+        channelConfig.allowedTools.includes(tc.function.name)
       ) {
-        try {
-          const parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}
-          const guardErr = validateWriteSqlGuards(String(parsedArgs.sql ?? ""), false)
-          if (guardErr) {
-            preBlockedErrors.set(tc.id, guardErr)
-          }
-        } catch {
-          // Malformed JSON will be handled cleanly during execution
+        const validationErr = validateProposedWriteTool(tc, engine)
+        if (validationErr) {
+          preBlockedErrors.set(tc.id, validationErr)
         }
       }
     }
