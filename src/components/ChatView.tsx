@@ -691,7 +691,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <p
                       dir={item.rtl ? "rtl" : "ltr"}
                       className={`text-[14.5px] text-[#333034] leading-snug ${
-                        item.rtl ? "font-cairo text-right" : "font-sans"
+                        item.rtl ? "font-arabic text-right" : "font-sans"
                       }`}
                     >
                       {item.text}
@@ -727,7 +727,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <p
                         dir={userDir}
                         className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
-                          userDir === "rtl" ? "font-cairo text-right" : "font-sans text-left"
+                          userDir === "rtl" ? "font-arabic text-right" : "font-sans text-left"
                         }`}
                       >
                         {msg.content}
@@ -825,7 +825,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               disabled={isStreaming || readOnlyOffline}
               placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
               className={`w-full bg-transparent text-[16px] text-[#333034] placeholder:text-[#838189] outline-none resize-none leading-[1.3] max-h-[130px] disabled:cursor-not-allowed ${
-                inputHasArabic ? "font-cairo" : "font-sans"
+                inputHasArabic ? "font-arabic" : "font-sans"
               }`}
             />
           </div>

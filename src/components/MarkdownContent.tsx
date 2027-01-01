@@ -216,7 +216,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
       dir={dir}
       className={cn(
         "space-y-1.5 text-[15.5px] leading-[1.38] text-[#333034] break-words",
-        isRtl ? "font-cairo text-right" : "font-sans text-left",
+        isRtl ? "font-arabic text-right" : "font-sans text-left",
         className
       )}
     >
