@@ -1340,7 +1340,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               aria-label="Send message"
               className="w-[38px] h-[38px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
-              <Send className="w-[17px] h-[17px] -ms-0.5" />
+              <Send className="w-[17px] h-[17px] -translate-x-[1.25px] translate-y-[1.25px]" />
             </button>
           )}
         </div>
