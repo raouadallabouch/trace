@@ -989,7 +989,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <p
                         dir={userDir}
                         lang={userDir === "rtl" ? "ar" : undefined}
-                        className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
+                        className={`text-[15.5px] leading-[1.44] whitespace-pre-wrap break-words text-pretty ${
                           userDir === "rtl" ? "font-arabic text-right" : "font-sans text-left"
                         }`}
                       >
@@ -1015,7 +1015,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 ) : (
                   /* Incoming White Bubble (#FFFFFF) */
                   <div className="flex justify-start wa-bubble-in">
-                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
+                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2.5 wa-bubble-shadow">
                       {msg.toolReceipts && msg.toolReceipts.length > 0 && (
                         <ThinkingTraceBlock
                           toolReceipts={msg.toolReceipts}
@@ -1059,7 +1059,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Live Streaming Incoming White Bubble */}
           {isStreaming && (
             <div className="flex justify-start wa-bubble-in">
-              <div className="max-w-[92%] sm:max-w-[74%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
+              <div className="max-w-[92%] sm:max-w-[74%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2.5 wa-bubble-shadow min-w-[110px]">
                 {(liveReceipts.length > 0 || (liveToolStatus && !pendingApproval)) && (
                   <ThinkingTraceBlock
                     toolReceipts={liveReceipts}

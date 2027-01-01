@@ -17,7 +17,117 @@ export type MarkdownBlock =
   | { type: "ol"; items: string[] }
   | { type: "paragraph"; text: string }
 
-function renderInline(text: string): React.ReactNode[] {
+const ARABIC_RUN_REGEX =
+  /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+)*)/g
+
+const LTR_IN_RTL_REGEX =
+  /([+-]?\d+(?:[.,:/-]\d+)*(?:[\s\u00A0]+[A-Z]{2,5}\b)?|[A-Za-z]+(?:['’&.+/-][A-Za-z0-9]+)*(?:[\s\u00A0]+[A-Za-z0-9]+(?:['’&.+/-][A-Za-z0-9]+)*)*)/g
+
+const AMOUNT_CURRENCY_REGEX = /(\b\d[\d,.]*)\s+([A-Z]{2,5}\b)/g
+
+/**
+ * Post-AI typographic polish for plain text segments:
+ * 1. Keeps numeric amounts glued to their currency code (e.g. "1,000 MAD").
+ * 2. Prevents a short single orphan word (like "up.") from dangling alone on the final line.
+ */
+export function formatDisplayText(raw: string, preventOrphan = true): string {
+  return raw
+    .split("\n")
+    .map((line) => {
+      // Keep amount + currency code together on one line
+      let formatted = line.replace(AMOUNT_CURRENCY_REGEX, "$1\u00A0$2")
+
+      // Prevent a short orphan word on the last line of a multi-word sentence/line
+      if (preventOrphan) {
+        const trimmedEnd = formatted.trimEnd()
+        const trailingWs = formatted.slice(trimmedEnd.length)
+        const words = trimmedEnd.split(" ")
+        if (words.length >= 4) {
+          const lastWord = words[words.length - 1]
+          const prevWord = words[words.length - 2]
+          if (
+            lastWord &&
+            prevWord &&
+            lastWord.length <= 12 &&
+            prevWord.length + lastWord.length <= 22 &&
+            !prevWord.includes("\u00A0")
+          ) {
+            words[words.length - 2] = `${prevWord}\u00A0${lastWord}`
+            words.pop()
+            formatted = words.join(" ") + trailingWs
+          }
+        }
+      }
+      return formatted
+    })
+    .join("\n")
+}
+
+export interface BidiSegment {
+  text: string
+  isolateDir: "rtl" | "ltr" | null
+}
+
+/**
+ * Isolates embedded opposite-script runs inside <bdi> so mixed Arabic + English
+ * quotes, punctuation, and currency amounts never scramble visually.
+ */
+export function splitBidiSegments(text: string, baseIsRtl: boolean): BidiSegment[] {
+  const regex = baseIsRtl ? LTR_IN_RTL_REGEX : ARABIC_RUN_REGEX
+  regex.lastIndex = 0
+  const segments: BidiSegment[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, match.index), isolateDir: null })
+    }
+    segments.push({
+      text: match[0],
+      isolateDir: baseIsRtl ? "ltr" : "rtl",
+    })
+    lastIndex = match.index + match[0].length
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), isolateDir: null })
+  }
+
+  return segments.length > 0 ? segments : [{ text, isolateDir: null }]
+}
+
+function renderFormattedText(
+  text: string,
+  baseIsRtl: boolean,
+  keyPrefix: string,
+  applyOrphanGuard = true
+): React.ReactNode {
+  const prepared = formatDisplayText(text, applyOrphanGuard)
+  const segments = splitBidiSegments(prepared, baseIsRtl)
+  if (segments.length === 1 && segments[0].isolateDir === null) {
+    return segments[0].text
+  }
+  return segments.map((seg, idx) => {
+    if (seg.isolateDir === "rtl") {
+      return (
+        <bdi key={`${keyPrefix}_b_${idx}`} dir="rtl" lang="ar" className="font-arabic">
+          {seg.text}
+        </bdi>
+      )
+    }
+    if (seg.isolateDir === "ltr") {
+      return (
+        <bdi key={`${keyPrefix}_b_${idx}`} dir="ltr" className="tabular-nums">
+          {seg.text}
+        </bdi>
+      )
+    }
+    return <React.Fragment key={`${keyPrefix}_t_${idx}`}>{seg.text}</React.Fragment>
+  })
+}
+
+function renderInline(text: string, baseIsRtl: boolean): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
   const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g
   let lastIndex = 0
@@ -26,7 +136,12 @@ function renderInline(text: string): React.ReactNode[] {
 
   while ((match = tokenRegex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
+      const plain = text.slice(lastIndex, match.index)
+      nodes.push(
+        <React.Fragment key={key++}>
+          {renderFormattedText(plain, baseIsRtl, `p${key}`, false)}
+        </React.Fragment>
+      )
     }
     const token = match[0]
     if (token.startsWith("`") && token.endsWith("`")) {
@@ -42,13 +157,13 @@ function renderInline(text: string): React.ReactNode[] {
     } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={key++} className="font-semibold text-[var(--wa-ink-strong)]">
-          {token.slice(2, -2)}
+          {renderFormattedText(token.slice(2, -2), baseIsRtl, `b${key}`, false)}
         </strong>
       )
     } else if (token.startsWith("*") && token.endsWith("*")) {
       nodes.push(
         <em key={key++} className="italic">
-          {token.slice(1, -1)}
+          {renderFormattedText(token.slice(1, -1), baseIsRtl, `e${key}`, false)}
         </em>
       )
     }
@@ -56,7 +171,12 @@ function renderInline(text: string): React.ReactNode[] {
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex))
+    const tail = text.slice(lastIndex)
+    nodes.push(
+      <React.Fragment key={key++}>
+        {renderFormattedText(tail, baseIsRtl, `t${key}`, true)}
+      </React.Fragment>
+    )
   }
   return nodes
 }
@@ -216,7 +336,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
       dir={dir}
       lang={isRtl ? "ar" : undefined}
       className={cn(
-        "space-y-1.5 text-[15.5px] leading-[1.38] text-[var(--wa-ink)] break-words",
+        "space-y-2 text-[15.5px] leading-[1.46] text-[var(--wa-ink)] break-words",
         isRtl ? "font-arabic text-right" : "font-sans text-left",
         className
       )}
@@ -257,7 +377,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
                           key={hIdx}
                           className="py-1.5 px-2.5 text-start text-[12px] font-semibold text-[var(--wa-ink)] whitespace-nowrap"
                         >
-                          {renderInline(h)}
+                          {renderInline(h, isRtl)}
                         </th>
                       ))}
                     </tr>
@@ -267,7 +387,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
                       <tr key={rIdx}>
                         {r.map((cell, cIdx) => (
                           <td key={cIdx} className="py-1.5 px-2.5 text-[var(--wa-ink)] align-top tabular-nums">
-                            {renderInline(cell)}
+                            {renderInline(cell, isRtl)}
                           </td>
                         ))}
                       </tr>
@@ -282,13 +402,13 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
               <div
                 key={idx}
                 className={cn(
-                  "font-semibold text-[var(--wa-ink-strong)] tracking-[-0.01em]",
+                  "font-semibold text-[var(--wa-ink-strong)] tracking-[-0.01em] text-balance",
                   block.level === 1 && "text-[17px] mt-2 mb-0.5",
                   block.level === 2 && "text-[16px] mt-2 mb-0.5",
                   block.level >= 3 && "text-[15px] mt-1.5 mb-0.5"
                 )}
               >
-                {renderInline(block.text)}
+                {renderInline(block.text, isRtl)}
               </div>
             )
 
@@ -302,17 +422,17 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
                 className="my-1.5 ps-2.5 py-1 rounded-[6px] bg-current/5 border-s-[3px] border-[var(--wa-blue)] text-[var(--wa-ink)] space-y-0.5"
               >
                 {block.lines.map((ql, qIdx) => (
-                  <p key={qIdx}>{renderInline(ql)}</p>
+                  <p key={qIdx} className="text-pretty">{renderInline(ql, isRtl)}</p>
                 ))}
               </blockquote>
             )
 
           case "ul":
             return (
-              <ul key={idx} className="my-1.5 space-y-1 ps-4 list-disc marker:text-[var(--wa-blue)]">
+              <ul key={idx} className="my-1.5 space-y-1.5 ps-4 list-disc marker:text-[var(--wa-blue)]">
                 {block.items.map((item, iIdx) => (
-                  <li key={iIdx} className="leading-[1.38]">
-                    {renderInline(item)}
+                  <li key={iIdx} className="leading-[1.46] text-pretty">
+                    {renderInline(item, isRtl)}
                   </li>
                 ))}
               </ul>
@@ -322,11 +442,11 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
             return (
               <ol
                 key={idx}
-                className="my-1.5 space-y-1 ps-5 list-decimal marker:text-[13px] marker:text-[var(--wa-muted)]"
+                className="my-1.5 space-y-1.5 ps-5 list-decimal marker:text-[13px] marker:text-[var(--wa-muted)]"
               >
                 {block.items.map((item, iIdx) => (
-                  <li key={iIdx} className="leading-[1.38]">
-                    {renderInline(item)}
+                  <li key={iIdx} className="leading-[1.46] text-pretty">
+                    {renderInline(item, isRtl)}
                   </li>
                 ))}
               </ol>
@@ -334,8 +454,8 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
           case "paragraph":
             return (
-              <p key={idx} className="leading-[1.38] whitespace-pre-wrap">
-                {renderInline(block.text)}
+              <p key={idx} className="leading-[1.46] whitespace-pre-wrap text-pretty">
+                {renderInline(block.text, isRtl)}
               </p>
             )
         }
