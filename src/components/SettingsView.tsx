@@ -13,12 +13,15 @@ import {
   Download,
   Eye,
   EyeOff,
+  Fingerprint,
   HardDrive,
   KeyRound,
   Lock,
+  Moon,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   User,
@@ -26,14 +29,24 @@ import {
 import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { testTursoConnection } from "@/db/tursoSync"
 import { testDeepSeekConnection } from "@/ai/deepseekClient"
+import {
+  clearBiometricConfig,
+  enrollBiometricLock,
+  getDeviceBiometricLabel,
+  isBiometricSupported,
+  loadBiometricConfig,
+  lockCurrentSession,
+  verifyBiometricLock,
+} from "@/lib/biometrics"
 import { generateStrongVaultKey } from "@/lib/crypto"
 import {
   DEFAULT_API_BASE_URL,
   DEFAULT_MODEL_ID,
   updateSettings,
 } from "@/lib/storage"
+import { applyThemeMode } from "@/lib/theme"
 import { normalizeCurrencyCode } from "@/lib/rtl"
-import type { AppSettings, GenderOption } from "@/types"
+import type { AppSettings, GenderOption, ThemeMode } from "@/types"
 
 interface SettingsViewProps {
   engine: TraceSqliteEngine
@@ -43,9 +56,19 @@ interface SettingsViewProps {
   onClearChat: () => Promise<void>
   onDatabaseRestored: () => Promise<void>
   onSubPageChange?: (inSubPage: boolean) => void
+  onLockAppNow?: () => void
 }
 
-type SettingsSubPage = "root" | "profile" | "ai" | "cloud" | "currency" | "storage" | "reset"
+type SettingsSubPage =
+  | "root"
+  | "profile"
+  | "appearance"
+  | "biometrics"
+  | "ai"
+  | "cloud"
+  | "currency"
+  | "storage"
+  | "reset"
 
 const CURRENCY_PRESETS = ["MAD", "USD", "EUR", "GBP", "SAR", "AED"]
 
@@ -77,7 +100,7 @@ function getInitials(name: string | null): string {
 }
 
 const iosInputClass =
-  "w-full h-11 px-3.5 rounded-[10px] bg-[#f0edf1] border border-transparent focus:bg-white focus:border-[#0e7ef8] text-[15px] text-[#333034] placeholder:text-[#838189] outline-none transition-colors disabled:opacity-50"
+  "w-full h-11 px-3.5 rounded-[10px] bg-[var(--wa-search)] border border-transparent focus:bg-[var(--wa-surface)] focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none transition-colors disabled:opacity-50"
 
 const SettingsRow: React.FC<{
   icon: React.ReactNode
@@ -91,7 +114,7 @@ const SettingsRow: React.FC<{
   <button
     type="button"
     onClick={onClick}
-    className="w-full flex items-center ps-4 bg-white hover:bg-[#f7f4f8] active:bg-[#f0edf1] transition-colors cursor-pointer text-left"
+    className="w-full flex items-center ps-4 bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:bg-[var(--wa-surface-active)] transition-colors cursor-pointer text-left"
   >
     <div
       className={`w-[29px] h-[29px] rounded-[7px] flex items-center justify-center text-white shrink-0 ${tileBg}`}
@@ -100,18 +123,18 @@ const SettingsRow: React.FC<{
     </div>
     <div
       className={`flex-1 min-w-0 ms-3.5 pe-4 py-3 flex items-center justify-between gap-2 ${
-        hasTopDivider ? "border-t border-[#e7e4e8]" : ""
+        hasTopDivider ? "border-t border-[var(--wa-divider)]" : ""
       }`}
     >
-      <span className="text-[17px] tracking-[-0.3px] text-[#333034] truncate">{title}</span>
+      <span className="text-[17px] tracking-[-0.3px] text-[var(--wa-ink)] truncate">{title}</span>
       <div className="flex items-center gap-2 shrink-0">
         {badge ? (
           <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#f12634] text-white text-[12px] font-semibold flex items-center justify-center">
             {badge}
           </span>
         ) : null}
-        {value && <span className="text-[15px] text-[#838189]">{value}</span>}
-        <ChevronRight className="w-[18px] h-[18px] text-[#c6c3c7]" />
+        {value && <span className="text-[15px] text-[var(--wa-muted)]">{value}</span>}
+        <ChevronRight className="w-[18px] h-[18px] text-[var(--wa-muted)]" />
       </div>
     </div>
   </button>
@@ -125,8 +148,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearChat,
   onDatabaseRestored,
   onSubPageChange,
+  onLockAppNow,
 }) => {
   const [subPage, setSubPage] = useState<SettingsSubPage>("root")
+  const [bioSupported, setBioSupported] = useState<boolean | null>(null)
+  const [bioEnabled, setBioEnabled] = useState<boolean>(() => Boolean(loadBiometricConfig()?.enabled))
+  const [bioBusy, setBioBusy] = useState(false)
+  const [bioStatus, setBioStatus] = useState<{ ok: boolean; text: string } | null>(null)
+  const bioLabel = getDeviceBiometricLabel()
+
+  useEffect(() => {
+    void isBiometricSupported().then(setBioSupported)
+  }, [])
   const [subOverlay, setSubOverlay] = useState<{
     phase: "dragging" | "animating"
     x: number
@@ -609,10 +642,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
+  const handleSelectTheme = (mode: ThemeMode) => {
+    updateSettings({ themeMode: mode })
+    applyThemeMode(mode)
+    notify(
+      true,
+      mode === "system"
+        ? "Appearance set to Automatic (follows device)."
+        : mode === "dark"
+          ? "Dark mode enabled."
+          : "Light mode enabled."
+    )
+  }
+
+  const handleEnableBiometrics = async () => {
+    setBioBusy(true)
+    setBioStatus(null)
+    try {
+      await enrollBiometricLock()
+      setBioEnabled(true)
+      setBioStatus({
+        ok: true,
+        text: `${bioLabel} lock enabled on this device. Trace will ask for ${bioLabel} after being fully closed and reopened.`,
+      })
+    } catch (err) {
+      setBioStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : `Could not set up ${bioLabel}.`,
+      })
+    } finally {
+      setBioBusy(false)
+    }
+  }
+
+  const handleDisableBiometrics = async () => {
+    setBioBusy(true)
+    setBioStatus(null)
+    try {
+      const ok = await verifyBiometricLock()
+      if (!ok) {
+        setBioStatus({ ok: false, text: `${bioLabel} verification was cancelled.` })
+        return
+      }
+      clearBiometricConfig()
+      setBioEnabled(false)
+      setBioStatus({ ok: true, text: `${bioLabel} lock disabled on this device.` })
+    } catch (err) {
+      setBioStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : `${bioLabel} verification failed.`,
+      })
+    } finally {
+      setBioBusy(false)
+    }
+  }
+
+  const handleLockNow = () => {
+    lockCurrentSession()
+    onLockAppNow?.()
+  }
+
   const initials = getInitials(settings.profile.fullName)
+
+  const themeLabel =
+    settings.themeMode === "dark"
+      ? "Dark"
+      : settings.themeMode === "light"
+        ? "Light"
+        : "Automatic"
 
   const subPageTitles: Record<Exclude<SettingsSubPage, "root">, string> = {
     profile: "Edit Profile",
+    appearance: "Appearance",
+    biometrics: `${bioLabel} Lock`,
     ai: "AI Engine",
     cloud: "Cloud Sync",
     currency: "Default Currency",
@@ -633,7 +735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div
-      className={`min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12 ${
+      className={`min-h-full w-full bg-[var(--wa-chrome)] pb-[84px] md:pb-12 ${
         isSubAnimating ? "fixed inset-0 z-40 md:static md:inset-auto overflow-hidden shadow-[-8px_0_24px_rgba(0,0,0,0.14)]" : ""
       }`}
       style={subOverlayStyle}
@@ -644,9 +746,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     >
       {/* Mobile-only Fixed Opaque Header on root Settings (iOS 26 no-blur rule) */}
       {subPage === "root" && (
-        <header className="md:hidden ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+        <header className="md:hidden ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)]">
           <div className="w-full px-4 flex items-center justify-between">
-            <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034]">
+            <span className="text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)]">
               Settings
             </span>
           </div>
@@ -655,17 +757,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Sub-page iOS Drill-Down Header (fixed opaque on mobile, solid sticky on desktop) */}
       {subPage !== "root" && (
-        <header className="ios-fixed-header md:sticky md:top-0 md:z-20 bg-[#f4f2fa] border-b border-[#e7e4e8]">
+        <header className="ios-fixed-header md:sticky md:top-0 md:z-20 bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)]">
           <div className="w-full max-w-3xl mx-auto px-2 sm:px-6 md:h-[50px] grid grid-cols-3 items-center">
             <button
               type="button"
               onClick={goBackToSettingsRoot}
-              className="inline-flex items-center text-[#0e7ef8] hover:opacity-75 cursor-pointer justify-self-start"
+              className="inline-flex items-center text-[var(--wa-blue)] hover:opacity-75 cursor-pointer justify-self-start"
             >
               <ChevronLeft className="w-6 h-6 -ms-1" strokeWidth={2.2} />
               <span className="text-[17px] -ms-0.5">Settings</span>
             </button>
-            <h2 className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034] text-center truncate">
+            <h2 className="text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)] text-center truncate">
               {subPageTitles[subPage]}
             </h2>
             <div />
@@ -680,12 +782,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div
               className={`px-4 py-2.5 rounded-[12px] text-[13.5px] flex items-center gap-2 ${
                 feedback.ok
-                  ? "bg-white border border-[#e7e4e8] text-[#333034]"
-                  : "bg-[#f12634]/10 border border-[#f12634]/25 text-[#c81e2b]"
+                  ? "bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[var(--wa-ink)]"
+                  : "bg-[#f12634]/10 border border-[#f12634]/25 text-[var(--wa-red)]"
               }`}
             >
               {feedback.ok ? (
-                <Check className="w-4 h-4 text-[#1b8f3a] shrink-0" />
+                <Check className="w-4 h-4 text-[var(--wa-green-text)] shrink-0" />
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0" />
               )}
@@ -696,7 +798,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {readOnlyOffline && (
           <div className="px-4 sm:px-0">
-            <div className="px-4 py-3 rounded-[12px] bg-[#fff7bf] text-[#333034] flex items-start gap-2.5 text-[13px]">
+            <div className="px-4 py-3 rounded-[12px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-start gap-2.5 text-[13px]">
               <Lock className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
                 <strong>Offline Read-Only Mode:</strong> You can still export local backups offline.
@@ -712,26 +814,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {subPage === "root" && (
           <>
             <div className="hidden md:block px-4 sm:px-0 pt-2">
-              <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+              <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[var(--wa-ink)]">
                 Settings
               </h1>
             </div>
 
             {/* Profile Card (top white card just like Alex in Figma settings.1) */}
-            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+            <div className="bg-[var(--wa-surface)] border-y sm:border border-[var(--wa-divider)] sm:rounded-[12px] overflow-hidden">
               <button
                 type="button"
                 onClick={() => openSubPage("profile")}
-                className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-[#f7f4f8] active:bg-[#f0edf1] transition-colors cursor-pointer"
+                className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-[var(--wa-surface-hover)] active:bg-[var(--wa-surface-active)] transition-colors cursor-pointer"
               >
-                <div className="w-[56px] h-[56px] rounded-full bg-[#0e7ef8]/12 text-[#0e7ef8] flex items-center justify-center shrink-0 text-[20px] font-semibold">
+                <div className="w-[56px] h-[56px] rounded-full bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0 text-[20px] font-semibold">
                   {initials || <User className="w-7 h-7" />}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[21px] font-medium tracking-[-0.4px] text-[#000000] truncate">
+                  <p className="text-[21px] font-medium tracking-[-0.4px] text-[var(--wa-ink-strong)] truncate">
                     {settings.profile.fullName || "Your Profile"}
                   </p>
-                  <p className="text-[15px] text-[#838189] truncate">
+                  <p className="text-[15px] text-[var(--wa-muted)] truncate">
                     {[
                       settings.defaultCurrency ? `Currency: ${settings.defaultCurrency}` : "Currency unset",
                       settings.profile.gender,
@@ -741,12 +843,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       .join(" · ")}
                   </p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#c6c3c7] shrink-0" />
+                <ChevronRight className="w-5 h-5 text-[var(--wa-muted)] shrink-0" />
               </button>
             </div>
 
             {/* Group 1: AI Engine & Cloud Sync */}
-            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+            <div className="bg-[var(--wa-surface)] border-y sm:border border-[var(--wa-divider)] sm:rounded-[12px] overflow-hidden">
               <SettingsRow
                 icon={<KeyRound className="w-[17px] h-[17px]" />}
                 tileBg="bg-[#0e7ef8]"
@@ -777,13 +879,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            {/* Group 2: Currency & Backups */}
-            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+            {/* Group 2: Appearance, Biometrics, Currency & Backups */}
+            <div className="bg-[var(--wa-surface)] border-y sm:border border-[var(--wa-divider)] sm:rounded-[12px] overflow-hidden">
+              <SettingsRow
+                icon={
+                  settings.themeMode === "dark" ? (
+                    <Moon className="w-[17px] h-[17px]" />
+                  ) : (
+                    <Sun className="w-[17px] h-[17px]" />
+                  )
+                }
+                tileBg="bg-[#5856d6]"
+                title="Appearance"
+                value={themeLabel}
+                onClick={() => openSubPage("appearance")}
+              />
+              <SettingsRow
+                icon={<Fingerprint className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#0e7ef8]"
+                title={`App Lock (${bioLabel})`}
+                value={bioEnabled ? "On" : "Off"}
+                hasTopDivider
+                onClick={() => openSubPage("biometrics")}
+              />
               <SettingsRow
                 icon={<Coins className="w-[17px] h-[17px]" />}
                 tileBg="bg-[#40dc5d]"
                 title="Default Currency"
                 value={settings.defaultCurrency ?? "Ask me"}
+                hasTopDivider
                 onClick={() => openSubPage("currency")}
               />
               <SettingsRow
@@ -797,7 +921,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Group 3: Clear & Reset */}
-            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+            <div className="bg-[var(--wa-surface)] border-y sm:border border-[var(--wa-divider)] sm:rounded-[12px] overflow-hidden">
               <SettingsRow
                 icon={<Trash2 className="w-[17px] h-[17px]" />}
                 tileBg="bg-[#f12634]"
@@ -806,7 +930,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <p className="px-4 sm:px-1 text-[12.5px] text-[#838189] text-center">
+            <p className="px-4 sm:px-1 text-[12.5px] text-[var(--wa-muted)] text-center">
               Trace runs 100% client-side with zero backend server. API keys and encryption keys
               never leave your device.
             </p>
@@ -814,13 +938,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* ================================================================= */}
+        {/* SUB-PAGE: APPEARANCE (AUTOMATIC / LIGHT / DARK)                   */}
+        {/* ================================================================= */}
+        {subPage === "appearance" && (
+          <div className="px-4 sm:px-0 space-y-4">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+              {(
+                [
+                  {
+                    id: "system" as const,
+                    title: "Automatic",
+                    subtitle: "Matches your iPhone or Mac system appearance",
+                  },
+                  {
+                    id: "light" as const,
+                    title: "Light",
+                    subtitle: "Classic bright WhatsApp iOS palette",
+                  },
+                  {
+                    id: "dark" as const,
+                    title: "Dark",
+                    subtitle: "Low-glare dark WhatsApp iOS palette",
+                  },
+                ]
+              ).map((opt, idx) => {
+                const selected = settings.themeMode === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSelectTheme(opt.id)}
+                    className={`w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors ${
+                      idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[16px] font-medium text-[var(--wa-ink)]">{opt.title}</p>
+                      <p className="text-[13px] text-[var(--wa-muted)]">{opt.subtitle}</p>
+                    </div>
+                    {selected && <Check className="w-5 h-5 text-[var(--wa-blue)] shrink-0" />}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: BIOMETRIC APP LOCK (FACE ID / TOUCH ID)                 */}
+        {/* ================================================================= */}
+        {subPage === "biometrics" && (
+          <div className="px-4 sm:px-0 space-y-4">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-[10px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
+                  <Fingerprint className="w-6 h-6" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[16px] font-semibold text-[var(--wa-ink)]">
+                    Require {bioLabel} on Launch
+                  </p>
+                  <p className="text-[13.5px] text-[var(--wa-muted)] leading-snug">
+                    When enabled on this device, Trace asks for your {bioLabel} whenever you reopen
+                    the app after fully closing it. Brief app switches stay unlocked.
+                  </p>
+                </div>
+              </div>
+
+              {bioSupported === false && (
+                <div className="p-3 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] text-[13px]">
+                  {bioLabel} is not detected in this browser window. Use Trace over HTTPS on Safari
+                  or Chrome on a device with Touch ID or Face ID.
+                </div>
+              )}
+
+              {bioStatus && (
+                <div
+                  className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
+                    bioStatus.ok
+                      ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
+                      : "bg-[#f12634]/10 text-[var(--wa-red)]"
+                  }`}
+                >
+                  {bioStatus.ok ? (
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{bioStatus.text}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                {!bioEnabled ? (
+                  <button
+                    type="button"
+                    disabled={bioBusy || bioSupported === false}
+                    onClick={() => void handleEnableBiometrics()}
+                    className="flex-1 h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+                  >
+                    {bioBusy ? `Setting up ${bioLabel}...` : `Enable ${bioLabel} Lock`}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={bioBusy}
+                      onClick={handleLockNow}
+                      className="flex-1 h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+                    >
+                      Lock Now &amp; Test {bioLabel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bioBusy}
+                      onClick={() => void handleDisableBiometrics()}
+                      className="h-11 px-4 rounded-[12px] bg-[var(--wa-search)] hover:opacity-85 text-[var(--wa-red)] text-[15px] font-medium cursor-pointer transition-opacity"
+                    >
+                      {bioBusy ? "Verifying..." : "Turn Off"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <p className="px-1 text-[12.5px] text-[var(--wa-muted)] leading-relaxed">
+              Biometric lock is saved per device (enable separately on your iPhone 15 Pro for Face
+              ID and on your MacBook Pro for Touch ID). Your encrypted cloud key remains the
+              cryptographic lock for Turso sync.
+            </p>
+          </div>
+        )}
+
+        {/* ================================================================= */}
         {/* SUB-PAGE: PROFILE                                                 */}
         {/* ================================================================= */}
         {subPage === "profile" && (
           <form onSubmit={handleSaveProfile} className="px-4 sm:px-0 space-y-5">
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">Full Name</label>
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">Full Name</label>
                 <input
                   value={fullNameDraft}
                   onChange={(e) => setFullNameDraft(e.target.value)}
@@ -831,7 +1088,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">Gender</label>
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">Gender</label>
                 <select
                   value={genderDraft}
                   onChange={(e) => setGenderDraft(e.target.value)}
@@ -845,10 +1102,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   Date of Birth{" "}
                   {settings.profile.dobIsEstimated && settings.profile.dateOfBirth && (
-                    <span className="text-[#0e7ef8]">(birth year only)</span>
+                    <span className="text-[var(--wa-blue)]">(birth year only)</span>
                   )}
                 </label>
                 <input
@@ -859,7 +1116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder="YYYY, YYYY-MM, or YYYY-MM-DD"
                   className={iosInputClass}
                 />
-                <p className="text-[12px] text-[#838189]">
+                <p className="text-[12px] text-[var(--wa-muted)]">
                   If you mention your name, gender, birthday, or age in chat, Accountant updates
                   this automatically.
                 </p>
@@ -869,7 +1126,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="submit"
               disabled={readOnlyOffline}
-              className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[16px] font-semibold cursor-pointer transition-colors"
+              className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[16px] font-semibold cursor-pointer transition-colors"
             >
               Save Profile
             </button>
@@ -881,9 +1138,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ================================================================= */}
         {subPage === "ai" && (
           <form onSubmit={handleSaveApiSettings} className="px-4 sm:px-0 space-y-5">
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   DeepSeek API Key
                 </label>
                 <div className="relative">
@@ -898,28 +1155,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] hover:text-[#333034] cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] hover:text-[var(--wa-ink)] cursor-pointer"
                     aria-label={showKey ? "Hide API key" : "Show API key"}
                   >
                     {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <p className="text-[12px] text-[#838189]">
+                <p className="text-[12px] text-[var(--wa-muted)]">
                   Stored only on this device. Sent directly to DeepSeek and never included in
                   exports or cloud sync.
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-[#e7e4e8] flex items-center justify-between text-[14px]">
-                <span className="text-[#838189]">Engine</span>
-                <span className="font-medium text-[#333034]">DeepSeek Flash (Fast)</span>
+              <div className="pt-2 border-t border-[var(--wa-divider)] flex items-center justify-between text-[14px]">
+                <span className="text-[var(--wa-muted)]">Engine</span>
+                <span className="font-medium text-[var(--wa-ink)]">DeepSeek Flash (Fast)</span>
               </div>
 
               <div>
                 <button
                   type="button"
                   onClick={() => setShowAdvanced((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[13.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[13.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
                 >
                   {showAdvanced ? (
                     <ChevronDown className="w-4 h-4" />
@@ -930,9 +1187,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
 
                 {showAdvanced && (
-                  <div className="mt-3 space-y-3 pt-3 border-t border-[#e7e4e8]">
+                  <div className="mt-3 space-y-3 pt-3 border-t border-[var(--wa-divider)]">
                     <div className="space-y-1">
-                      <label className="block text-[12.5px] text-[#838189]">API Base URL</label>
+                      <label className="block text-[12.5px] text-[var(--wa-muted)]">API Base URL</label>
                       <input
                         value={baseUrlDraft}
                         onChange={(e) => setBaseUrlDraft(e.target.value)}
@@ -947,8 +1204,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
                     connResult.ok
-                      ? "bg-[#e4ffd5]/70 text-[#1b5e20]"
-                      : "bg-[#f12634]/10 text-[#c81e2b]"
+                      ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
+                      : "bg-[#f12634]/10 text-[var(--wa-red)]"
                   }`}
                 >
                   {connResult.ok ? (
@@ -966,13 +1223,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 disabled={testingConn || !apiKeyDraft.trim()}
                 onClick={() => void handleTestConnection()}
-                className="h-11 rounded-[12px] bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[#0e7ef8] text-[15px] font-semibold disabled:opacity-45 cursor-pointer transition-colors"
+                className="h-11 rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] hover:border-[var(--wa-blue)] text-[var(--wa-blue)] text-[15px] font-semibold disabled:opacity-45 cursor-pointer transition-colors"
               >
                 {testingConn ? "Testing..." : "Test Connection"}
               </button>
               <button
                 type="submit"
-                className="h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+                className="h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
               >
                 Save Key
               </button>
@@ -986,10 +1243,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {subPage === "currency" && (
           <div className="px-4 sm:px-0 space-y-5">
             <div className="space-y-2">
-              <p className="px-1 text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+              <p className="px-1 text-[13px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
                 Quick Select
               </p>
-              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
                 {[null, ...CURRENCY_PRESETS].map((cur, idx) => {
                   const selected = (settings.defaultCurrency ?? null) === cur
                   return (
@@ -998,14 +1255,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={readOnlyOffline}
                       onClick={() => void handleSaveCurrency(cur)}
-                      className={`w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-50 ${
-                        idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                      className={`w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[var(--wa-surface-hover)] cursor-pointer disabled:opacity-50 ${
+                        idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
                       }`}
                     >
-                      <span className="text-[16px] text-[#333034]">
+                      <span className="text-[16px] text-[var(--wa-ink)]">
                         {cur ?? "Unset (ask me every time)"}
                       </span>
-                      {selected && <Check className="w-5 h-5 text-[#0e7ef8]" />}
+                      {selected && <Check className="w-5 h-5 text-[var(--wa-blue)]" />}
                     </button>
                   )
                 })}
@@ -1017,9 +1274,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 e.preventDefault()
                 void handleSaveCurrency(currencyDraft)
               }}
-              className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3"
+              className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3"
             >
-              <label className="block text-[13px] font-medium text-[#838189]">
+              <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                 Custom 3-Letter Currency Code
               </label>
               <div className="flex gap-2">
@@ -1033,7 +1290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="submit"
                   disabled={readOnlyOffline}
-                  className="px-5 rounded-[10px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[15px] font-semibold cursor-pointer"
+                  className="px-5 rounded-[10px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15px] font-semibold cursor-pointer"
                 >
                   Save
                 </button>
@@ -1049,16 +1306,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="px-4 sm:px-0 space-y-5">
             <form
               onSubmit={handleConnectAndSyncTurso}
-              className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4"
+              className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {cloudStatus.encrypted ? (
-                    <ShieldCheck className="w-5 h-5 text-[#1b8f3a]" />
+                    <ShieldCheck className="w-5 h-5 text-[var(--wa-green-text)]" />
                   ) : (
-                    <Cloud className="w-5 h-5 text-[#0e7ef8]" />
+                    <Cloud className="w-5 h-5 text-[var(--wa-blue)]" />
                   )}
-                  <span className="text-[16px] font-semibold text-[#333034]">
+                  <span className="text-[16px] font-semibold text-[var(--wa-ink)]">
                     {cloudStatus.enabled
                       ? cloudStatus.encrypted
                         ? "End-to-End Encrypted"
@@ -1067,14 +1324,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </span>
                 </div>
                 {settings.tursoLastSyncedAt && (
-                  <span className="text-[12px] text-[#838189]">
+                  <span className="text-[12px] text-[var(--wa-muted)]">
                     Synced {new Date(settings.tursoLastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   Turso Database URL
                 </label>
                 <input
@@ -1086,7 +1343,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#838189]">
+                <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   Turso Auth Token
                 </label>
                 <div className="relative">
@@ -1100,7 +1357,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowTursoToken((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] cursor-pointer"
                   >
                     {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -1109,14 +1366,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-[13px] font-medium text-[#838189]">
+                  <label className="text-[13px] font-medium text-[var(--wa-muted)]">
                     Personal Encryption Key (AES-256)
                   </label>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={handleGenerateKey}
-                      className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Generate</span>
@@ -1125,7 +1382,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <button
                         type="button"
                         onClick={handleCopyKey}
-                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--wa-blue)] cursor-pointer"
                       >
                         {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copiedKey ? "Copied" : "Copy"}</span>
@@ -1144,12 +1401,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowTursoKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--wa-muted)] cursor-pointer"
                   >
                     {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <p className="text-[12px] text-[#838189]">
+                <p className="text-[12px] text-[var(--wa-muted)]">
                   Encrypts every change on your device before sending to Turso. Use the exact same
                   key on all your devices.
                 </p>
@@ -1159,8 +1416,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
                     tursoResult.ok
-                      ? "bg-[#e4ffd5]/70 text-[#1b5e20]"
-                      : "bg-[#f12634]/10 text-[#c81e2b]"
+                      ? "bg-[var(--wa-bubble-out)] text-[var(--wa-ink)]"
+                      : "bg-[#f12634]/10 text-[var(--wa-red)]"
                   }`}
                 >
                   {tursoResult.ok ? (
@@ -1175,19 +1432,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="submit"
                 disabled={testingTurso || readOnlyOffline}
-                className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+                className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15px] font-semibold cursor-pointer transition-colors"
               >
                 {testingTurso ? "Connecting & Syncing..." : "Save & Sync Now"}
               </button>
             </form>
 
             {cloudStatus.enabled && (
-              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
                 <button
                   type="button"
                   disabled={readOnlyOffline || syncingAction !== null}
                   onClick={() => void handleManualCloudAction("auto")}
-                  className="w-full px-4 py-3 flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                  className="w-full px-4 py-3 flex items-center gap-3 text-[16px] text-[var(--wa-blue)] hover:bg-[var(--wa-surface-hover)] cursor-pointer disabled:opacity-45"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncingAction === "auto" ? "animate-spin" : ""}`} />
                   <span>Sync Now</span>
@@ -1196,45 +1453,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   disabled={readOnlyOffline || syncingAction !== null}
                   onClick={() => void handleManualCloudAction("pull")}
-                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                  className="w-full px-4 py-3 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer disabled:opacity-45"
                 >
-                  <CloudDownload className="w-4 h-4 text-[#0e7ef8]" />
+                  <CloudDownload className="w-4 h-4 text-[var(--wa-blue)]" />
                   <span>Force Pull from Cloud</span>
                 </button>
                 <button
                   type="button"
                   disabled={readOnlyOffline || syncingAction !== null}
                   onClick={() => void handleManualCloudAction("push")}
-                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                  className="w-full px-4 py-3 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer disabled:opacity-45"
                 >
-                  <CloudUpload className="w-4 h-4 text-[#0e7ef8]" />
+                  <CloudUpload className="w-4 h-4 text-[var(--wa-blue)]" />
                   <span>Force Push Local to Cloud</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleDisconnectTurso}
-                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#f12634] hover:bg-[#f7f4f8] cursor-pointer"
+                  className="w-full px-4 py-3 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-red)] hover:bg-[var(--wa-surface-hover)] cursor-pointer"
                 >
                   <span>Disconnect Cloud Sync</span>
                 </button>
               </div>
             )}
 
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4">
               <button
                 type="button"
                 onClick={() => setShowTursoGuide((v) => !v)}
-                className="w-full flex items-center justify-between text-[15px] font-medium text-[#333034] cursor-pointer"
+                className="w-full flex items-center justify-between text-[15px] font-medium text-[var(--wa-ink)] cursor-pointer"
               >
                 <span>How to set up free Turso sync</span>
                 {showTursoGuide ? (
-                  <ChevronDown className="w-4 h-4 text-[#838189]" />
+                  <ChevronDown className="w-4 h-4 text-[var(--wa-muted)]" />
                 ) : (
-                  <ChevronRight className="w-4 h-4 text-[#838189]" />
+                  <ChevronRight className="w-4 h-4 text-[var(--wa-muted)]" />
                 )}
               </button>
               {showTursoGuide && (
-                <ol className="mt-3 space-y-1.5 text-[13.5px] text-[#838189] list-decimal ps-5">
+                <ol className="mt-3 space-y-1.5 text-[13.5px] text-[var(--wa-muted)] list-decimal ps-5">
                   <li>Create a free database at turso.tech.</li>
                   <li>Copy your Database URL and generate a Read &amp; Write Auth Token.</li>
                   <li>Generate a Personal Encryption Key and save it in iCloud Keychain / Apple Notes.</li>
@@ -1250,34 +1507,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ================================================================= */}
         {subPage === "storage" && (
           <div className="px-4 sm:px-0 space-y-5">
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] divide-y divide-[#e7e4e8]">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] divide-y divide-[var(--wa-divider)]">
               <div className="px-4 py-3 flex items-center justify-between text-[15px]">
-                <span className="text-[#838189]">Local database size</span>
-                <span className="font-medium text-[#333034] tabular-nums">
+                <span className="text-[var(--wa-muted)]">Local database size</span>
+                <span className="font-medium text-[var(--wa-ink)] tabular-nums">
                   {formatBytes(storageStats.sqliteBytes)}
                 </span>
               </div>
               <div className="px-4 py-3 flex items-center justify-between text-[15px]">
-                <span className="text-[#838189]">Undo snapshots saved</span>
-                <span className="font-medium text-[#333034] tabular-nums">
+                <span className="text-[var(--wa-muted)]">Undo snapshots saved</span>
+                <span className="font-medium text-[var(--wa-ink)] tabular-nums">
                   {storageStats.snapshotCount} / 50
                 </span>
               </div>
               {storageStats.usageBytes !== null && (
                 <div className="px-4 py-3 flex items-center justify-between text-[15px]">
-                  <span className="text-[#838189]">Browser storage used</span>
-                  <span className="font-medium text-[#333034] tabular-nums">
+                  <span className="text-[var(--wa-muted)]">Browser storage used</span>
+                  <span className="font-medium text-[var(--wa-ink)] tabular-nums">
                     {formatBytes(storageStats.usageBytes)}
                   </span>
                 </div>
               )}
             </div>
 
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
               <button
                 type="button"
                 onClick={handleExportSqlite}
-                className="w-full px-4 py-3.5 flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer"
+                className="w-full px-4 py-3.5 flex items-center gap-3 text-[16px] text-[var(--wa-blue)] hover:bg-[var(--wa-surface-hover)] cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>Export SQLite File (.sqlite)</span>
@@ -1285,7 +1542,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleExportJson()}
-                className="w-full px-4 py-3.5 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer"
+                className="w-full px-4 py-3.5 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-blue)] hover:bg-[var(--wa-surface-hover)] cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>Export Full Backup (.json)</span>
@@ -1294,9 +1551,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 disabled={readOnlyOffline}
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full px-4 py-3.5 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                className="w-full px-4 py-3.5 border-t border-[var(--wa-divider)] flex items-center gap-3 text-[16px] text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer disabled:opacity-45"
               >
-                <Upload className="w-4 h-4 text-[#0e7ef8]" />
+                <Upload className="w-4 h-4 text-[var(--wa-blue)]" />
                 <span>Import Backup (.json or .sqlite)</span>
               </button>
               <input
@@ -1315,10 +1572,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ================================================================= */}
         {subPage === "reset" && (
           <div className="px-4 sm:px-0 space-y-4">
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3">
               <div>
-                <p className="text-[16px] font-semibold text-[#333034]">Clear All Chat Messages</p>
-                <p className="text-[13.5px] text-[#838189] mt-0.5">
+                <p className="text-[16px] font-semibold text-[var(--wa-ink)]">Clear All Chat Messages</p>
+                <p className="text-[13.5px] text-[var(--wa-muted)] mt-0.5">
                   Clears chat history across all 4 chats. Your accounts, transactions, and debts
                   stay untouched.
                 </p>
@@ -1335,7 +1592,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmClearChat(false)}
-                    className="px-4 py-2 rounded-full text-[14px] text-[#838189] cursor-pointer"
+                    className="px-4 py-2 rounded-full text-[14px] text-[var(--wa-muted)] cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -1345,17 +1602,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   disabled={readOnlyOffline}
                   onClick={() => setConfirmClearChat(true)}
-                  className="text-[15px] font-medium text-[#f12634] cursor-pointer disabled:opacity-45"
+                  className="text-[15px] font-medium text-[var(--wa-red)] cursor-pointer disabled:opacity-45"
                 >
                   Clear All Chat History
                 </button>
               )}
             </div>
 
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3">
               <div>
-                <p className="text-[16px] font-semibold text-[#333034]">Reset Financial Database</p>
-                <p className="text-[13.5px] text-[#838189] mt-0.5">
+                <p className="text-[16px] font-semibold text-[var(--wa-ink)]">Reset Financial Database</p>
+                <p className="text-[13.5px] text-[var(--wa-muted)] mt-0.5">
                   Wipes all accounts, transactions, debts, custom tables, and Undo history. Export
                   a backup first if you might need your records.
                 </p>
@@ -1372,7 +1629,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmResetDb(false)}
-                    className="px-4 py-2 rounded-full text-[14px] text-[#838189] cursor-pointer"
+                    className="px-4 py-2 rounded-full text-[14px] text-[var(--wa-muted)] cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -1382,7 +1639,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   disabled={readOnlyOffline}
                   onClick={() => setConfirmResetDb(true)}
-                  className="text-[15px] font-medium text-[#f12634] cursor-pointer disabled:opacity-45"
+                  className="text-[15px] font-medium text-[var(--wa-red)] cursor-pointer disabled:opacity-45"
                 >
                   Reset Database to Empty
                 </button>

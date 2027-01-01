@@ -1,4 +1,4 @@
-import type { AppSettings, GenderOption, UserProfile } from "@/types"
+import type { AppSettings, GenderOption, ThemeMode, UserProfile } from "@/types"
 import { normalizeCurrencyCode } from "./rtl"
 
 const STORAGE_KEY = "trace_settings_v1"
@@ -12,6 +12,7 @@ export function createDefaultSettings(): AppSettings {
     apiBaseUrl: DEFAULT_API_BASE_URL,
     model: DEFAULT_MODEL_ID,
     thinkingEnabled: false,
+    themeMode: "system",
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
     tursoUrl: "",
     tursoAuthToken: "",
@@ -185,6 +186,10 @@ export function loadSettings(): AppSettings {
           : DEFAULT_API_BASE_URL,
       model: normalizedModel,
       thinkingEnabled: false,
+      themeMode:
+        parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system"
+          ? (parsed.themeMode as ThemeMode)
+          : "system",
       defaultCurrency,
       tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl.trim() : "",
       tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken.trim() : "",
@@ -220,6 +225,10 @@ export function saveSettings(next: AppSettings): AppSettings {
     apiBaseUrl: (next.apiBaseUrl.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, ""),
     model: safeModel,
     thinkingEnabled: false,
+    themeMode:
+      next.themeMode === "light" || next.themeMode === "dark" || next.themeMode === "system"
+        ? next.themeMode
+        : "system",
     defaultCurrency: validateCurrencyOrNull(next.defaultCurrency),
     tursoUrl: (next.tursoUrl ?? "").trim(),
     tursoAuthToken: (next.tursoAuthToken ?? "").trim(),

@@ -1,4 +1,5 @@
 export type GenderOption = "Male" | "Female" | null
+export type ThemeMode = "system" | "light" | "dark"
 
 export interface UserProfile {
   fullName: string | null
@@ -12,6 +13,7 @@ export interface AppSettings {
   apiBaseUrl: string
   model: string
   thinkingEnabled: boolean
+  themeMode: ThemeMode
   defaultCurrency: string | null // Strictly unset (null) until user sets or confirms
   tursoUrl: string
   tursoAuthToken: string

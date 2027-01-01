@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en" style="background-color: #f4f2fa;">
+<html lang="en">
 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Trace — Personal Finance AI Accountant</title>
   <meta name="description"
-    content="Trace is a local-first, zero-backend personal finance AI accountant PWA powered by on-device SQLite and DeepSeek V4.1 Flash." />
+    content="Trace is a local-first, zero-backend personal finance AI accountant PWA powered by on-device SQLite and DeepSeek Flash." />
   <meta name="theme-color" content="#f4f2fa" id="metaThemeColor" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,8 +14,22 @@
   <meta name="apple-mobile-web-app-title" content="Trace" />
   <script>
     (function () {
-      var bg = "#f4f2fa";
+      var mode = "system";
+      try {
+        var raw = window.localStorage.getItem("trace_settings_v1");
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && (parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system")) {
+            mode = parsed.themeMode;
+          }
+        }
+      } catch (e) {}
+      var isDark = mode === "dark" || (mode === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      var bg = isDark ? "#0b141a" : "#f4f2fa";
+      if (isDark) document.documentElement.classList.add("dark");
+      else document.documentElement.classList.remove("dark");
       document.documentElement.style.backgroundColor = bg;
+      document.documentElement.style.colorScheme = isDark ? "dark" : "light";
       var meta = document.getElementById("metaThemeColor");
       if (meta) meta.setAttribute("content", bg);
     })();
@@ -25,7 +39,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 </head>
 
-<body style="background-color: #f4f2fa;">
+<body>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

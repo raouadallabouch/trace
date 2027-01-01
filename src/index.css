@@ -1,6 +1,4 @@
-/* Trace — WhatsApp iOS & Desktop Design System
- * Faithfully derived from the WhatsApp UI Kit Figma design tokens
- */
+/* Trace — WhatsApp iOS & Desktop Design System (Light + Dark + Automatic) */
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 
@@ -13,27 +11,77 @@
   --font-display: "Inter Variable", "Inter", "SF Arabic", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-background: #ffffff;
-  --color-foreground: #333034;
-  --color-border: #e7e4e8;
+  --color-background: var(--wa-surface);
+  --color-foreground: var(--wa-ink);
+  --color-border: var(--wa-divider);
 }
 
 :root {
   --wa-blue: #0e7ef8;
   --wa-blue-hover: #0067da;
-  --wa-wallpaper: #efeae2;
-  --wa-bubble-out: #e4ffd5;
-  --wa-bubble-in: #ffffff;
-  --wa-banner-yellow: #fff7bf;
+  --wa-check: #0e7ef8;
+  --wa-surface: #ffffff;
+  --wa-surface-hover: #f7f4f8;
+  --wa-surface-active: #f0edf1;
   --wa-chrome: #f4f2fa;
   --wa-tabbar: #f7f4f8;
+  --wa-wallpaper: #efeae2;
+  --wa-wallpaper-dot: rgba(131, 129, 137, 0.08);
+  --wa-bubble-out: #e4ffd5;
+  --wa-bubble-in: #ffffff;
+  --wa-banner-bg: #fff7bf;
+  --wa-banner-ink: #333034;
+  --wa-date-pill: #f7f1ec;
   --wa-search: #f0edf1;
+  --wa-seg-bg: #e7e4e8;
   --wa-ink: #333034;
+  --wa-ink-strong: #1c1a1d;
   --wa-muted: #838189;
   --wa-divider: #e7e4e8;
   --wa-bar-border: #c6c3c7;
   --wa-green: #40dc5d;
+  --wa-green-text: #1b8f3a;
   --wa-red: #f12634;
+  --wa-keypad-tray: #cfd3dc;
+  --wa-keypad-digit: #ffffff;
+  --wa-keypad-digit-hover: #f7f7f9;
+  --wa-keypad-util: #b4b9c4;
+  --wa-keypad-util-hover: #a6acb8;
+  --wa-keypad-ink: #1c1a1d;
+}
+
+html.dark {
+  --wa-blue: #3b9eff;
+  --wa-blue-hover: #1e87f0;
+  --wa-check: #53bdeb;
+  --wa-surface: #111b21;
+  --wa-surface-hover: #182229;
+  --wa-surface-active: #202c33;
+  --wa-chrome: #0b141a;
+  --wa-tabbar: #111b21;
+  --wa-wallpaper: #0b141a;
+  --wa-wallpaper-dot: rgba(233, 237, 239, 0.035);
+  --wa-bubble-out: #005c4b;
+  --wa-bubble-in: #202c33;
+  --wa-banner-bg: #182229;
+  --wa-banner-ink: #ffd279;
+  --wa-date-pill: #182229;
+  --wa-search: #202c33;
+  --wa-seg-bg: #202c33;
+  --wa-ink: #e9edef;
+  --wa-ink-strong: #ffffff;
+  --wa-muted: #8696a0;
+  --wa-divider: #222d34;
+  --wa-bar-border: #2a3942;
+  --wa-green: #25d366;
+  --wa-green-text: #40dc5d;
+  --wa-red: #ff4d57;
+  --wa-keypad-tray: #111b21;
+  --wa-keypad-digit: #2a3942;
+  --wa-keypad-digit-hover: #364752;
+  --wa-keypad-util: #1c2830;
+  --wa-keypad-util-hover: #24333d;
+  --wa-keypad-ink: #e9edef;
 }
 
 @layer base {
@@ -44,7 +92,7 @@
 
   html,
   body {
-    background-color: #f4f2fa;
+    background-color: var(--wa-chrome);
     color: var(--wa-ink);
     font-family: "Inter Variable", "Inter", "SF Arabic", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -64,8 +112,8 @@
   }
 
   ::selection {
-    background-color: rgba(14, 126, 248, 0.2);
-    color: #333034;
+    background-color: rgba(14, 126, 248, 0.28);
+    color: var(--wa-ink-strong);
   }
 }
 
@@ -94,7 +142,7 @@
     right: 0;
     width: 100%;
     z-index: 40;
-    background-color: #f4f2fa;
+    background-color: var(--wa-chrome);
     padding-top: max(6px, calc(env(safe-area-inset-top) - 8px));
     height: calc(48px + max(0px, env(safe-area-inset-top) - 8px));
     display: flex;
@@ -108,22 +156,20 @@
   }
 }
 
-/* Warm WhatsApp conversation canvas (#EFEAE2) with ultra-subtle texture */
+/* WhatsApp conversation canvas (Light #EFEAE2 / Dark #0B141A) */
 .wa-wallpaper {
-  background-color: #efeae2;
-  background-image: radial-gradient(rgba(131, 129, 137, 0.08) 1px, transparent 1px);
+  background-color: var(--wa-wallpaper);
+  background-image: radial-gradient(var(--wa-wallpaper-dot) 1px, transparent 1px);
   background-size: 22px 22px;
 }
 
-/* Exact Figma bubble drop shadow: 0px 1px 1px #00000029 */
+/* Exact Figma bubble drop shadow */
 .wa-bubble-shadow {
   filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.16));
 }
 
-/* Smooth WhatsApp iOS slide navigation curve (UINavigationController feel) */
-.wa-ios-slide {
-  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1), opacity 280ms ease;
-  will-change: transform;
+html.dark .wa-bubble-shadow {
+  filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.35));
 }
 
 @keyframes waBubbleIn {
@@ -142,9 +188,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wa-ios-slide {
-    transition: none;
-  }
   .wa-bubble-in {
     animation: none;
   }

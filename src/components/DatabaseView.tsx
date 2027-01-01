@@ -86,7 +86,7 @@ function formatCompactCell(
 }
 
 const iosInputClass =
-  "h-10 px-3 rounded-[9px] bg-[#f0edf1] border border-transparent focus:bg-white focus:border-[#0e7ef8] text-[15px] text-[#333034] placeholder:text-[#838189] outline-none transition-colors"
+  "h-10 px-3 rounded-[9px] bg-[var(--wa-search)] border border-transparent focus:bg-[var(--wa-surface)] focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none transition-colors"
 
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
   engine,
@@ -485,24 +485,24 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }
 
   return (
-    <div className="min-h-full w-full bg-[#f4f2fa] pb-[84px] md:pb-12">
+    <div className="min-h-full w-full bg-[var(--wa-chrome)] pb-[84px] md:pb-12">
       {/* Mobile-only Fixed Opaque Header (iOS 26 no-blur rule) */}
-      <header className="md:hidden ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+      <header className="md:hidden ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)]">
         <div className="w-full px-4 flex items-center justify-between gap-2">
-          <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034]">
+          <span className="text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)]">
             Database
           </span>
           {cloudStatus?.enabled && !readOnlyOffline && onSyncNow ? (
             <button
               type="button"
               onClick={() => void onSyncNow()}
-              className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] cursor-pointer"
+              className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Sync</span>
             </button>
           ) : (
-            <span className="text-[12px] text-[#838189]">
+            <span className="text-[12px] text-[var(--wa-muted)]">
               {readOnlyOffline ? "Offline" : "Local"}
             </span>
           )}
@@ -513,7 +513,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         {/* WhatsApp iOS Large Header + Segmented Control */}
         <div className="space-y-3">
           <div className="hidden md:flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[#838189]">
+            <span className="text-[13px] font-medium text-[var(--wa-muted)]">
               {cloudStatus?.enabled
                 ? readOnlyOffline
                   ? "Offline Mirror · Read-Only"
@@ -526,7 +526,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               <button
                 type="button"
                 onClick={() => void onSyncNow()}
-                className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Sync</span>
@@ -535,14 +535,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <h1 className="hidden md:block text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+            <h1 className="hidden md:block text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[var(--wa-ink)]">
               Database
             </h1>
 
             {/* iOS Pill Segmented Control */}
             <div
               role="tablist"
-              className="grid grid-cols-4 sm:inline-flex bg-[#e7e4e8]/90 p-[3px] rounded-[10px] select-none"
+              className="grid grid-cols-4 sm:inline-flex bg-[var(--wa-seg-bg)] p-[3px] rounded-[10px] select-none"
             >
               {(
                 [
@@ -562,8 +562,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     onClick={() => setSubTab(t.id)}
                     className={`px-3 py-1.5 rounded-[8px] text-[13px] font-medium transition-all cursor-pointer whitespace-nowrap ${
                       active
-                        ? "bg-white text-[#333034] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
-                        : "text-[#838189] hover:text-[#333034]"
+                        ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                        : "text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
                     }`}
                   >
                     {t.label}
@@ -576,7 +576,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
         {/* Offline Read-Only Yellow Pill */}
         {readOnlyOffline && (
-          <div className="px-4 py-3 rounded-[12px] bg-[#fff7bf] text-[#333034] flex items-start gap-2.5 text-[13px] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+          <div className="px-4 py-3 rounded-[12px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-start gap-2.5 text-[13px] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
             <Lock className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               <strong>Offline Read-Only Mode:</strong> You can inspect all accounts, transactions,
@@ -590,20 +590,20 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           <div
             className={`px-4 py-2.5 rounded-[12px] text-[13.5px] flex items-center justify-between gap-2 shadow-xs ${
               statusMsg.type === "err"
-                ? "bg-[#f12634]/10 text-[#c81e2b] border border-[#f12634]/25"
-                : "bg-white text-[#333034] border border-[#e7e4e8]"
+                ? "bg-[var(--wa-red)]/10 text-[var(--wa-red)] border border-[var(--wa-red)]/25"
+                : "bg-[var(--wa-surface)] text-[var(--wa-ink)] border border-[var(--wa-divider)]"
             }`}
           >
             <span className="inline-flex items-center gap-2">
               {statusMsg.type === "err" ? (
                 <AlertCircle className="w-4 h-4 shrink-0" />
               ) : (
-                <Check className="w-4 h-4 text-[#1b8f3a] shrink-0" />
+                <Check className="w-4 h-4 text-[var(--wa-green-text)] shrink-0" />
               )}
               <span>{statusMsg.text}</span>
             </span>
             <button type="button" onClick={() => setStatusMsg(null)} className="cursor-pointer">
-              <X className="w-4 h-4 text-[#838189]" />
+              <X className="w-4 h-4 text-[var(--wa-muted)]" />
             </button>
           </div>
         )}
@@ -616,7 +616,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             {/* Accounts Grouped Card */}
             <section className="space-y-2">
               <div className="px-1 flex items-center justify-between gap-2">
-                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
                   Accounts ({accounts.length})
                 </h2>
                 {!readOnlyOffline && (
@@ -626,7 +626,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       setNewAccCurrency(settings.defaultCurrency ?? "")
                       setShowAddAccount((v) => !v)
                     }}
-                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>New Account</span>
@@ -637,7 +637,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               {showAddAccount && !readOnlyOffline && (
                 <form
                   onSubmit={handleCreateAccount}
-                  className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                  className="p-4 rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
                   <input
                     required
@@ -689,13 +689,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowAddAccount(false)}
-                      className="px-4 py-1.5 rounded-full text-[14px] text-[#838189] hover:text-[#333034] cursor-pointer"
+                      className="px-4 py-1.5 rounded-full text-[14px] text-[var(--wa-muted)] hover:text-[var(--wa-ink)] cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                      className="px-4 py-1.5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[14px] font-medium cursor-pointer"
                     >
                       Create Account
                     </button>
@@ -703,9 +703,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 </form>
               )}
 
-              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
                 {accounts.length === 0 ? (
-                  <p className="p-5 text-[15px] text-[#838189]">
+                  <p className="p-5 text-[15px] text-[var(--wa-muted)]">
                     No accounts yet. Tell Accountant your balances in Chats or tap New Account.
                   </p>
                 ) : (
@@ -715,7 +715,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       <div
                         key={acc.id}
                         className={`px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                          idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                          idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
                         }`}
                       >
                         {isEditing ? (
@@ -741,14 +741,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setEditingAccId(null)}
-                                className="px-3.5 py-1 rounded-full text-[13px] text-[#838189] cursor-pointer"
+                                className="px-3.5 py-1 rounded-full text-[13px] text-[var(--wa-muted)] cursor-pointer"
                               >
                                 Cancel
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleSaveAccountEdit(acc)}
-                                className="px-4 py-1 rounded-full bg-[#0e7ef8] text-white text-[13px] font-medium cursor-pointer"
+                                className="px-4 py-1 rounded-full bg-[var(--wa-blue)] text-white text-[13px] font-medium cursor-pointer"
                               >
                                 Save
                               </button>
@@ -758,14 +758,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           <>
                             <div className="min-w-0 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[16px] font-semibold text-[#333034]">
+                                <span className="text-[16px] font-semibold text-[var(--wa-ink)]">
                                   {acc.name}
                                 </span>
-                                <span className="px-2 py-0.5 rounded-full bg-[#f0edf1] text-[11px] font-medium text-[#838189] capitalize">
+                                <span className="px-2 py-0.5 rounded-full bg-[var(--wa-search)] text-[11px] font-medium text-[var(--wa-muted)] capitalize">
                                   {acc.account_type}
                                 </span>
                               </div>
-                              <p className="text-[13px] text-[#838189] truncate">
+                              <p className="text-[13px] text-[var(--wa-muted)] truncate">
                                 {[acc.institution, acc.notes].filter(Boolean).join(" · ") || "Active account"}
                               </p>
                             </div>
@@ -773,7 +773,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                               <span
                                 dir="ltr"
-                                className="text-[17px] font-semibold text-[#333034] tabular-nums"
+                                className="text-[17px] font-semibold text-[var(--wa-ink)] tabular-nums"
                               >
                                 {formatMoney(acc.balance, acc.currency)}
                               </span>
@@ -786,7 +786,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                     setEditAccInst(acc.institution ?? "")
                                     setEditAccNotes(acc.notes ?? "")
                                   }}
-                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-[#f0edf1] cursor-pointer"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-blue)] hover:bg-[var(--wa-search)] cursor-pointer"
                                   title="Edit account"
                                 >
                                   <Edit3 className="w-4 h-4" />
@@ -805,7 +805,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             {/* Transactions Grouped Card */}
             <section className="space-y-2.5">
               <div className="px-1 flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
                   Transactions ({filteredTransactions.length})
                 </h2>
                 {accounts.length > 0 && !readOnlyOffline && (
@@ -815,7 +815,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       setTxAccountId(accounts[0]?.id ?? "")
                       setShowAddTx((v) => !v)
                     }}
-                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Log Entry</span>
@@ -825,19 +825,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
               {/* Search + Account Filter */}
               <div className="flex flex-col sm:flex-row gap-2">
-                <div className="flex-1 flex items-center gap-2 bg-[#e7e4e8]/75 rounded-[10px] px-3 py-1.5">
-                  <Search className="w-4 h-4 text-[#838189] shrink-0" />
+                <div className="flex-1 flex items-center gap-2 bg-[var(--wa-search)] rounded-[10px] px-3 py-1.5">
+                  <Search className="w-4 h-4 text-[var(--wa-muted)] shrink-0" />
                   <input
                     value={txSearch}
                     onChange={(e) => setTxSearch(e.target.value)}
                     placeholder="Search reason, category, merchant..."
-                    className="flex-1 min-w-0 bg-transparent text-[15px] text-[#333034] placeholder:text-[#838189] outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none"
                   />
                 </div>
                 <select
                   value={txFilterAccount}
                   onChange={(e) => setTxFilterAccount(e.target.value)}
-                  className="h-[38px] px-3 rounded-[10px] bg-white border border-[#e7e4e8] text-[14px] text-[#333034] outline-none"
+                  className="h-[38px] px-3 rounded-[10px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[14px] text-[var(--wa-ink)] outline-none"
                 >
                   <option value="">All Accounts</option>
                   {accounts.map((a) => (
@@ -851,7 +851,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               {showAddTx && accounts.length > 0 && !readOnlyOffline && (
                 <form
                   onSubmit={handleAddTransaction}
-                  className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                  className="p-4 rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
                   <select
                     value={txAccountId || accounts[0]?.id}
@@ -907,13 +907,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowAddTx(false)}
-                      className="px-4 py-1.5 rounded-full text-[14px] text-[#838189] cursor-pointer"
+                      className="px-4 py-1.5 rounded-full text-[14px] text-[var(--wa-muted)] cursor-pointer"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                      className="px-4 py-1.5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[14px] font-medium cursor-pointer"
                     >
                       Save Entry
                     </button>
@@ -921,9 +921,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 </form>
               )}
 
-              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
                 {filteredTransactions.length === 0 ? (
-                  <p className="p-5 text-[15px] text-[#838189]">No transactions recorded yet.</p>
+                  <p className="p-5 text-[15px] text-[var(--wa-muted)]">No transactions recorded yet.</p>
                 ) : (
                   filteredTransactions.map((tx, idx) => {
                     const acc = accountMap.get(tx.account_id)
@@ -932,14 +932,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       <div
                         key={tx.id}
                         className={`px-4 py-3 flex items-start justify-between gap-3 ${
-                          idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                          idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
                         }`}
                       >
                         <div className="min-w-0 space-y-0.5 flex-1">
-                          <p className="text-[15px] font-medium text-[#333034] leading-snug">
+                          <p className="text-[15px] font-medium text-[var(--wa-ink)] leading-snug">
                             {tx.reason}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-[#838189]">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-[var(--wa-muted)]">
                             <span>{acc?.name ?? "Account"}</span>
                             <span>·</span>
                             <span>{formatOccurredPrecision(tx.occurred_at)}</span>
@@ -958,14 +958,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           <span
                             dir="ltr"
                             className={`text-[15.5px] font-semibold tabular-nums ${
-                              isPos ? "text-[#1b8f3a]" : "text-[#333034]"
+                              isPos ? "text-[var(--wa-green-text)]" : "text-[var(--wa-ink)]"
                             }`}
                           >
                             {formatMoney(tx.amount, tx.currency, true)}
                           </span>
                           <div className="flex items-center gap-2">
                             {tx.balance_after !== null && (
-                              <span dir="ltr" className="text-[11.5px] text-[#838189] tabular-nums">
+                              <span dir="ltr" className="text-[11.5px] text-[var(--wa-muted)] tabular-nums">
                                 Bal {tx.balance_after.toFixed(2)}
                               </span>
                             )}
@@ -973,7 +973,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteTransaction(tx)}
-                                className="text-[#838189] hover:text-[#f12634] transition-colors cursor-pointer"
+                                className="text-[var(--wa-muted)] hover:text-[var(--wa-red)] transition-colors cursor-pointer"
                                 title="Delete transaction"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -996,17 +996,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         {subTab === "debts" && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
-              <p className="text-[13px] text-[#838189]">
+              <p className="text-[13px] text-[var(--wa-muted)]">
                 Tell Accountant in Chats whenever you borrow, lend, or repay money.
               </p>
-              <div className="inline-flex bg-[#e7e4e8]/90 p-[2px] rounded-[8px] self-start sm:self-auto">
+              <div className="inline-flex bg-[var(--wa-seg-bg)] p-[2px] rounded-[8px] self-start sm:self-auto">
                 {(["open", "settled", "all"] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setDebtFilter(f)}
                     className={`px-3 py-1 rounded-[6px] text-[12px] font-medium capitalize cursor-pointer transition-colors ${
-                      debtFilter === f ? "bg-white text-[#333034] shadow-xs" : "text-[#838189]"
+                      debtFilter === f ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-xs" : "text-[var(--wa-muted)]"
                     }`}
                   >
                     {f}
@@ -1020,20 +1020,20 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 {debtSummariesByCurrency.map((sum) => (
                   <div
                     key={sum.currency}
-                    className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] space-y-2"
+                    className="p-4 rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] space-y-2"
                   >
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[#838189]">
+                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[var(--wa-muted)]">
                       Open Summary ({sum.currency})
                     </p>
                     <div className="flex items-baseline justify-between">
-                      <span className="text-[14px] text-[#838189]">Owed to you</span>
-                      <span className="text-[16px] font-semibold text-[#1b8f3a] tabular-nums" dir="ltr">
+                      <span className="text-[14px] text-[var(--wa-muted)]">Owed to you</span>
+                      <span className="text-[16px] font-semibold text-[var(--wa-green-text)] tabular-nums" dir="ltr">
                         {formatMoney(sum.owedToMe, sum.currency)}
                       </span>
                     </div>
                     <div className="flex items-baseline justify-between">
-                      <span className="text-[14px] text-[#838189]">You owe</span>
-                      <span className="text-[16px] font-semibold text-[#333034] tabular-nums" dir="ltr">
+                      <span className="text-[14px] text-[var(--wa-muted)]">You owe</span>
+                      <span className="text-[16px] font-semibold text-[var(--wa-ink)] tabular-nums" dir="ltr">
                         {formatMoney(sum.iOwe, sum.currency)}
                       </span>
                     </div>
@@ -1042,9 +1042,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
             )}
 
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
               {filteredDebts.length === 0 ? (
-                <p className="p-5 text-[15px] text-[#838189]">
+                <p className="p-5 text-[15px] text-[var(--wa-muted)]">
                   {debts.length === 0
                     ? "No debts or loans recorded yet."
                     : `No ${debtFilter} debts match this filter.`}
@@ -1057,21 +1057,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <div
                       key={debt.id}
                       className={`px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                        idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                        idx > 0 ? "border-t border-[var(--wa-divider)]" : ""
                       }`}
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[16px] font-semibold text-[#333034]">
+                          <span className="text-[16px] font-semibold text-[var(--wa-ink)]">
                             {debt.person}
                           </span>
                           <span
                             className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                               isSettled
-                                ? "bg-[#f0edf1] text-[#838189]"
+                                ? "bg-[var(--wa-search)] text-[var(--wa-muted)]"
                                 : debt.direction === "owed_to_me"
-                                  ? "bg-[#e4ffd5] text-[#1b8f3a]"
-                                  : "bg-[#f12634]/12 text-[#c81e2b]"
+                                  ? "bg-[var(--wa-bubble-out)] text-[var(--wa-green-text)]"
+                                  : "bg-[var(--wa-red)]/12 text-[var(--wa-red)]"
                             }`}
                           >
                             {isSettled
@@ -1080,12 +1080,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                 ? "Owed to you"
                                 : "You owe"}
                           </span>
-                          <span className="text-[12px] text-[#838189]">
+                          <span className="text-[12px] text-[var(--wa-muted)]">
                             {formatOccurredPrecision(debt.occurred_at)}
                             {linkedAcc ? ` · ${linkedAcc.name}` : ""}
                           </span>
                         </div>
-                        <p className="text-[13.5px] text-[#838189]">{debt.reason}</p>
+                        <p className="text-[13.5px] text-[var(--wa-muted)]">{debt.reason}</p>
                       </div>
 
                       <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -1093,10 +1093,10 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           <p
                             className={`text-[16.5px] font-semibold tabular-nums ${
                               isSettled
-                                ? "text-[#838189] line-through"
+                                ? "text-[var(--wa-muted)] line-through"
                                 : debt.direction === "owed_to_me"
-                                  ? "text-[#1b8f3a]"
-                                  : "text-[#333034]"
+                                  ? "text-[var(--wa-green-text)]"
+                                  : "text-[var(--wa-ink)]"
                             }`}
                             dir="ltr"
                           >
@@ -1106,7 +1106,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             )}
                           </p>
                           {!isSettled && debt.remaining_amount < debt.original_amount && (
-                            <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
+                            <p className="text-[11.5px] text-[var(--wa-muted)] tabular-nums" dir="ltr">
                               of {formatMoney(debt.original_amount, debt.currency)}
                             </p>
                           )}
@@ -1118,7 +1118,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleSettleDebt(debt)}
-                                className="px-3 py-1 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8] hover:text-white text-[12px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
+                                className="px-3 py-1 rounded-full bg-[var(--wa-chrome)] hover:bg-[var(--wa-blue)] hover:text-white text-[12px] font-medium text-[var(--wa-blue)] transition-colors cursor-pointer"
                               >
                                 Settle
                               </button>
@@ -1126,7 +1126,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleDeleteDebt(debt)}
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-[#838189] hover:text-[#f12634] hover:bg-[#f0edf1] cursor-pointer"
+                              className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-red)] hover:bg-[var(--wa-search)] cursor-pointer"
                               title="Delete debt"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1162,14 +1162,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     }}
                     className={`px-3 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
                       active
-                        ? "bg-[#0e7ef8] text-white"
-                        : "bg-white border border-[#e7e4e8] text-[#333034] hover:border-[#0e7ef8]"
+                        ? "bg-[var(--wa-blue)] text-white"
+                        : "bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[var(--wa-ink)] hover:border-[var(--wa-blue)]"
                     }`}
                   >
                     <span>{tbl.name}</span>
                     <span
                       className={`text-[11px] px-1.5 py-0.5 rounded-full ${
-                        active ? "bg-white/25 text-white" : "bg-[#f0edf1] text-[#838189]"
+                        active ? "bg-[var(--wa-surface)]/25 text-white" : "bg-[var(--wa-search)] text-[var(--wa-muted)]"
                       }`}
                     >
                       {tbl.rowCount}
@@ -1180,12 +1180,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </div>
 
             {activeTableSchema && (
-              <section className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#e7e4e8] flex flex-wrap items-center justify-between gap-2">
+              <section className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[var(--wa-divider)] flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-[15px] font-semibold text-[#333034]">
+                    <h2 className="text-[15px] font-semibold text-[var(--wa-ink)]">
                       {activeTableSchema.name}{" "}
-                      <span className="text-[13px] font-normal text-[#838189]">
+                      <span className="text-[13px] font-normal text-[var(--wa-muted)]">
                         ({activeTableSchema.rowCount} rows)
                       </span>
                     </h2>
@@ -1196,7 +1196,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       value={tableFilter}
                       onChange={(e) => setTableFilter(e.target.value)}
                       placeholder="Filter rows..."
-                      className="h-8 px-3 rounded-[8px] bg-[#f0edf1] text-[13px] text-[#333034] placeholder:text-[#838189] outline-none w-36 sm:w-48"
+                      className="h-8 px-3 rounded-[8px] bg-[var(--wa-search)] text-[13px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none w-36 sm:w-48"
                     />
                     {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                       <button
@@ -1205,7 +1205,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           setInsertRowDraft({})
                           setShowInsertRow((v) => !v)
                         }}
-                        className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#0e7ef8] text-white text-[12.5px] font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[var(--wa-blue)] text-white text-[12.5px] font-medium cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Row</span>
@@ -1217,17 +1217,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 {showInsertRow && activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                   <form
                     onSubmit={handleInsertTableRow}
-                    className="p-4 border-b border-[#e7e4e8] bg-[#f7f4f8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                    className="p-4 border-b border-[var(--wa-divider)] bg-[var(--wa-tabbar)] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                   >
                     {activeTableData.columns.map((col) => (
                       <div key={col} className="space-y-1">
-                        <label className="block text-[11px] font-medium text-[#838189]">{col}</label>
+                        <label className="block text-[11px] font-medium text-[var(--wa-muted)]">{col}</label>
                         <input
                           value={insertRowDraft[col] ?? ""}
                           onChange={(e) =>
                             setInsertRowDraft((prev) => ({ ...prev, [col]: e.target.value }))
                           }
-                          className="w-full h-9 px-2.5 rounded-[8px] bg-white border border-[#e7e4e8] focus:border-[#0e7ef8] text-[13px] outline-none"
+                          className="w-full h-9 px-2.5 rounded-[8px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus:border-[var(--wa-blue)] text-[13px] outline-none"
                         />
                       </div>
                     ))}
@@ -1235,13 +1235,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowInsertRow(false)}
-                        className="px-3.5 py-1 rounded-full text-[13px] text-[#838189] cursor-pointer"
+                        className="px-3.5 py-1 rounded-full text-[13px] text-[var(--wa-muted)] cursor-pointer"
                       >
                         Cancel
                       </button>
                       <button
                         type="submit"
-                        className="px-4 py-1 rounded-full bg-[#0e7ef8] text-white text-[13px] font-medium cursor-pointer"
+                        className="px-4 py-1 rounded-full bg-[var(--wa-blue)] text-white text-[13px] font-medium cursor-pointer"
                       >
                         Insert
                       </button>
@@ -1252,28 +1252,28 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 <div data-no-swipe="true" className="overflow-x-auto">
                   <table className="w-full text-[13px] border-collapse" dir="ltr">
                     <thead>
-                      <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">
+                      <tr className="border-b border-[var(--wa-divider)] bg-[var(--wa-tabbar)]">
                         {activeTableData.columns.map((col) => (
                           <th
                             key={col}
-                            className="py-2 px-3 text-left text-[11.5px] font-semibold uppercase tracking-wide text-[#838189] whitespace-nowrap"
+                            className="py-2 px-3 text-left text-[11.5px] font-semibold uppercase tracking-wide text-[var(--wa-muted)] whitespace-nowrap"
                           >
                             {col}
                           </th>
                         ))}
                         {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
-                          <th className="py-2 px-3 text-right text-[11.5px] font-semibold uppercase text-[#838189]">
+                          <th className="py-2 px-3 text-right text-[11.5px] font-semibold uppercase text-[var(--wa-muted)]">
                             Actions
                           </th>
                         )}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#e7e4e8]">
+                    <tbody className="divide-y divide-[var(--wa-divider)]">
                       {activeTableData.rows.length === 0 ? (
                         <tr>
                           <td
                             colSpan={activeTableData.columns.length + 1}
-                            className="py-6 text-center text-[#838189]"
+                            className="py-6 text-center text-[var(--wa-muted)]"
                           >
                             Empty table.
                           </td>
@@ -1282,7 +1282,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         activeTableData.rows.map((row, idx) => {
                           const isEditing = editingRowIdx === idx
                           return (
-                            <tr key={String(row.__rowid__ ?? idx)} className="hover:bg-[#f7f4f8]/70">
+                            <tr key={String(row.__rowid__ ?? idx)} className="hover:bg-[var(--wa-surface-hover)]">
                               {activeTableData.columns.map((col) => {
                                 const isNull = row[col] === null || row[col] === undefined
                                 const cell = isNull ? null : formatCompactCell(col, row[col])
@@ -1290,7 +1290,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                   <td
                                     key={col}
                                     title={cell?.full}
-                                    className="py-2.5 px-3 align-middle whitespace-nowrap text-[#333034]"
+                                    className="py-2.5 px-3 align-middle whitespace-nowrap text-[var(--wa-ink)]"
                                   >
                                     {isEditing ? (
                                       <input
@@ -1301,14 +1301,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                             [col]: e.target.value,
                                           }))
                                         }
-                                        className="min-w-[130px] w-full px-2 py-1 rounded-[6px] border border-[#0e7ef8] bg-white text-[13px] outline-none"
+                                        className="min-w-[130px] w-full px-2 py-1 rounded-[6px] border border-[var(--wa-blue)] bg-[var(--wa-surface)] text-[13px] outline-none"
                                       />
                                     ) : isNull ? (
-                                      <span className="text-[11px] text-[#c6c3c7]">NULL</span>
+                                      <span className="text-[11px] text-[var(--wa-muted)]">NULL</span>
                                     ) : cell?.truncated ? (
                                       <span
                                         title={cell.full}
-                                        className="cursor-help underline decoration-dotted decoration-[#838189] underline-offset-2"
+                                        className="cursor-help underline decoration-dotted decoration-[var(--wa-muted)] underline-offset-2"
                                       >
                                         {cell.display}
                                       </span>
@@ -1325,14 +1325,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => void handleSaveRowEdit(row)}
-                                        className="px-2.5 py-0.5 rounded-full bg-[#0e7ef8] text-white text-[12px] font-medium cursor-pointer"
+                                        className="px-2.5 py-0.5 rounded-full bg-[var(--wa-blue)] text-white text-[12px] font-medium cursor-pointer"
                                       >
                                         Save
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setEditingRowIdx(null)}
-                                        className="px-2 py-0.5 rounded-full text-[12px] text-[#838189] cursor-pointer"
+                                        className="px-2 py-0.5 rounded-full text-[12px] text-[var(--wa-muted)] cursor-pointer"
                                       >
                                         Cancel
                                       </button>
@@ -1342,7 +1342,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleStartRowEdit(idx, row)}
-                                        className="text-[#0e7ef8] hover:opacity-75 cursor-pointer"
+                                        className="text-[var(--wa-blue)] hover:opacity-75 cursor-pointer"
                                         title="Edit row"
                                       >
                                         <Edit3 className="w-3.5 h-3.5" />
@@ -1350,7 +1350,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => void handleDeleteTableRow(row)}
-                                        className="text-[#838189] hover:text-[#f12634] cursor-pointer"
+                                        className="text-[var(--wa-muted)] hover:text-[var(--wa-red)] cursor-pointer"
                                         title="Delete row"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
@@ -1370,8 +1370,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             )}
 
             {/* Offline SQL Console Card */}
-            <section className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#838189]">
+            <section className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-3">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--wa-muted)]">
                 SQL Console
               </h2>
               <textarea
@@ -1380,7 +1380,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 value={sqlInput}
                 onChange={(e) => setSqlInput(e.target.value)}
                 placeholder="SELECT * FROM accounts;"
-                className="w-full p-3 rounded-[9px] bg-[#f0edf1] focus:bg-white border border-transparent focus:border-[#0e7ef8] font-mono text-[13px] text-[#333034] outline-none"
+                className="w-full p-3 rounded-[9px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] font-mono text-[13px] text-[var(--wa-ink)] outline-none"
               />
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
                 <input
@@ -1392,7 +1392,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleRunSqlConsole()}
-                  className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[14px] font-medium cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>Run SQL</span>
@@ -1400,24 +1400,24 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
 
               {sqlWriteFeedback && (
-                <p className="p-3 rounded-[9px] bg-[#f4f2fa] text-[13px] text-[#333034]">
+                <p className="p-3 rounded-[9px] bg-[var(--wa-chrome)] text-[13px] text-[var(--wa-ink)]">
                   {sqlWriteFeedback}
                 </p>
               )}
 
               {sqlResult && (
-                <div data-no-swipe="true" className="overflow-x-auto rounded-[9px] border border-[#e7e4e8]">
+                <div data-no-swipe="true" className="overflow-x-auto rounded-[9px] border border-[var(--wa-divider)]">
                   <table className="w-full text-[12.5px] border-collapse" dir="ltr">
                     <thead>
-                      <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">
+                      <tr className="border-b border-[var(--wa-divider)] bg-[var(--wa-tabbar)]">
                         {sqlResult.columns.map((c) => (
-                          <th key={c} className="py-2 px-3 text-left text-[11px] font-semibold uppercase text-[#838189]">
+                          <th key={c} className="py-2 px-3 text-left text-[11px] font-semibold uppercase text-[var(--wa-muted)]">
                             {c}
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#e7e4e8]">
+                    <tbody className="divide-y divide-[var(--wa-divider)]">
                       {sqlResult.rows.map((r, i) => (
                         <tr key={i}>
                           {sqlResult.columns.map((c) => {
@@ -1427,14 +1427,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               <td
                                 key={c}
                                 title={cell?.full}
-                                className="py-2 px-3 whitespace-nowrap font-mono text-[12px] text-[#333034]"
+                                className="py-2 px-3 whitespace-nowrap font-mono text-[12px] text-[var(--wa-ink)]"
                               >
                                 {isNull ? (
-                                  <span className="text-[#c6c3c7]">NULL</span>
+                                  <span className="text-[var(--wa-muted)]">NULL</span>
                                 ) : cell?.truncated ? (
                                   <span
                                     title={cell.full}
-                                    className="cursor-help underline decoration-dotted decoration-[#838189] underline-offset-2"
+                                    className="cursor-help underline decoration-dotted decoration-[var(--wa-muted)] underline-offset-2"
                                   >
                                     {cell.display}
                                   </span>
@@ -1459,18 +1459,18 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         {/* ================================================================= */}
         {subTab === "audit" && (
           <section className="space-y-2">
-            <h2 className="px-1 text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+            <h2 className="px-1 text-[13px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
               Change History &amp; Undo ({auditLogs.length})
             </h2>
 
-            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
               {auditLogs.length === 0 ? (
-                <p className="p-5 text-[15px] text-[#838189]">No database changes recorded yet.</p>
+                <p className="p-5 text-[15px] text-[var(--wa-muted)]">No database changes recorded yet.</p>
               ) : (
                 auditLogs.map((log, idx) => (
                   <div
                     key={log.id}
-                    className={`px-4 py-3.5 space-y-2 ${idx > 0 ? "border-t border-[#e7e4e8]" : ""}`}
+                    className={`px-4 py-3.5 space-y-2 ${idx > 0 ? "border-t border-[var(--wa-divider)]" : ""}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0 flex-1">
@@ -1478,28 +1478,28 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded-full font-semibold ${
                               log.actor === "ai"
-                                ? "bg-[#0e7ef8] text-white"
-                                : "bg-[#333034] text-white"
+                                ? "bg-[var(--wa-blue)] text-white"
+                                : "bg-[var(--wa-ink)] text-white"
                             }`}
                           >
                             {log.actor === "ai" ? "AI" : "You"}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-[#f0edf1] text-[#333034]">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--wa-search)] text-[var(--wa-ink)]">
                             {log.tool_name.replace(/_/g, " ")}
                           </span>
-                          <span className="text-[#838189]">
+                          <span className="text-[var(--wa-muted)]">
                             {log.created_at.replace("T", " ").slice(0, 19)}
                           </span>
                         </div>
-                        <p className="text-[15px] font-semibold text-[#333034]">{log.summary}</p>
-                        <p className="text-[13px] text-[#838189]">{log.reason}</p>
+                        <p className="text-[15px] font-semibold text-[var(--wa-ink)]">{log.summary}</p>
+                        <p className="text-[13px] text-[var(--wa-muted)]">{log.reason}</p>
                       </div>
 
                       {log.snapshot_id && !readOnlyOffline && (
                         <button
                           type="button"
                           onClick={() => void handleUndoAudit(log.snapshot_id!)}
-                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8] hover:text-white text-[12.5px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--wa-chrome)] hover:bg-[var(--wa-blue)] hover:text-white text-[12.5px] font-medium text-[var(--wa-blue)] transition-colors cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>Restore</span>
@@ -1510,7 +1510,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     {log.sql_executed && (
                       <pre
                         dir="ltr"
-                        className="p-2.5 rounded-[8px] bg-[#f7f4f8] font-mono text-[11px] text-[#838189] overflow-x-auto whitespace-pre-wrap"
+                        className="p-2.5 rounded-[8px] bg-[var(--wa-tabbar)] font-mono text-[11px] text-[var(--wa-muted)] overflow-x-auto whitespace-pre-wrap"
                       >
                         {log.sql_executed}
                       </pre>

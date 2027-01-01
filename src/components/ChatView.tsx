@@ -101,12 +101,12 @@ const ToolReceiptCard: React.FC<{
     <div
       className={`rounded-[8px] border text-[12px] ${
         isError
-          ? "border-[#f12634]/30 bg-[#f12634]/[0.05]"
+          ? "border-[var(--wa-red)]/30 bg-[var(--wa-red)]/[0.05]"
           : receipt.mutatedDb
-            ? "border-[#e7e4e8] bg-white"
+            ? "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
             : isProfile
-              ? "border-[#0e7ef8]/30 bg-[#0e7ef8]/[0.04]"
-              : "border-[#e7e4e8] bg-white"
+              ? "border-[var(--wa-blue)]/30 bg-[var(--wa-blue)]/10"
+              : "border-[var(--wa-divider)] bg-[var(--wa-surface)]"
       }`}
     >
       <div className="px-2.5 py-2 flex items-start justify-between gap-2">
@@ -115,7 +115,7 @@ const ToolReceiptCard: React.FC<{
           onClick={() => setExpanded((v) => !v)}
           className="flex items-start gap-1.5 text-left min-w-0 flex-1 cursor-pointer"
         >
-          <span className="pt-0.5 shrink-0 text-[#838189]">
+          <span className="pt-0.5 shrink-0 text-[var(--wa-muted)]">
             {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -123,41 +123,41 @@ const ToolReceiptCard: React.FC<{
               <span
                 className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
                   isError
-                    ? "bg-[#f12634] text-white"
+                    ? "bg-[var(--wa-red)] text-white"
                     : receipt.mutatedDb
-                      ? "bg-[#333034] text-white"
+                      ? "bg-[var(--wa-ink)] text-white"
                       : isProfile
-                        ? "bg-[#0e7ef8] text-white"
-                        : "bg-[#f0edf1] text-[#333034]"
+                        ? "bg-[var(--wa-blue)] text-white"
+                        : "bg-[var(--wa-search)] text-[var(--wa-ink)]"
                 }`}
               >
                 {receipt.toolName.replace(/_/g, " ")}
               </span>
               {receipt.mutatedDb && !isError && (
-                <span className="text-[10px] font-medium text-[#1b8f3a] inline-flex items-center gap-0.5">
+                <span className="text-[10px] font-medium text-[var(--wa-green-text)] inline-flex items-center gap-0.5">
                   <Check className="w-3 h-3" />
                   {receipt.undone ? "Reverted" : "Saved"}
                 </span>
               )}
               {isProfile && !isError && (
-                <span className="text-[10px] font-medium text-[#0e7ef8] inline-flex items-center gap-0.5">
+                <span className="text-[10px] font-medium text-[var(--wa-blue)] inline-flex items-center gap-0.5">
                   <UserCheck className="w-3 h-3" />
                   Settings updated
                 </span>
               )}
             </div>
-            <p className={`text-[12.5px] leading-snug ${isError ? "text-[#d91e2b]" : "text-[#333034]"}`}>
+            <p className={`text-[12.5px] leading-snug ${isError ? "text-[var(--wa-red)]" : "text-[var(--wa-ink)]"}`}>
               {receipt.summary}
             </p>
             {receipt.balanceChange && (
-              <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
+              <p className="text-[11.5px] text-[var(--wa-muted)] tabular-nums" dir="ltr">
                 {formatMoney(receipt.balanceChange.before, receipt.balanceChange.currency)} →{" "}
-                <span className="text-[#333034] font-semibold">
+                <span className="text-[var(--wa-ink)] font-semibold">
                   {formatMoney(receipt.balanceChange.after, receipt.balanceChange.currency)}
                 </span>{" "}
                 <span
                   className={
-                    receipt.balanceChange.delta >= 0 ? "text-[#1b8f3a]" : "text-[#333034]"
+                    receipt.balanceChange.delta >= 0 ? "text-[var(--wa-green-text)]" : "text-[var(--wa-ink)]"
                   }
                 >
                   ({formatMoney(receipt.balanceChange.delta, receipt.balanceChange.currency, true)})
@@ -165,7 +165,7 @@ const ToolReceiptCard: React.FC<{
               </p>
             )}
             {receipt.reason && (
-              <p className="text-[11.5px] text-[#838189] leading-snug">{receipt.reason}</p>
+              <p className="text-[11.5px] text-[var(--wa-muted)] leading-snug">{receipt.reason}</p>
             )}
           </div>
         </button>
@@ -175,7 +175,7 @@ const ToolReceiptCard: React.FC<{
             type="button"
             disabled={undoingId === receipt.id}
             onClick={() => onUndo(receipt.snapshotId!, receipt.id)}
-            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#0e7ef8]/40 bg-[#0e7ef8]/[0.06] hover:bg-[#0e7ef8] hover:text-white text-[11px] font-medium text-[#0e7ef8] transition-colors cursor-pointer disabled:opacity-50"
+            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[var(--wa-blue)]/40 bg-[var(--wa-blue)]/10 hover:bg-[var(--wa-blue)] hover:text-white text-[11px] font-medium text-[var(--wa-blue)] transition-colors cursor-pointer disabled:opacity-50"
             title="Undo this change"
           >
             {undoingId === receipt.id ? (
@@ -190,17 +190,17 @@ const ToolReceiptCard: React.FC<{
 
       {expanded && (
         <div
-          className="px-2.5 py-2 border-t border-[#e7e4e8] bg-[#f7f4f8]/60 rounded-b-[8px] space-y-1.5 text-[11px]"
+          className="px-2.5 py-2 border-t border-[var(--wa-divider)] bg-[var(--wa-surface-hover)] rounded-b-[8px] space-y-1.5 text-[11px]"
           dir="ltr"
         >
-          {receipt.errorMessage && <p className="text-[#d91e2b]">{receipt.errorMessage}</p>}
+          {receipt.errorMessage && <p className="text-[var(--wa-red)]">{receipt.errorMessage}</p>}
           {receipt.sql && (
-            <pre className="p-2 rounded-[6px] bg-white border border-[#e7e4e8] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap text-[#333034]">
+            <pre className="p-2 rounded-[6px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap text-[var(--wa-ink)]">
               {receipt.sql}
             </pre>
           )}
           {receipt.rawArgs && (
-            <pre className="p-2 rounded-[6px] bg-white border border-[#e7e4e8] font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap text-[#838189]">
+            <pre className="p-2 rounded-[6px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap text-[var(--wa-muted)]">
               {JSON.stringify(receipt.rawArgs, null, 2)}
             </pre>
           )}
@@ -235,47 +235,47 @@ const ThinkingTraceBlock: React.FC<{
   )
 
   return (
-    <div className="mb-1.5 rounded-[9px] bg-[#f4f2fa] border border-[#e7e4e8] overflow-hidden">
+    <div className="mb-1.5 rounded-[9px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#ece8f6]/70 transition-colors"
+        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--wa-surface-active)] transition-colors"
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[11.5px]">
-          <span className="inline-flex items-center gap-1 font-medium text-[#333034]">
-            <Terminal className="w-3.5 h-3.5 text-[#0e7ef8] shrink-0" />
+          <span className="inline-flex items-center gap-1 font-medium text-[var(--wa-ink)]">
+            <Terminal className="w-3.5 h-3.5 text-[var(--wa-blue)] shrink-0" />
             <span>{isLive ? "Working..." : "Actions"}</span>
           </span>
 
           {hasTools && (
-            <span className="text-[#838189]">
+            <span className="text-[var(--wa-muted)]">
               · {toolReceipts.length} {toolReceipts.length === 1 ? "action" : "actions"}
             </span>
           )}
 
           {writeCount > 0 && (
-            <span className="text-[#1b8f3a] font-medium inline-flex items-center gap-0.5">
+            <span className="text-[var(--wa-green-text)] font-medium inline-flex items-center gap-0.5">
               <Check className="w-3 h-3" />
               {writeCount} saved
             </span>
           )}
 
           {profileUpdated && (
-            <span className="text-[#0e7ef8] font-medium inline-flex items-center gap-0.5">
+            <span className="text-[var(--wa-blue)] font-medium inline-flex items-center gap-0.5">
               <UserCheck className="w-3 h-3" />
               synced
             </span>
           )}
 
           {errorCount > 0 && (
-            <span className="text-[#f12634] font-medium">
+            <span className="text-[var(--wa-red)] font-medium">
               · {errorCount} {errorCount === 1 ? "error" : "errors"}
             </span>
           )}
 
           {isLive && liveToolStatus && (
-            <span className="text-[#0e7ef8] inline-flex items-center gap-1">
+            <span className="text-[var(--wa-blue)] inline-flex items-center gap-1">
               <Terminal className="w-3 h-3" />
               {liveToolStatus}
             </span>
@@ -283,14 +283,14 @@ const ThinkingTraceBlock: React.FC<{
         </div>
 
         {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-[#838189] shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 text-[var(--wa-muted)] shrink-0" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-[#838189] shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--wa-muted)] shrink-0" />
         )}
       </button>
 
       {open && (
-        <div className="p-2 border-t border-[#e7e4e8] space-y-1.5">
+        <div className="p-2 border-t border-[var(--wa-divider)] space-y-1.5">
           {hasTools &&
             toolReceipts.map((rcpt) => (
               <ToolReceiptCard
@@ -302,7 +302,7 @@ const ThinkingTraceBlock: React.FC<{
             ))}
 
           {isLive && liveToolStatus && (
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#0e7ef8] px-1 pt-0.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--wa-blue)] px-1 pt-0.5">
               <Loader2 className="w-3 h-3 animate-spin" />
               <span>{liveToolStatus}</span>
             </div>
@@ -528,14 +528,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
       {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
-      <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8] shrink-0">
+      <header className="ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)] shrink-0">
         <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             {onMobileBack && (
               <button
                 type="button"
                 onClick={onMobileBack}
-                className="md:hidden inline-flex items-center text-[#0e7ef8] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
+                className="md:hidden inline-flex items-center text-[var(--wa-blue)] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
                 aria-label="Back to Chats"
               >
                 <ChevronLeft className="w-7 h-7 -ms-1" strokeWidth={2.2} />
@@ -546,12 +546,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <ChannelAvatar channelId={channel.id} size="sm" />
 
             <div className="min-w-0">
-              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[#333034] leading-tight truncate">
+              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)] leading-tight truncate">
                 {channel.name}
               </h2>
               <p
                 className={`text-[12px] leading-tight truncate ${
-                  isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"
+                  isStreaming ? "text-[var(--wa-blue)] font-medium" : "text-[var(--wa-muted)]"
                 }`}
               >
                 {statusLine}
@@ -564,7 +564,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenDatabase}
-                className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12.5px] font-semibold text-[#333034] hover:text-[#0e7ef8] transition-colors cursor-pointer tabular-nums"
+                className="px-2.5 py-1 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] hover:border-[var(--wa-blue)] text-[12.5px] font-semibold text-[var(--wa-ink)] hover:text-[var(--wa-blue)] transition-colors cursor-pointer tabular-nums"
                 dir="ltr"
                 title="Open Database"
               >
@@ -574,22 +574,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {messages.length > 0 && !isStreaming && !readOnlyOffline && (
               confirmClear ? (
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#f12634]/40 px-2.5 py-1 text-[12px]">
-                  <span className="text-[#f12634] font-medium">Clear?</span>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-red)]/40 px-2.5 py-1 text-[12px]">
+                  <span className="text-[var(--wa-red)] font-medium">Clear?</span>
                   <button
                     type="button"
                     onClick={() => {
                       onChannelMessagesChange(channel.id, [])
                       setConfirmClear(false)
                     }}
-                    className="font-semibold text-[#f12634] cursor-pointer"
+                    className="font-semibold text-[var(--wa-red)] cursor-pointer"
                   >
                     Yes
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="text-[#838189] cursor-pointer"
+                    className="text-[var(--wa-muted)] cursor-pointer"
                   >
                     No
                   </button>
@@ -598,7 +598,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClear(true)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-black/[0.05] transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-blue)] hover:bg-current/5 transition-colors cursor-pointer"
                   title={`Clear ${channel.name} messages`}
                   aria-label={`Clear ${channel.name} messages`}
                 >
@@ -616,15 +616,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
           {messages.length === 0 && (
             <div className="flex justify-center">
-              <span className="px-3 py-1 rounded-full bg-[#f7f1ec]/95 text-[12px] font-semibold text-[#333034] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+              <span className="px-3 py-1 rounded-full bg-[var(--wa-date-pill)] text-[12px] font-semibold text-[var(--wa-ink)] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
                 Today
               </span>
             </div>
           )}
 
           <div className="flex justify-center py-1">
-            <div className="max-w-[330px] sm:max-w-[400px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
-              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
+            <div className="max-w-[330px] sm:max-w-[400px] px-3.5 py-2 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
+              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-current" />
               <span>{privacyNoticeText}</span>
             </div>
           </div>
@@ -632,12 +632,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Undo feedback pill */}
           {undoBanner && (
             <div className="flex justify-center">
-              <div className="px-3.5 py-1.5 rounded-full bg-white text-[#333034] text-[12.5px] shadow-[0_1px_2px_rgba(0,0,0,0.12)] inline-flex items-center gap-2">
+              <div className="px-3.5 py-1.5 rounded-full bg-[var(--wa-surface)] text-[var(--wa-ink)] text-[12.5px] shadow-[0_1px_2px_rgba(0,0,0,0.12)] inline-flex items-center gap-2">
                 <span>{undoBanner}</span>
                 <button
                   type="button"
                   onClick={() => setUndoBanner(null)}
-                  className="text-[#0e7ef8] font-medium cursor-pointer"
+                  className="text-[var(--wa-blue)] font-medium cursor-pointer"
                 >
                   OK
                 </button>
@@ -648,17 +648,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Setup API key banner */}
           {!settings.apiKey && (
             <div className="flex justify-center py-1">
-              <div className="w-full max-w-md p-3.5 rounded-[12px] bg-white wa-bubble-shadow flex items-center justify-between gap-3">
+              <div className="w-full max-w-md p-3.5 rounded-[12px] bg-[var(--wa-surface)] wa-bubble-shadow flex items-center justify-between gap-3">
                 <div className="space-y-0.5 min-w-0">
-                  <p className="text-[14px] font-semibold text-[#333034]">Add DeepSeek API Key</p>
-                  <p className="text-[12.5px] text-[#838189] leading-snug">
+                  <p className="text-[14px] font-semibold text-[var(--wa-ink)]">Add DeepSeek API Key</p>
+                  <p className="text-[12.5px] text-[var(--wa-muted)] leading-snug">
                     Paste your key in Settings to start chatting with {channel.name}.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[13px] font-medium shrink-0 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[13px] font-medium shrink-0 cursor-pointer transition-colors"
                 >
                   <Settings className="w-3.5 h-3.5" />
                   <span>Settings</span>
@@ -670,7 +670,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Empty state floating quick-starter chips */}
           {messages.length === 0 && !isStreaming && channel.starters.length > 0 && (
             <div className="pt-3 space-y-2 max-w-md mx-auto">
-              <p className="text-center text-[12px] font-medium text-[#838189]">
+              <p className="text-center text-[12px] font-medium text-[var(--wa-muted)]">
                 Try asking {channel.name}
               </p>
               <div className="space-y-2">
@@ -686,11 +686,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         textareaRef.current?.focus()
                       }
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-[12px] bg-white hover:bg-[#f7f4f8] active:bg-[#f0edf1] wa-bubble-shadow text-left transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-[12px] bg-[var(--wa-surface)] hover:bg-[var(--wa-tabbar)] active:bg-[var(--wa-search)] wa-bubble-shadow text-left transition-colors cursor-pointer"
                   >
                     <p
                       dir={item.rtl ? "rtl" : "ltr"}
-                      className={`text-[14.5px] text-[#333034] leading-snug ${
+                      className={`text-[14.5px] text-[var(--wa-ink)] leading-snug ${
                         item.rtl ? "font-arabic text-right" : "font-sans"
                       }`}
                     >
@@ -714,7 +714,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <React.Fragment key={msg.id}>
                 {showDayPill && (
                   <div className="flex justify-center py-1.5">
-                    <span className="px-3 py-1 rounded-full bg-[#f7f1ec]/95 text-[12px] font-semibold text-[#333034] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+                    <span className="px-3 py-1 rounded-full bg-[var(--wa-date-pill)] text-[12px] font-semibold text-[var(--wa-ink)] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
                       {formatDayLabel(msg.createdAt)}
                     </span>
                   </div>
@@ -723,7 +723,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {isUser ? (
                   /* Outgoing Green Bubble (#E4FFD5) */
                   <div className="flex justify-end wa-bubble-in">
-                    <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                    <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
                       <p
                         dir={userDir}
                         className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
@@ -733,17 +733,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         {msg.content}
                       </p>
                       <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
-                        <span className="text-[11px] text-[#838189] tabular-nums">
+                        <span className="text-[11px] text-[var(--wa-ink)]/65 tabular-nums">
                           {formatTime(msg.createdAt)}
                         </span>
-                        <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8]" />
+                        <CheckCheck className="w-[15px] h-[15px] text-[var(--wa-check)]" />
                       </div>
                     </div>
                   </div>
                 ) : (
                   /* Incoming White Bubble (#FFFFFF) */
                   <div className="flex justify-start wa-bubble-in">
-                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
+                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
                       {msg.toolReceipts && msg.toolReceipts.length > 0 && (
                         <ThinkingTraceBlock
                           toolReceipts={msg.toolReceipts}
@@ -757,14 +757,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {msg.content && <MarkdownContent content={msg.content} />}
 
                       {msg.error && (
-                        <div className="mt-1.5 px-2.5 py-2 rounded-[8px] bg-[#f12634]/[0.07] border border-[#f12634]/25 flex items-start gap-2 text-[13px] text-[#c81e2b]">
+                        <div className="mt-1.5 px-2.5 py-2 rounded-[8px] bg-[var(--wa-red)]/[0.07] border border-[var(--wa-red)]/25 flex items-start gap-2 text-[13px] text-[var(--wa-red)]">
                           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>{msg.error}</span>
                         </div>
                       )}
 
                       <div className="mt-1 flex items-center justify-end select-none">
-                        <span className="text-[11px] text-[#838189] tabular-nums">
+                        <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
                           {formatTime(msg.createdAt)}
                         </span>
                       </div>
@@ -778,7 +778,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           {/* Live Streaming Incoming White Bubble */}
           {isStreaming && (
             <div className="flex justify-start wa-bubble-in">
-              <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
+              <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
                 {(liveReceipts.length > 0 || liveToolStatus) && (
                   <ThinkingTraceBlock
                     toolReceipts={liveReceipts}
@@ -790,8 +790,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {liveContent ? (
                   <MarkdownContent content={liveContent} />
                 ) : (
-                  <div className="flex items-center gap-2 py-0.5 text-[14px] text-[#838189]">
-                    <Loader2 className="w-3.5 h-3.5 text-[#0e7ef8] animate-spin" />
+                  <div className="flex items-center gap-2 py-0.5 text-[14px] text-[var(--wa-muted)]">
+                    <Loader2 className="w-3.5 h-3.5 text-[var(--wa-blue)] animate-spin" />
                     <span>Typing...</span>
                   </div>
                 )}
@@ -804,9 +804,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
 
       {/* WhatsApp Bottom Composer Bar (solid #F4F2FA, full-width on desktop, fixed bottom on mobile) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-3 sm:px-5 pt-2 safe-pb shrink-0">
+      <div className="fixed bottom-0 left-0 right-0 z-30 md:static bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 pt-2 safe-pb shrink-0">
         {readOnlyOffline && (
-          <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[#fff7bf] text-[#333034] flex items-center gap-2 text-[12px]">
+          <div className="w-full mb-2 px-3 py-1.5 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] flex items-center gap-2 text-[12px]">
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span>Offline read-only mode. Reconnect to send messages (Calculator still works offline).</span>
           </div>
@@ -814,7 +814,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         <div className="w-full flex items-end gap-2.5">
           {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom) */}
-          <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-4 py-[7px] transition-colors">
+          <div className="flex-1 min-w-0 bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-4 py-[7px] transition-colors">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -824,7 +824,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onKeyDown={handleKeyDown}
               disabled={isStreaming || readOnlyOffline}
               placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
-              className={`w-full bg-transparent text-[16px] text-[#333034] placeholder:text-[#838189] outline-none resize-none leading-[1.3] max-h-[130px] disabled:cursor-not-allowed ${
+              className={`w-full bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none leading-[1.3] max-h-[130px] disabled:cursor-not-allowed ${
                 inputHasArabic ? "font-arabic" : "font-sans"
               }`}
             />
@@ -836,7 +836,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={handleStop}
               aria-label="Stop generation"
-              className="w-[38px] h-[38px] rounded-full bg-[#333034] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-ink)] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
             </button>
@@ -846,7 +846,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onClick={() => void sendMessage()}
               disabled={!input.trim() || readOnlyOffline}
               aria-label="Send message"
-              className="w-[38px] h-[38px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
+              className="w-[38px] h-[38px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               <Send className="w-[17px] h-[17px] -ms-0.5" />
             </button>

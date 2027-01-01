@@ -40,7 +40,7 @@ interface ChannelSidebarProps {
 }
 
 const CHANNEL_AVATAR_STYLES: Record<ChatChannelId, string> = {
-  accountant: "bg-[#0e7ef8] text-white",
+  accountant: "bg-[var(--wa-blue)] text-white",
   calculator: "bg-[#40dc5d] text-white",
   analyst: "bg-[#5856d6] text-white",
   advisor: "bg-[#ff9500] text-white",
@@ -119,7 +119,7 @@ export const WhatsAppTabBar: React.FC<{
   return (
     <nav
       aria-label="Primary navigation"
-      className={`bg-[#f7f4f8] border-t-[0.5px] border-[#c6c3c7] safe-pb-tab shrink-0 select-none ${className}`}
+      className={`bg-[var(--wa-tabbar)] border-t-[0.5px] border-[var(--wa-bar-border)] safe-pb-tab shrink-0 select-none ${className}`}
     >
       <div className="grid grid-cols-3 h-[48px] pt-1">
         {tabs.map((tab) => {
@@ -134,14 +134,14 @@ export const WhatsAppTabBar: React.FC<{
             >
               <span className="relative inline-flex items-center justify-center">
                 <Icon
-                  className={`w-[23px] h-[23px] ${active ? "text-[#0e7ef8]" : "text-[#838189]"}`}
+                  className={`w-[23px] h-[23px] ${active ? "text-[var(--wa-blue)]" : "text-[var(--wa-muted)]"}`}
                   strokeWidth={active ? 2.1 : 1.75}
                   fill={active && tab.id === "chat" ? "currentColor" : "none"}
                 />
                 {tab.badge ? (
                   <span
                     className={`absolute -top-1 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[11px] font-medium text-white flex items-center justify-center leading-none ${
-                      tab.badgeTone === "red" ? "bg-[#f12634]" : "bg-[#0e7ef8]"
+                      tab.badgeTone === "red" ? "bg-[var(--wa-red)]" : "bg-[var(--wa-blue)]"
                     }`}
                   >
                     {tab.badge > 99 ? "99+" : tab.badge}
@@ -150,7 +150,7 @@ export const WhatsAppTabBar: React.FC<{
               </span>
               <span
                 className={`text-[11px] font-medium tracking-[-0.1px] leading-tight ${
-                  active ? "text-[#0e7ef8]" : "text-[#838189]"
+                  active ? "text-[var(--wa-blue)]" : "text-[var(--wa-muted)]"
                 }`}
               >
                 {tab.label}
@@ -255,7 +255,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       }
       if (cloudStatus.state === "syncing") {
         return (
-          <span className="inline-flex items-center gap-1 text-[14px] text-[#0e7ef8]">
+          <span className="inline-flex items-center gap-1 text-[14px] text-[var(--wa-blue)]">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
             <span>Syncing...</span>
           </span>
@@ -266,7 +266,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           <button
             type="button"
             onClick={() => onSelectWorkspaceView("settings")}
-            className="inline-flex items-center gap-1 text-[14px] text-[#f12634] cursor-pointer"
+            className="inline-flex items-center gap-1 text-[14px] text-[var(--wa-red)] cursor-pointer"
           >
             <CloudOff className="w-3.5 h-3.5" />
             <span>Sync Error</span>
@@ -278,7 +278,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
           type="button"
           onClick={onSyncNow}
           title={cloudStatus.encrypted ? "Encrypted cloud sync — tap to refresh" : "Tap to sync"}
-          className="inline-flex items-center gap-1 text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+          className="inline-flex items-center gap-1 text-[15px] text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
         >
           {cloudStatus.encrypted && <ShieldCheck className="w-4 h-4" />}
           <span>{cloudStatus.encrypted ? "Synced" : "Sync"}</span>
@@ -288,7 +288,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
     if (!isOnline) {
       return (
-        <span className="inline-flex items-center gap-1 text-[14px] text-[#838189]">
+        <span className="inline-flex items-center gap-1 text-[14px] text-[var(--wa-muted)]">
           <WifiOff className="w-3.5 h-3.5" />
           <span>Offline</span>
         </span>
@@ -296,7 +296,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
     }
 
     return (
-      <span className="text-[15px] text-[#0e7ef8] font-medium">Trace</span>
+      <span className="text-[15px] text-[var(--wa-blue)] font-medium">Trace</span>
     )
   }
 
@@ -305,13 +305,13 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       aria-label="Chats"
       className={
         isMobileList
-          ? "flex-1 flex flex-col min-h-0 w-full bg-white"
-          : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[#e7e4e8] bg-white min-h-0 select-none"
+          ? "flex-1 flex flex-col min-h-0 w-full bg-[var(--wa-surface)]"
+          : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[var(--wa-divider)] bg-[var(--wa-surface)] min-h-0 select-none"
       }
     >
       {/* Mobile Fixed Opaque Top Bar (iOS 26 no-blur rule) */}
       {isMobileList && (
-        <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8]">
+        <header className="ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)]">
           <div className="w-full px-4 flex items-center justify-between gap-2">
             {renderSyncPill()}
 
@@ -319,7 +319,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectWorkspaceView("database")}
-                className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
+                className="text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
                 dir="ltr"
                 title="Open Database ledger"
               >
@@ -329,7 +329,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectWorkspaceView("database")}
-                className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                className="text-[15px] text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
               >
                 Ledger
               </button>
@@ -339,7 +339,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       )}
 
       {/* WhatsApp iOS Large 'Chats' Title + #F0EDF1 Search */}
-      <div className={`bg-white shrink-0 ${isMobileList ? "ios-header-offset" : ""}`}>
+      <div className={`bg-[var(--wa-surface)] shrink-0 ${isMobileList ? "ios-header-offset" : ""}`}>
         {!isMobileList && (
           <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2 min-h-[38px]">
             {renderSyncPill()}
@@ -348,7 +348,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectWorkspaceView("database")}
-                className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
+                className="text-[14px] font-medium text-[var(--wa-blue)] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
                 dir="ltr"
                 title="Open Database ledger"
               >
@@ -358,7 +358,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectWorkspaceView("database")}
-                className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                className="text-[15px] text-[var(--wa-blue)] hover:opacity-80 cursor-pointer"
               >
                 Ledger
               </button>
@@ -367,27 +367,27 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         )}
 
         <div className={`px-4 pb-2 ${isMobileList ? "pt-3" : ""}`}>
-          <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+          <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[var(--wa-ink)]">
             Chats
           </h1>
         </div>
 
         {/* Exact Figma Search Pill (#F0EDF1, radius 9px) */}
         <div className="px-4 pb-3">
-          <div className="flex items-center gap-2 bg-[#f0edf1] rounded-[9px] px-2.5 py-[6px]">
-            <Search className="w-4 h-4 text-[#838189] shrink-0" />
+          <div className="flex items-center gap-2 bg-[var(--wa-search)] rounded-[9px] px-2.5 py-[6px]">
+            <Search className="w-4 h-4 text-[var(--wa-muted)] shrink-0" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search"
-              className="flex-1 min-w-0 bg-transparent text-[16px] text-[#333034] placeholder:text-[#838189] outline-none leading-[1.3]"
+              className="flex-1 min-w-0 bg-transparent text-[16px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none leading-[1.3]"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch("")}
-                className="text-[#838189] hover:text-[#333034] cursor-pointer"
+                className="text-[var(--wa-muted)] hover:text-[var(--wa-ink)] cursor-pointer"
                 aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
@@ -398,9 +398,9 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
       </div>
 
       {/* Fixed-Order Chats List (Accountant ALWAYS stays #1) */}
-      <div className={`flex-1 md:overflow-y-auto border-t border-[#e7e4e8] ${isMobileList ? "pb-[76px]" : ""}`}>
+      <div className={`flex-1 md:overflow-y-auto border-t border-[var(--wa-divider)] ${isMobileList ? "pb-[76px]" : ""}`}>
         {visibleChannels.length === 0 ? (
-          <div className="px-6 py-10 text-center text-[15px] text-[#838189]">
+          <div className="px-6 py-10 text-center text-[15px] text-[var(--wa-muted)]">
             No chats match "{search}".
           </div>
         ) : (
@@ -417,33 +417,33 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                 type="button"
                 onClick={() => onSelectChannel(channel.id)}
                 className={`w-full ps-4 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                  isSelected ? "bg-[#f0edf1]/80" : "bg-white hover:bg-[#f7f4f8]/80 active:bg-[#f0edf1]"
+                  isSelected ? "bg-[var(--wa-surface-active)]" : "bg-[var(--wa-surface)] hover:bg-[var(--wa-surface-hover)] active:bg-[var(--wa-search)]"
                 }`}
               >
                 <ChannelAvatar channelId={channel.id} size="lg" />
 
                 {/* Inset divider aligned under text — classic WhatsApp iOS */}
-                <div className="flex-1 min-w-0 py-3 pe-4 border-b border-[#e7e4e8] min-h-[76px] flex flex-col justify-center gap-0.5">
+                <div className="flex-1 min-w-0 py-3 pe-4 border-b border-[var(--wa-divider)] min-h-[76px] flex flex-col justify-center gap-0.5">
                   <div className="flex items-baseline justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034] truncate">
+                      <span className="text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)] truncate">
                         {channel.name}
                       </span>
                       {channel.badge && (
-                        <span className="text-[11px] font-medium px-1.5 py-[1px] rounded-full bg-[#f0edf1] text-[#838189] shrink-0">
+                        <span className="text-[11px] font-medium px-1.5 py-[1px] rounded-full bg-[var(--wa-search)] text-[var(--wa-muted)] shrink-0">
                           {channel.id === "calculator" ? "Local" : "Read-only"}
                         </span>
                       )}
                     </div>
 
                     {isStreaming ? (
-                      <span className="text-[13px] font-medium text-[#0e7ef8] shrink-0">
+                      <span className="text-[13px] font-medium text-[var(--wa-blue)] shrink-0">
                         now
                       </span>
                     ) : lastMsg ? (
                       <span
                         className={`text-[14px] tracking-[-0.2px] shrink-0 tabular-nums ${
-                          isSelected ? "text-[#0e7ef8]" : "text-[#838189]"
+                          isSelected ? "text-[var(--wa-blue)]" : "text-[var(--wa-muted)]"
                         }`}
                       >
                         {formatShortTime(lastMsg.createdAt)}
@@ -453,13 +453,13 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 
                   <div className="flex items-start gap-1 min-w-0">
                     {lastFromUser && (
-                      <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8] shrink-0 mt-[3px]" />
+                      <CheckCheck className="w-[15px] h-[15px] text-[var(--wa-blue)] shrink-0 mt-[3px]" />
                     )}
                     <p
                       dir="auto"
                       className={`text-[15px] leading-[1.3] line-clamp-2 break-words flex-1 min-w-0 ${
                         hasArabic(preview) ? "font-arabic" : ""
-                      } ${isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"}`}
+                      } ${isStreaming ? "text-[var(--wa-blue)] font-medium" : "text-[var(--wa-muted)]"}`}
                     >
                       {preview}
                     </p>

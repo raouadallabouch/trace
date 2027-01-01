@@ -224,21 +224,21 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
   // Authentic iOS keyboard keycap styles matching Figma message.1 keyboard
   const iosDigitKey =
-    "h-11 sm:h-12 rounded-[7px] bg-white hover:bg-[#f7f7f9] active:bg-[#e5e7eb] text-[#1c1a1d] text-[19px] font-normal shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
+    "h-11 sm:h-12 rounded-[7px] bg-[var(--wa-keypad-digit)] hover:bg-[var(--wa-keypad-digit-hover)] active:opacity-80 text-[var(--wa-keypad-ink)] text-[19px] font-normal shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
   const iosUtilKey =
-    "h-11 sm:h-12 rounded-[7px] bg-[#b4b9c4] hover:bg-[#a6acb8] active:bg-[#949ba8] text-[#1c1a1d] text-[15px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
+    "h-11 sm:h-12 rounded-[7px] bg-[var(--wa-keypad-util)] hover:bg-[var(--wa-keypad-util-hover)] active:opacity-80 text-[var(--wa-keypad-ink)] text-[15px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
       {/* WhatsApp iOS Contact Header (100% Solid #F4F2FA, fixed on mobile, zero blur) */}
-      <header className="ios-fixed-header bg-[#f4f2fa] border-b border-[#e7e4e8] shrink-0">
+      <header className="ios-fixed-header bg-[var(--wa-chrome)] border-b border-[var(--wa-divider)] shrink-0">
         <div className="w-full px-2 sm:px-4 md:h-[54px] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             {onMobileBack && (
               <button
                 type="button"
                 onClick={onMobileBack}
-                className="md:hidden inline-flex items-center text-[#0e7ef8] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
+                className="md:hidden inline-flex items-center text-[var(--wa-blue)] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
                 aria-label="Back to Chats"
               >
                 <ChevronLeft className="w-7 h-7 -ms-1" strokeWidth={2.2} />
@@ -249,10 +249,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             <ChannelAvatar channelId="calculator" size="sm" />
 
             <div className="min-w-0">
-              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[#333034] leading-tight truncate">
+              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[var(--wa-ink)] leading-tight truncate">
                 Calculator
               </h2>
-              <p className="text-[12px] text-[#838189] leading-tight truncate">
+              <p className="text-[12px] text-[var(--wa-muted)] leading-tight truncate">
                 local · no AI · works offline
               </p>
             </div>
@@ -264,8 +264,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               onClick={() => setKeypadOpen((v) => !v)}
               className={`px-2.5 py-1 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 keypadOpen
-                  ? "bg-[#0e7ef8]/12 text-[#0e7ef8]"
-                  : "bg-white border border-[#e7e4e8] text-[#838189] hover:text-[#333034]"
+                  ? "bg-[var(--wa-blue)]/15 text-[var(--wa-blue)]"
+                  : "bg-[var(--wa-surface)] border border-[var(--wa-divider)] text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
               }`}
               title={keypadOpen ? "Hide keypad" : "Show keypad"}
             >
@@ -275,22 +275,22 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
             {messages.length > 0 && !readOnlyOffline && (
               confirmClear ? (
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#f12634]/40 px-2.5 py-1 text-[12px]">
-                  <span className="text-[#f12634] font-medium">Clear?</span>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-red)]/40 px-2.5 py-1 text-[12px]">
+                  <span className="text-[var(--wa-red)] font-medium">Clear?</span>
                   <button
                     type="button"
                     onClick={() => {
                       onClearChannel()
                       setConfirmClear(false)
                     }}
-                    className="font-semibold text-[#f12634] cursor-pointer"
+                    className="font-semibold text-[var(--wa-red)] cursor-pointer"
                   >
                     Yes
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="text-[#838189] cursor-pointer"
+                    className="text-[var(--wa-muted)] cursor-pointer"
                   >
                     No
                   </button>
@@ -299,7 +299,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClear(true)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-black/[0.05] transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--wa-blue)] hover:bg-current/5 transition-colors cursor-pointer"
                   title="Clear calculator history"
                   aria-label="Clear calculator history"
                 >
@@ -319,8 +319,8 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       >
         <div className="w-full pt-3 md:pt-4 space-y-2.5">
           <div className="flex justify-center py-0.5">
-            <div className="max-w-[360px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
-              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
+            <div className="max-w-[360px] px-3.5 py-2 rounded-[10px] bg-[var(--wa-banner-bg)] text-[var(--wa-banner-ink)] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
+              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-current" />
               <span>
                 100% local exact calculator with zero AI. Tap any account chip,{" "}
                 <strong>/total</strong>, or <strong>ANS</strong> to calculate with live balances.
@@ -337,7 +337,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               <div key={user.id} className="space-y-1.5 wa-bubble-in">
                 {/* Outgoing Green Bubble: User Expression */}
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] sm:max-w-[68%] lg:max-w-[540px] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                  <div className="max-w-[85%] sm:max-w-[68%] lg:max-w-[540px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
                     <p
                       className="text-[16px] leading-[1.35] font-medium tabular-nums break-all"
                       dir="ltr"
@@ -345,10 +345,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                       {user.content}
                     </p>
                     <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
-                      <span className="text-[11px] text-[#838189] tabular-nums">
+                      <span className="text-[11px] text-[var(--wa-ink)]/65 tabular-nums">
                         {formatTime(user.createdAt)}
                       </span>
-                      <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8]" />
+                      <CheckCheck className="w-[15px] h-[15px] text-[var(--wa-check)]" />
                     </div>
                   </div>
                 </div>
@@ -356,14 +356,14 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 {/* Incoming White Bubble: Exact Result */}
                 {result && (
                   <div className="flex justify-start">
-                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[560px] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3.5 py-2 wa-bubble-shadow space-y-1.5">
+                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[560px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2 wa-bubble-shadow space-y-1.5">
                       {breakdown && (
-                        <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
+                        <p className="text-[11.5px] text-[var(--wa-muted)] tabular-nums" dir="ltr">
                           {breakdown}
                         </p>
                       )}
                       <p
-                        className="text-[22px] font-bold tracking-[-0.4px] text-[#1c1a1d] tabular-nums leading-tight"
+                        className="text-[22px] font-bold tracking-[-0.4px] text-[var(--wa-ink-strong)] tabular-nums leading-tight"
                         dir="ltr"
                       >
                         = {formatted}
@@ -373,7 +373,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                           <button
                             type="button"
                             onClick={() => insertToken(exact)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8]/12 text-[12px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--wa-chrome)] hover:bg-[var(--wa-blue)]/15 text-[12px] font-medium text-[var(--wa-blue)] transition-colors cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                             <span>Use</span>
@@ -381,22 +381,22 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleCopy(result.id, exact)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#f4f2fa] hover:bg-[#e7e4e8] text-[12px] font-medium text-[#333034] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--wa-chrome)] hover:bg-[var(--wa-surface-active)] text-[12px] font-medium text-[var(--wa-ink)] transition-colors cursor-pointer"
                           >
                             {copiedId === result.id ? (
                               <>
-                                <Check className="w-3 h-3 text-[#1b8f3a]" />
-                                <span className="text-[#1b8f3a]">Copied</span>
+                                <Check className="w-3 h-3 text-[var(--wa-green-text)]" />
+                                <span className="text-[var(--wa-green-text)]">Copied</span>
                               </>
                             ) : (
                               <>
-                                <Copy className="w-3 h-3 text-[#838189]" />
+                                <Copy className="w-3 h-3 text-[var(--wa-muted)]" />
                                 <span>Copy</span>
                               </>
                             )}
                           </button>
                         </div>
-                        <span className="text-[11px] text-[#838189] tabular-nums">
+                        <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
                           {formatTime(result.createdAt)}
                         </span>
                       </div>
@@ -413,7 +413,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       {/* WhatsApp Composer + Account Balance Chips + Native iOS-Style Keypad */}
       <div className="fixed bottom-0 left-0 right-0 z-30 md:static shrink-0">
         {/* Top strip: Balance shortcut pills + Rounded Expression Bar (#F4F2FA) */}
-        <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-3 sm:px-5 py-2 space-y-2">
+        <div className="bg-[var(--wa-chrome)] border-t-[0.5px] border-[var(--wa-bar-border)] px-3 sm:px-5 py-2 space-y-2">
           <div className="w-full space-y-2">
             {/* Horizontally scrollable rounded balance chips */}
             <div
@@ -424,7 +424,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 <button
                   type="button"
                   onClick={() => insertToken("/total")}
-                  className="px-2.5 py-1 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] text-white text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
                 >
                   /total
                 </button>
@@ -433,7 +433,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 type="button"
                 onClick={() => insertToken("ANS")}
                 disabled={lastAnswer === null}
-                className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12px] font-medium text-[#333034] whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-2.5 py-1 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] hover:border-[var(--wa-blue)] text-[12px] font-medium text-[var(--wa-ink)] whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 ANS
                 {lastAnswer !== null
@@ -447,11 +447,11 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                     key={acc.id}
                     type="button"
                     onClick={() => insertToken(`@${slug}`)}
-                    className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12px] text-[#333034] whitespace-nowrap transition-colors cursor-pointer shrink-0 tabular-nums"
+                    className="px-2.5 py-1 rounded-full bg-[var(--wa-surface)] border border-[var(--wa-divider)] hover:border-[var(--wa-blue)] text-[12px] text-[var(--wa-ink)] whitespace-nowrap transition-colors cursor-pointer shrink-0 tabular-nums"
                     title={`Insert @${slug} (${acc.balance.toFixed(2)} ${acc.currency})`}
                   >
                     <span className="font-medium">{acc.name}</span>{" "}
-                    <span className="text-[#838189]" dir="ltr">
+                    <span className="text-[var(--wa-muted)]" dir="ltr">
                       {acc.balance.toFixed(2)} {acc.currency}
                     </span>
                   </button>
@@ -461,7 +461,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
             {/* Rounded White Expression Pill + Live Preview */}
             <div className="flex items-center gap-2">
-              <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-3.5 py-1.5 flex items-center gap-2">
+              <div className="flex-1 min-w-0 bg-[var(--wa-surface)] border border-[var(--wa-divider)] focus-within:border-[var(--wa-blue)]/60 rounded-[20px] px-3.5 py-1.5 flex items-center gap-2">
                 <input
                   ref={inputRef}
                   type="text"
@@ -474,16 +474,16 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder="0"
-                  className="flex-1 min-w-0 bg-transparent text-[17px] text-[#333034] placeholder:text-[#838189] outline-none tabular-nums"
+                  className="flex-1 min-w-0 bg-transparent text-[17px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none tabular-nums"
                 />
 
                 {errorMsg ? (
-                  <span className="text-[12px] text-[#f12634] truncate max-w-[45%] shrink-0">
+                  <span className="text-[12px] text-[var(--wa-red)] truncate max-w-[45%] shrink-0">
                     {errorMsg}
                   </span>
                 ) : livePreview ? (
                   <span
-                    className="text-[15px] font-semibold text-[#0e7ef8] tabular-nums shrink-0"
+                    className="text-[15px] font-semibold text-[var(--wa-blue)] tabular-nums shrink-0"
                     dir="ltr"
                   >
                     = {livePreview.formattedResult}
@@ -497,7 +497,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                     requestAnimationFrame(() => inputRef.current?.focus())
                   }}
                   className={`p-1 rounded-full transition-colors cursor-pointer shrink-0 sm:hidden ${
-                    useNativeKeyboard ? "text-[#0e7ef8] bg-[#0e7ef8]/10" : "text-[#838189]"
+                    useNativeKeyboard ? "text-[var(--wa-blue)] bg-[var(--wa-blue)]/10" : "text-[var(--wa-muted)]"
                   }`}
                   title="Toggle system keyboard"
                   aria-label="Toggle system keyboard"
@@ -511,7 +511,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                   type="button"
                   onClick={handleEvaluate}
                   disabled={!expression.trim()}
-                  className="w-[36px] h-[36px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[18px] font-semibold flex items-center justify-center cursor-pointer shrink-0"
+                  className="w-[36px] h-[36px] rounded-full bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[18px] font-semibold flex items-center justify-center cursor-pointer shrink-0"
                 >
                   =
                 </button>
@@ -522,13 +522,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
         {/* Native iOS Keyboard Tray (#CFD3DC) matching Figma message.1 keyboard */}
         {keypadOpen && (
-          <div className="bg-[#cfd3dc] px-2 sm:px-5 pt-2 safe-pb">
+          <div className="bg-[var(--wa-keypad-tray)] px-2 sm:px-5 pt-2 safe-pb">
             <div className="w-full md:max-w-2xl md:mx-auto grid grid-cols-5 gap-1.5 select-none" dir="ltr">
               {/* Row 1 */}
               <button
                 type="button"
                 onClick={handleClearInput}
-                className="h-11 sm:h-12 rounded-[7px] bg-[#b4b9c4] hover:bg-[#a6acb8] active:bg-[#949ba8] text-[#d91e2b] text-[15px] font-semibold shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
+                className="h-11 sm:h-12 rounded-[7px] bg-[var(--wa-keypad-util)] hover:bg-[var(--wa-keypad-util-hover)] active:opacity-80 text-[var(--wa-red)] text-[15px] font-semibold shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
               >
                 AC
               </button>
@@ -628,7 +628,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               <button
                 type="button"
                 onClick={handleEvaluate}
-                className="h-11 sm:h-12 rounded-[7px] bg-[#0e7ef8] hover:bg-[#0067da] active:bg-[#0055b8] text-white text-[22px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
+                className="h-11 sm:h-12 rounded-[7px] bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] active:bg-[#0055b8] text-white text-[22px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
               >
                 =
               </button>
