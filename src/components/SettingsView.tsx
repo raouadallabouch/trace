@@ -163,7 +163,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [bioEnabled, setBioEnabled] = useState<boolean>(() => Boolean(loadBiometricConfig()?.enabled))
   const [bioBusy, setBioBusy] = useState(false)
   const [bioStatus, setBioStatus] = useState<{ ok: boolean; text: string } | null>(null)
+  const [confirmResetTokens, setConfirmResetTokens] = useState(false)
   const bioLabel = getDeviceBiometricLabel()
+
+  const handleResetTokenCounter = async () => {
+    updateSettings({
+      tokenUsageTotals: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+    })
+    setConfirmResetTokens(false)
+    if (engine.isCloudEnabled() && !readOnlyOffline) {
+      void engine.syncMetaToCloud().catch(() => {})
+    }
+  }
 
   useEffect(() => {
     void isBiometricSupported().then(setBioSupported)
@@ -1460,8 +1471,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* SUB-PAGE: AI ENGINE & DEEPSEEK KEY                                */}
         {/* ================================================================= */}
         {subPage === "ai" && (
-          <form onSubmit={handleSaveApiSettings} className="px-4 sm:px-0 space-y-5">
-            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
+          <div className="px-4 sm:px-0 space-y-5">
+            <form onSubmit={handleSaveApiSettings} className="space-y-5">
+              <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] p-4 space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-[13px] font-medium text-[var(--wa-muted)]">
                   DeepSeek API Key
@@ -1579,7 +1591,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Save Key
               </button>
             </div>
-          </form>
+            </form>
+
+            {/* Token Usage Display Toggle (OFF by default) */}
+            <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+              <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[16px] font-medium text-[var(--wa-ink)] leading-snug">
+                    Show Token Usage
+                  </p>
+                  <p className="text-[12.5px] text-[var(--wa-muted)] leading-snug">
+                    Display tokens used on each prompt, answer, and total
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.showTokenUsage}
+                  aria-label="Show Token Usage"
+                  onClick={() => updateSettings({ showTokenUsage: !settings.showTokenUsage })}
+                  className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer ${
+                    settings.showTokenUsage ? "bg-[var(--wa-green)]" : "bg-[var(--wa-bar-border)]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.28)] transition-transform ${
+                      settings.showTokenUsage ? "translate-x-[20px]" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {settings.showTokenUsage && (
+                <div className="px-4 py-3.5 border-t border-[var(--wa-divider)] space-y-3">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-[9px] bg-[var(--wa-search)] px-3 py-2">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
+                        Total
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="text-[15.5px] font-semibold text-[var(--wa-ink)] tabular-nums mt-0.5 truncate"
+                      >
+                        {settings.tokenUsageTotals.totalTokens.toLocaleString("en-US")}
+                      </p>
+                    </div>
+                    <div className="rounded-[9px] bg-[var(--wa-search)] px-3 py-2">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
+                        Prompts
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="text-[15.5px] font-semibold text-[var(--wa-ink)] tabular-nums mt-0.5 truncate"
+                      >
+                        {settings.tokenUsageTotals.promptTokens.toLocaleString("en-US")}
+                      </p>
+                    </div>
+                    <div className="rounded-[9px] bg-[var(--wa-search)] px-3 py-2">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--wa-muted)]">
+                        Answers
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="text-[15.5px] font-semibold text-[var(--wa-ink)] tabular-nums mt-0.5 truncate"
+                      >
+                        {settings.tokenUsageTotals.completionTokens.toLocaleString("en-US")}
+                      </p>
+                    </div>
+                  </div>
+
+                  {settings.tokenUsageTotals.totalTokens > 0 && !readOnlyOffline && (
+                    <div className="flex justify-end">
+                      {confirmResetTokens ? (
+                        <div className="inline-flex items-center gap-2 text-[12.5px]">
+                          <span className="text-[var(--wa-muted)]">Reset counter?</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleResetTokenCounter()}
+                            className="font-semibold text-[var(--wa-red)] cursor-pointer"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetTokens(false)}
+                            className="text-[var(--wa-muted)] cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetTokens(true)}
+                          className="text-[12.5px] font-medium text-[var(--wa-muted)] hover:text-[var(--wa-red)] transition-colors cursor-pointer"
+                        >
+                          Reset counter
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {/* ================================================================= */}

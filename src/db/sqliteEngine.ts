@@ -567,6 +567,7 @@ export class TraceSqliteEngine {
       defaultCurrency: settings.defaultCurrency,
       customInstructions: settings.customInstructions,
       aiMemories: settings.aiMemories,
+      tokenUsageTotals: settings.tokenUsageTotals,
       chatMessages,
     }
   }
@@ -609,6 +610,9 @@ export class TraceSqliteEngine {
         : {}),
       ...(Array.isArray(checkpointBundle.aiMemories)
         ? { aiMemories: checkpointBundle.aiMemories }
+        : {}),
+      ...(checkpointBundle.tokenUsageTotals
+        ? { tokenUsageTotals: checkpointBundle.tokenUsageTotals }
         : {}),
       profile: bundle.profile
         ? { ...currentSettings.profile, ...bundle.profile }
@@ -664,6 +668,7 @@ export class TraceSqliteEngine {
             ? { customInstructions: op.customInstructions }
             : {}),
           ...(Array.isArray(op.aiMemories) ? { aiMemories: op.aiMemories } : {}),
+          ...(op.tokenUsageTotals ? { tokenUsageTotals: op.tokenUsageTotals } : {}),
           profile: { ...currentSettings.profile, ...op.profile },
         })
       } else if (op.kind === "chat_clear") {
@@ -1229,6 +1234,7 @@ export class TraceSqliteEngine {
           defaultCurrency: settings.defaultCurrency,
           customInstructions: settings.customInstructions,
           aiMemories: settings.aiMemories,
+          tokenUsageTotals: settings.tokenUsageTotals,
         })
         await this.setSyncedSeq(nextSeq)
       } else {

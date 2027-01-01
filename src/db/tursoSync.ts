@@ -1,6 +1,6 @@
 import { INITIAL_SCHEMA_SQL } from "./schema"
 import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
-import type { AiMemoryItem, ChatMessage, UserProfile } from "@/types"
+import type { AiMemoryItem, ChatMessage, TokenUsage, UserProfile } from "@/types"
 
 export interface TursoConfig {
   url: string
@@ -50,6 +50,7 @@ export interface EncryptedCheckpointBundle {
   defaultCurrency: string | null
   customInstructions?: string
   aiMemories?: AiMemoryItem[]
+  tokenUsageTotals?: TokenUsage
   chatMessages: ChatMessage[]
 }
 
@@ -67,6 +68,7 @@ export type EncryptedWalOp =
       defaultCurrency: string | null
       customInstructions?: string
       aiMemories?: AiMemoryItem[]
+      tokenUsageTotals?: TokenUsage
     }
   | {
       format: "trace-e2ee-op-v2"

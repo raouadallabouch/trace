@@ -15,11 +15,19 @@ export interface AiMemoryItem {
   updatedAt: string
 }
 
+export interface TokenUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
 export interface AppSettings {
   apiKey: string
   apiBaseUrl: string
   model: string
   thinkingEnabled: boolean
+  showTokenUsage: boolean
+  tokenUsageTotals: TokenUsage
   themeMode: ThemeMode
   defaultCurrency: string | null // Strictly unset (null) until user sets or confirms
   tursoUrl: string
@@ -194,6 +202,7 @@ export interface ChatMessage {
   content: string
   reasoningContent?: string
   toolReceipts?: ToolExecutionReceipt[]
+  tokenUsage?: TokenUsage
   createdAt: string
   error?: string
   /** Optional metadata for zero-AI local calculator tape entries */

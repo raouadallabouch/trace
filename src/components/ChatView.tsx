@@ -28,7 +28,7 @@ import {
   verifyActionPasskey,
 } from "@/lib/biometrics"
 import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
-import { loadSettings } from "@/lib/storage"
+import { addTokenUsage, loadSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
 import { ChannelAvatar } from "./ChannelSidebar"
 import MarkdownContent from "./MarkdownContent"
@@ -94,6 +94,12 @@ function getDayKey(iso: string): string {
   } catch {
     return iso.slice(0, 10)
   }
+}
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`
+  return n.toLocaleString("en-US")
 }
 
 const HUMAN_TOOL_LABELS: Record<string, string> = {
@@ -624,6 +630,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
         },
       })
 
+      const turnUsage = result.tokenUsage
+      if (turnUsage && turnUsage.totalTokens > 0) {
+        addTokenUsage(turnUsage)
+        if (engine.isCloudEnabled() && !readOnlyOffline) {
+          void engine.syncMetaToCloud().catch(() => {})
+        }
+      }
+
+      const updatedCurrentMessages =
+        turnUsage && turnUsage.promptTokens > 0
+          ? currentMessages.map((m) =>
+              m.id === userMsg.id
+                ? {
+                    ...m,
+                    tokenUsage: {
+                      promptTokens: turnUsage.promptTokens,
+                      completionTokens: 0,
+                      totalTokens: turnUsage.promptTokens,
+                    },
+                  }
+                : m
+            )
+          : currentMessages
+
       const assistantMsg: ChatMessage = {
         id: `msg_${Date.now().toString(36)}_${channel.id}_a`,
         channelId: channel.id,
@@ -631,10 +661,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         content: result.content,
         reasoningContent: result.reasoningContent || undefined,
         toolReceipts: result.toolReceipts.length > 0 ? result.toolReceipts : undefined,
+        tokenUsage: turnUsage,
         apiTurnMessages: result.apiTurnMessages,
         createdAt: new Date().toISOString(),
       }
-      onChannelMessagesChange(channel.id, [...currentMessages, assistantMsg])
+      onChannelMessagesChange(channel.id, [...updatedCurrentMessages, assistantMsg])
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError"
       const errText = isAbort
@@ -722,7 +753,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
-  const statusLine = pendingApproval
+  const baseStatusLine = pendingApproval
     ? "waiting for approval"
     : isStreaming
       ? "typing..."
@@ -731,6 +762,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         : channel.readOnlyAi
           ? "read-only"
           : "online"
+
+  const statusLine =
+    settings.showTokenUsage && !pendingApproval && !isStreaming
+      ? `${baseStatusLine} · ${formatCompactTokens(settings.tokenUsageTotals.totalTokens)} tok`
+      : baseStatusLine
+
+  const tokenSummaryTooltip = settings.showTokenUsage
+    ? `Total burnt: ${settings.tokenUsageTotals.totalTokens.toLocaleString("en-US")} tokens (${settings.tokenUsageTotals.promptTokens.toLocaleString("en-US")} prompts · ${settings.tokenUsageTotals.completionTokens.toLocaleString("en-US")} answers)`
+    : undefined
 
   const privacyNoticeText = cloudStatus.enabled
     ? cloudStatus.encrypted
@@ -763,7 +803,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {channel.name}
               </h2>
               <p
-                className={`text-[12px] leading-tight truncate ${
+                title={tokenSummaryTooltip}
+                className={`text-[12px] leading-tight truncate tabular-nums ${
                   isStreaming ? "text-[var(--wa-blue)] font-medium" : "text-[var(--wa-muted)]"
                 }`}
               >
@@ -949,6 +990,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         {msg.content}
                       </p>
                       <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
+                        {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0 && (
+                          <span
+                            dir="ltr"
+                            className="text-[10.5px] text-[var(--wa-ink)]/50 tabular-nums me-1"
+                            title={`Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} tokens`}
+                          >
+                            {formatCompactTokens(msg.tokenUsage.promptTokens)} tok
+                          </span>
+                        )}
                         <span className="text-[11px] text-[var(--wa-ink)]/65 tabular-nums">
                           {formatTime(msg.createdAt)}
                         </span>
@@ -979,7 +1029,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </div>
                       )}
 
-                      <div className="mt-1 flex items-center justify-end select-none">
+                      <div className="mt-1 flex items-center justify-end gap-2 select-none">
+                        {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.completionTokens > 0 && (
+                          <span
+                            dir="ltr"
+                            className="text-[10.5px] text-[var(--wa-muted)]/85 tabular-nums"
+                            title={`Answer: ${msg.tokenUsage.completionTokens.toLocaleString("en-US")} · Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} · Turn total: ${msg.tokenUsage.totalTokens.toLocaleString("en-US")} tokens`}
+                          >
+                            {formatCompactTokens(msg.tokenUsage.completionTokens)} tok
+                          </span>
+                        )}
                         <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
                           {formatTime(msg.createdAt)}
                         </span>

@@ -14,6 +14,7 @@ import type {
   ChatMessage,
   DeepSeekApiMessage,
   DeepSeekToolCall,
+  TokenUsage,
   ToolExecutionReceipt,
 } from "@/types"
 
@@ -32,6 +33,7 @@ export interface RunAgentTurnResult {
   reasoningContent: string
   toolReceipts: ToolExecutionReceipt[]
   apiTurnMessages: DeepSeekApiMessage[]
+  tokenUsage?: TokenUsage
 }
 
 export interface DeepSeekConnectionResult {
@@ -85,11 +87,39 @@ export async function testDeepSeekConnection(
   }
 }
 
+interface RawUsagePayload {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+}
+
+function parseRawUsage(raw: RawUsagePayload | null | undefined): TokenUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const promptTokens =
+    typeof raw.prompt_tokens === "number" && Number.isFinite(raw.prompt_tokens) && raw.prompt_tokens > 0
+      ? Math.round(raw.prompt_tokens)
+      : 0
+  const completionTokens =
+    typeof raw.completion_tokens === "number" &&
+    Number.isFinite(raw.completion_tokens) &&
+    raw.completion_tokens > 0
+      ? Math.round(raw.completion_tokens)
+      : 0
+  const rawTotal =
+    typeof raw.total_tokens === "number" && Number.isFinite(raw.total_tokens) && raw.total_tokens > 0
+      ? Math.round(raw.total_tokens)
+      : 0
+  const totalTokens = Math.max(rawTotal, promptTokens + completionTokens)
+  if (totalTokens <= 0) return undefined
+  return { promptTokens, completionTokens, totalTokens }
+}
+
 interface ParsedCompletion {
   content: string
   reasoningContent: string
   toolCalls: DeepSeekToolCall[]
   finishReason: string | null
+  usage?: TokenUsage
 }
 
 async function readCompletionResponse(
@@ -104,6 +134,7 @@ async function readCompletionResponse(
   // Non-streaming JSON fallback
   if (contentType.includes("application/json")) {
     const json = (await res.json()) as {
+      usage?: RawUsagePayload | null
       choices?: Array<{
         finish_reason?: string | null
         message?: {
@@ -123,6 +154,7 @@ async function readCompletionResponse(
       reasoningContent,
       toolCalls: choice?.message?.tool_calls ?? [],
       finishReason: choice?.finish_reason ?? null,
+      usage: parseRawUsage(json.usage),
     }
   }
 
@@ -137,6 +169,7 @@ async function readCompletionResponse(
   let content = ""
   let reasoningContent = ""
   let finishReason: string | null = null
+  let usage: TokenUsage | undefined
 
   const toolCallsByIndex = new Map<
     number,
@@ -150,6 +183,7 @@ async function readCompletionResponse(
     if (!payload || payload === "[DONE]") return
 
     let parsed: {
+      usage?: RawUsagePayload | null
       choices?: Array<{
         finish_reason?: string | null
         delta?: {
@@ -172,6 +206,11 @@ async function readCompletionResponse(
       parsed = JSON.parse(payload)
     } catch {
       return
+    }
+
+    const parsedUsage = parseRawUsage(parsed.usage)
+    if (parsedUsage) {
+      usage = parsedUsage
     }
 
     const choice = parsed.choices?.[0]
@@ -234,6 +273,7 @@ async function readCompletionResponse(
     reasoningContent,
     toolCalls: orderedToolCalls,
     finishReason,
+    usage,
   }
 }
 
@@ -368,6 +408,9 @@ export async function runAccountantTurn(params: {
   const turnMessages: DeepSeekApiMessage[] = []
   let combinedReasoning = ""
   let finalContent = ""
+  let totalPromptTokens = 0
+  let totalCompletionTokens = 0
+  let totalTurnTokens = 0
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const requestBody: Record<string, unknown> = {
@@ -376,6 +419,7 @@ export async function runAccountantTurn(params: {
       tools: channelTools,
       tool_choice: "auto",
       stream: true,
+      stream_options: { include_usage: true },
       thinking: { type: "disabled" },
     }
 
@@ -410,6 +454,12 @@ export async function runAccountantTurn(params: {
         callbacks.onContentDelta?.(roundContent)
       },
     })
+
+    if (completion.usage) {
+      totalPromptTokens += completion.usage.promptTokens
+      totalCompletionTokens += completion.usage.completionTokens
+      totalTurnTokens += completion.usage.totalTokens
+    }
 
     if (completion.reasoningContent) {
       combinedReasoning = combinedReasoning
@@ -553,5 +603,14 @@ export async function runAccountantTurn(params: {
     reasoningContent: combinedReasoning,
     toolReceipts: allReceipts,
     apiTurnMessages: turnMessages,
+    ...(totalTurnTokens > 0
+      ? {
+          tokenUsage: {
+            promptTokens: totalPromptTokens,
+            completionTokens: totalCompletionTokens,
+            totalTokens: totalTurnTokens,
+          },
+        }
+      : {}),
   }
 }

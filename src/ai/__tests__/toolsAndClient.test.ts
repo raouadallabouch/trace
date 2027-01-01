@@ -6,7 +6,7 @@ import { buildAccountantSystemPrompt, buildChannelSystemPrompt } from "../system
 import { executeToolCall, getToolsForChannel, TRACE_TOOLS } from "../tools"
 import { getChannelConfig, TRACE_CHANNELS } from "../channels"
 import { runAccountantTurn, testDeepSeekConnection } from "../deepseekClient"
-import { loadSettings, resetSettingsForTests, updateSettings } from "@/lib/storage"
+import { addTokenUsage, loadSettings, resetSettingsForTests, updateSettings } from "@/lib/storage"
 
 const wasmPath = path.resolve(process.cwd(), "node_modules/sql.js/dist/sql-wasm.wasm")
 
@@ -699,5 +699,85 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(declineTurn.toolReceipts).toHaveLength(1)
     expect(declineTurn.toolReceipts[0].status).toBe("declined")
     expect(declineTurn.toolReceipts[0].errorMessage).toBeUndefined()
+  })
+
+  it("defaults showTokenUsage to false, requests SSE include_usage, sums usage across tool-call rounds, and accumulates totals", async () => {
+    const initial = loadSettings()
+    expect(initial.showTokenUsage).toBe(false)
+    expect(initial.tokenUsageTotals).toEqual({
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    })
+
+    updateSettings({ apiKey: "sk-test-usage" })
+    const capturedBodies: Array<Record<string, unknown>> = []
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      capturedBodies.push(body)
+
+      if (capturedBodies.length === 1) {
+        return createSseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_calc_u",
+                      type: "function",
+                      function: {
+                        name: "calculate",
+                        arguments: JSON.stringify({ operation: "evaluate", expression: "20 + 5" }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          },
+          {
+            choices: [],
+            usage: { prompt_tokens: 410, completion_tokens: 25, total_tokens: 435 },
+          },
+        ])
+      }
+
+      return createSseResponse([
+        {
+          choices: [{ delta: { content: "25." }, finish_reason: "stop" }],
+        },
+        {
+          choices: [],
+          usage: { prompt_tokens: 460, completion_tokens: 8, total_tokens: 468 },
+        },
+      ])
+    }
+
+    const turn = await runAccountantTurn({
+      userInput: "What is 20 + 5?",
+      priorMessages: [],
+      settings: loadSettings(),
+      engine,
+      fetchImpl: mockFetch,
+    })
+
+    expect(capturedBodies).toHaveLength(2)
+    expect(capturedBodies[0].stream_options).toEqual({ include_usage: true })
+    expect(turn.tokenUsage).toEqual({
+      promptTokens: 870,
+      completionTokens: 33,
+      totalTokens: 903,
+    })
+
+    const afterAdd = addTokenUsage(turn.tokenUsage!)
+    expect(afterAdd.tokenUsageTotals).toEqual({
+      promptTokens: 870,
+      completionTokens: 33,
+      totalTokens: 903,
+    })
+    expect(afterAdd.showTokenUsage).toBe(false)
   })
 })

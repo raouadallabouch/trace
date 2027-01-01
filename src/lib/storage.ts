@@ -1,4 +1,4 @@
-import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode, UserProfile } from "@/types"
+import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode, TokenUsage, UserProfile } from "@/types"
 import { normalizeCurrencyCode } from "./rtl"
 
 const STORAGE_KEY = "trace_settings_v1"
@@ -12,6 +12,12 @@ export function createDefaultSettings(): AppSettings {
     apiBaseUrl: DEFAULT_API_BASE_URL,
     model: DEFAULT_MODEL_ID,
     thinkingEnabled: false,
+    showTokenUsage: false,
+    tokenUsageTotals: {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    },
     themeMode: "system",
     defaultCurrency: null, // Strictly unset until set by user or confirmed in chat
     tursoUrl: "",
@@ -107,6 +113,20 @@ export function validateCurrencyOrNull(value: unknown): string | null {
     throw new Error(`Invalid currency code "${value}". Use a 3-letter ISO code like MAD, USD, EUR.`)
   }
   return code
+}
+
+export function sanitizeTokenUsage(raw: unknown): TokenUsage {
+  if (!raw || typeof raw !== "object") {
+    return { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  }
+  const rec = raw as Partial<TokenUsage>
+  const toNonNegInt = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0
+  const promptTokens = toNonNegInt(rec.promptTokens)
+  const completionTokens = toNonNegInt(rec.completionTokens)
+  const rawTotal = toNonNegInt(rec.totalTokens)
+  const totalTokens = rawTotal >= promptTokens + completionTokens ? rawTotal : promptTokens + completionTokens
+  return { promptTokens, completionTokens, totalTokens }
 }
 
 export function sanitizeMemories(raw: unknown): AiMemoryItem[] {
@@ -215,6 +235,8 @@ export function loadSettings(): AppSettings {
           : DEFAULT_API_BASE_URL,
       model: normalizedModel,
       thinkingEnabled: false,
+      showTokenUsage: Boolean(parsed.showTokenUsage),
+      tokenUsageTotals: sanitizeTokenUsage(parsed.tokenUsageTotals),
       themeMode:
         parsed.themeMode === "light" || parsed.themeMode === "dark" || parsed.themeMode === "system"
           ? (parsed.themeMode as ThemeMode)
@@ -259,6 +281,8 @@ export function saveSettings(next: AppSettings): AppSettings {
     apiBaseUrl: (next.apiBaseUrl.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, ""),
     model: safeModel,
     thinkingEnabled: false,
+    showTokenUsage: Boolean(next.showTokenUsage),
+    tokenUsageTotals: sanitizeTokenUsage(next.tokenUsageTotals),
     themeMode:
       next.themeMode === "light" || next.themeMode === "dark" || next.themeMode === "system"
         ? next.themeMode
@@ -296,6 +320,21 @@ export function updateSettings(partial: Partial<Omit<AppSettings, "profile">> & 
     },
   }
   return saveSettings(merged)
+}
+
+export function addTokenUsage(delta: TokenUsage): AppSettings {
+  const safe = sanitizeTokenUsage(delta)
+  if (safe.totalTokens <= 0) return loadSettings()
+  const current = loadSettings()
+  const prev = current.tokenUsageTotals
+  return saveSettings({
+    ...current,
+    tokenUsageTotals: {
+      promptTokens: prev.promptTokens + safe.promptTokens,
+      completionTokens: prev.completionTokens + safe.completionTokens,
+      totalTokens: prev.totalTokens + safe.totalTokens,
+    },
+  })
 }
 
 export function resetSettingsForTests(): void {
