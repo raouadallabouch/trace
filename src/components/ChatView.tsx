@@ -766,6 +766,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   >
                     <p
                       dir={item.rtl ? "rtl" : "ltr"}
+                      lang={item.rtl ? "ar" : undefined}
                       className={`text-[14.5px] text-[var(--wa-ink)] leading-snug ${
                         item.rtl ? "font-arabic text-right" : "font-sans"
                       }`}
@@ -802,6 +803,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
                       <p
                         dir={userDir}
+                        lang={userDir === "rtl" ? "ar" : undefined}
                         className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
                           userDir === "rtl" ? "font-arabic text-right" : "font-sans text-left"
                         }`}
@@ -908,6 +910,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ref={textareaRef}
               rows={1}
               dir="auto"
+              lang={inputHasArabic ? "ar" : undefined}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}

@@ -214,6 +214,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
   return (
     <div
       dir={dir}
+      lang={isRtl ? "ar" : undefined}
       className={cn(
         "space-y-1.5 text-[15.5px] leading-[1.38] text-[var(--wa-ink)] break-words",
         isRtl ? "font-arabic text-right" : "font-sans text-left",

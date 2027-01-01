@@ -575,6 +575,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                     )}
                     <p
                       dir="auto"
+                      lang={hasArabic(preview) ? "ar" : undefined}
                       className={`text-[15px] leading-[1.3] line-clamp-2 break-words flex-1 min-w-0 ${
                         hasArabic(preview) ? "font-arabic" : ""
                       } ${isStreaming ? "text-[var(--wa-blue)] font-medium" : "text-[var(--wa-muted)]"}`}
