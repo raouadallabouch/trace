@@ -18,6 +18,7 @@ export const MUTATING_TOOL_NAMES = new Set<string>([
   "record_transfer",
   "manage_debt",
   "manage_memory",
+  "update_custom_instructions",
   "execute_sql_write",
   "update_user_profile",
 ])
@@ -465,6 +466,34 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "update_custom_instructions",
+      description:
+        "Append to, replace, or clear the user's saved Custom Instructions in Settings when the user gives a standing behavioral rule, formatting preference, language rule for labels/notes, or scope preference meant to apply across future conversations.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["append", "replace", "clear"],
+            description:
+              "'append' adds a new standing rule to existing instructions, 'replace' sets the full instructions text, and 'clear' empties custom instructions.",
+          },
+          instructions: {
+            type: "string",
+            description: "Concise normalized instruction text (required for append or replace).",
+          },
+          reason: {
+            type: "string",
+            description: "Brief summary of what instruction is being added or changed.",
+          },
+        },
+        required: ["action"],
+      },
+    },
+  },
 ]
 
 export function getToolsForChannel(channelId: ChatChannelId): OpenAiToolDefinition[] {
@@ -771,6 +800,33 @@ export function describeProposedWriteTool(
       }
     }
 
+    case "update_custom_instructions": {
+      const action = String(args.action ?? "append")
+      const text = typeof args.instructions === "string" ? args.instructions.trim() : ""
+      if (action === "clear") {
+        return {
+          toolCallId: toolCall.id,
+          toolName,
+          label: "Clear instructions",
+          tone: "delete",
+          destructive: true,
+          summary: "Clear saved custom instructions",
+          detail: reason,
+        }
+      }
+      return {
+        toolCallId: toolCall.id,
+        toolName,
+        label: action === "replace" ? "Replace instructions" : "Add instruction",
+        tone: "update",
+        summary: text || "Update custom instructions in Settings",
+        detail: reason,
+        meta: {
+          badge: "Instructions",
+        },
+      }
+    }
+
     case "execute_sql_write": {
       const sql = String(args.sql ?? "")
       const summary =
@@ -836,7 +892,7 @@ export function describeProposedWriteTool(
 
 function sanitizeUserReceiptError(raw: string): string {
   if (
-    /\b(execute_sql_write|accounts\.balance|record_transaction|record_transfer|delete_transaction|manage_debt|manage_memory|update_user_profile|audit_log|sqlite|sql|rowid|constraint failed|syntax error|no such table|no such column|json)\b/i.test(
+    /\b(execute_sql_write|accounts\.balance|record_transaction|record_transfer|delete_transaction|manage_debt|manage_memory|update_custom_instructions|update_user_profile|audit_log|sqlite|sql|rowid|constraint failed|syntax error|no such table|no such column|json)\b/i.test(
       raw
     )
   ) {
@@ -1324,6 +1380,53 @@ export async function executeToolCall(
             status: "success",
             mutatedDb: false,
             summary: `Memorized: ${newItem.content}`,
+            reason: typeof args.reason === "string" ? args.reason : undefined,
+            rawArgs: args,
+          },
+        }
+      }
+
+      case "update_custom_instructions": {
+        engine.assertWritable()
+        const action = String(args.action ?? "append")
+        const current = loadSettings()
+        let nextText = ""
+
+        if (action === "clear") {
+          nextText = ""
+        } else {
+          const incoming = String(args.instructions ?? "").trim()
+          if (!incoming) {
+            throw new Error("Instruction text cannot be empty.")
+          }
+          if (action === "replace") {
+            nextText = incoming.slice(0, 4000)
+          } else {
+            const existing = current.customInstructions.trim()
+            nextText = (existing ? `${existing}\n- ${incoming.replace(/^-\s*/, "")}` : `- ${incoming.replace(/^-\s*/, "")}`).slice(0, 4000)
+          }
+        }
+
+        const updated = updateSettings({ customInstructions: nextText })
+        if (engine.isCloudEnabled()) {
+          await engine.syncMetaToCloud()
+        }
+
+        return {
+          toolResultJson: JSON.stringify({
+            ok: true,
+            action,
+            custom_instructions: updated.customInstructions,
+          }),
+          receipt: {
+            id: makeReceiptId(),
+            toolName,
+            status: "success",
+            mutatedDb: false,
+            summary:
+              action === "clear"
+                ? "Cleared custom instructions"
+                : `Saved instruction: ${String(args.instructions ?? "").trim()}`,
             reason: typeof args.reason === "string" ? args.reason : undefined,
             rawArgs: args,
           },

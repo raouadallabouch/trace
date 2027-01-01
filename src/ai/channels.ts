@@ -37,6 +37,7 @@ export const ACCOUNTANT_TOOL_NAMES = [
   "record_transfer",
   "manage_debt",
   "manage_memory",
+  "update_custom_instructions",
   "execute_sql_write",
   "update_user_profile",
 ] as const

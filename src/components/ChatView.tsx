@@ -109,6 +109,7 @@ const HUMAN_TOOL_LABELS: Record<string, string> = {
   record_transfer: "Transfer",
   manage_debt: "Debt & Loan",
   manage_memory: "Memory",
+  update_custom_instructions: "Instructions",
   update_user_profile: "Profile",
   calculate: "Calculation",
   check_balance_discrepancy: "Balance check",
@@ -127,6 +128,7 @@ const HUMAN_TOOL_PROGRESS: Record<string, string> = {
   record_transfer: "Saving transfer...",
   manage_debt: "Updating debt...",
   manage_memory: "Updating memory...",
+  update_custom_instructions: "Updating instructions...",
   update_user_profile: "Updating profile...",
   calculate: "Calculating...",
   check_balance_discrepancy: "Checking balance...",
@@ -153,7 +155,9 @@ const ToolReceiptCard: React.FC<{
 }> = ({ receipt, onUndo, undoingId }) => {
   const isError = receipt.status === "error"
   const isDeclined = receipt.status === "declined"
-  const isProfile = receipt.toolName === "update_user_profile"
+  const isProfile =
+    receipt.toolName === "update_user_profile" ||
+    receipt.toolName === "update_custom_instructions"
   const isMemory = receipt.toolName === "manage_memory"
 
   return (
@@ -208,7 +212,9 @@ const ToolReceiptCard: React.FC<{
             {isProfile && !isError && !isDeclined && (
               <span className="text-[10.5px] font-medium text-[var(--wa-blue)] inline-flex items-center gap-0.5">
                 <UserCheck className="w-3 h-3" />
-                Settings updated
+                {receipt.toolName === "update_custom_instructions"
+                  ? "Instructions updated"
+                  : "Settings updated"}
               </span>
             )}
           </div>
@@ -1086,9 +1092,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               ? pendingApproval.actions.length > 1
                                 ? `Update ${pendingApproval.actions.length} Memories`
                                 : "Save to Memory"
-                              : pendingApproval.actions.length > 1
-                                ? `Approve ${pendingApproval.actions.length} Changes`
-                                : "Approve Change"}
+                              : pendingApproval.actions.every(
+                                    (a) => a.toolName === "update_custom_instructions"
+                                  )
+                                ? "Update Instructions"
+                                : pendingApproval.actions.length > 1
+                                  ? `Approve ${pendingApproval.actions.length} Changes`
+                                  : "Approve Change"}
                         </p>
                         <p className="text-[12px] text-[var(--wa-muted)] leading-tight mt-0.5">
                           Review before Trace applies this

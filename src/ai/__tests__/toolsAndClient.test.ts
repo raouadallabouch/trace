@@ -780,4 +780,51 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     })
     expect(afterAdd.showTokenUsage).toBe(false)
   })
+
+  it("omits IANA city timezone names from system prompt, enforces formal MSA and no location guessing, and supports update_custom_instructions", async () => {
+    const prompt = buildAccountantSystemPrompt({
+      settings: loadSettings(),
+      accounts: engine.listAccounts(),
+      schema: engine.getSchemaInfo(),
+      now: new Date("2027-01-01T17:39:00Z"),
+    })
+    expect(prompt).toMatch(/UTC[+-]\d{2}:\d{2}/)
+    expect(prompt).not.toMatch(/\((?:Africa|America|Europe|Asia|Australia|Pacific)\//)
+    expect(prompt).toContain("NEVER use any regional or colloquial dialect")
+    expect(prompt).toContain("NEVER infer, guess, or mention the user's city, country")
+
+    const append1 = await executeToolCall(
+      {
+        id: "call_inst_1",
+        type: "function",
+        function: {
+          name: "update_custom_instructions",
+          arguments: JSON.stringify({
+            action: "append",
+            instructions: "Use English for all settings, instructions, and record labels.",
+            reason: "User requested English labels.",
+          }),
+        },
+      },
+      engine
+    )
+    expect(append1.receipt.status).toBe("success")
+    expect(loadSettings().customInstructions).toContain(
+      "Use English for all settings, instructions, and record labels."
+    )
+
+    const cleared = await executeToolCall(
+      {
+        id: "call_inst_2",
+        type: "function",
+        function: {
+          name: "update_custom_instructions",
+          arguments: JSON.stringify({ action: "clear" }),
+        },
+      },
+      engine
+    )
+    expect(cleared.receipt.status).toBe("success")
+    expect(loadSettings().customInstructions).toBe("")
+  })
 })

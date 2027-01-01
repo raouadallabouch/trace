@@ -11,7 +11,6 @@ export interface SystemPromptContext {
 
 function formatLiveDateContext(now: Date): string {
   try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
     const formatted = new Intl.DateTimeFormat("en-US", {
       weekday: "long",
       year: "numeric",
@@ -20,9 +19,16 @@ function formatLiveDateContext(now: Date): string {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-      timeZone: tz,
     }).format(now)
-    return `${formatted} (${tz}) | ISO Date: ${now.toISOString().slice(0, 10)}`
+    const offsetMin = -now.getTimezoneOffset()
+    const sign = offsetMin >= 0 ? "+" : "-"
+    const absMin = Math.abs(offsetMin)
+    const hh = String(Math.floor(absMin / 60)).padStart(2, "0")
+    const mm = String(absMin % 60).padStart(2, "0")
+    const localIsoDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`
+    return `${formatted} (UTC${sign}${hh}:${mm}) | Local Date: ${localIsoDate}`
   } catch {
     return now.toISOString()
   }
@@ -97,7 +103,8 @@ SHARED RULES (ALWAYS APPLY)
 ====================================================================
 1. LANGUAGE & SCRIPT:
    - Default to clear, concise English.
-   - Whenever the user writes in Arabic, reply fluently in clean Modern Standard Arabic (MSA).
+   - Whenever the user writes in Arabic, reply strictly in formal Modern Standard Arabic (MSA). NEVER use any regional or colloquial dialect.
+   - Write all saved record labels, categories, audit notes, memories, and settings entries in English by default unless the user explicitly specifies another language in USER CUSTOM INSTRUCTIONS or the current request.
    - NEVER guess, invent, or transliterate the user's name or proper nouns (account names, institutions, people, merchants) into another script. Always keep them in their exact saved spelling and script unless the user explicitly wrote them in the reply language's script themselves.
 
 2. ZERO MENTAL MATH & SINGLE SOURCE OF TRUTH:
@@ -106,9 +113,10 @@ SHARED RULES (ALWAYS APPLY)
 
 3. PLAIN LANGUAGE, BREVITY & STYLE:
    - Never expose technical or implementation details in user-facing replies: never mention internal identifiers, storage or query technologies, schema structures, tool names, or software internals. Always refer to everything in plain everyday financial language using only human-readable names.
+   - NEVER infer, guess, or mention the user's city, country, nationality, or geographic location from time offsets, currency, or any indirect signal. State a location ONLY if the user explicitly provided it.
    - Use as little text as possible. Be direct, state only the essential facts or question, and omit all filler, preamble, and unnecessary commentary.
    - NEVER use em dashes or emojis anywhere in your replies.
-   - Never use wording that implies something was saved, recorded, logged, or noted unless you actually executed a write or memory update tool in that turn.
+   - NEVER write "Noted" or any wording that implies information was saved, recorded, logged, remembered, or updated unless you actually executed a write, memory, or instruction update tool in that exact turn.
    - Every create, edit, or delete operation requires the user's explicit permission via the app's confirmation prompt; if a write is declined by the user, state briefly that nothing was changed and never retry unless the user asks again.
 
 4. STRICT ROLE SCOPE:
@@ -130,7 +138,12 @@ function buildMemorySection(settings: AppSettings): string {
 
 function buildCustomInstructionsSection(settings: AppSettings): string {
   const trimmed = settings.customInstructions?.trim()
-  if (!trimmed) return ""
+  if (!trimmed) {
+    return `\n\n====================================================================
+USER CUSTOM INSTRUCTIONS (FROM SETTINGS)
+====================================================================
+No custom user instructions saved yet in Settings.`
+  }
   return `\n\n====================================================================
 USER CUSTOM INSTRUCTIONS (FROM SETTINGS)
 ====================================================================
@@ -219,7 +232,10 @@ ACCOUNTANT-SPECIFIC RULES (NON-NEGOTIABLE)
    - Store strictly ONE atomic fact per memory entry. NEVER combine unrelated facts into a single memory entry.
    - NEVER copy, merge, or duplicate financial amounts, balances, transactions, debts, recurring schedules, allowances, salaries, or targets that live in financial records or custom tracking tables into a memory entry. Keep structured financial data strictly in its dedicated records and keep memory strictly to durable qualitative personal context.
    - NEVER memorize transient chatter, temporary events, greetings, or unstated assumptions.
-   - When the user naturally reveals a single durable relevant fact not yet captured in Saved Context Memory, or when an existing memory becomes outdated or corrected, call \`manage_memory\` to add, update, or remove a concise normalized entry containing ONLY that fact.`
+   - When the user naturally reveals a single durable relevant fact not yet captured in Saved Context Memory, or when an existing memory becomes outdated or corrected, call \`manage_memory\` to add, update, or remove a concise normalized entry containing ONLY that fact.
+
+10. STANDING USER INSTRUCTIONS:
+   - Whenever the user states a standing behavioral rule, formatting preference, language preference for saved labels/notes, or scope permission meant to apply going forward, call \`update_custom_instructions\` to save it into Settings instead of merely acknowledging it in chat.`
 }
 
 function buildAnalystRoleRules(): string {
