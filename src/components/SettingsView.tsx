@@ -290,6 +290,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
   const [showKey, setShowKey] = useState(false)
   const [copiedSecret, setCopiedSecret] = useState<"api" | "url" | "token" | "key" | null>(null)
+  const [readyCopySlot, setReadyCopySlot] = useState<"api" | "url" | "token" | "key" | null>(null)
+  const readyCopyTimerRef = useRef<number | null>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [baseUrlDraft, setBaseUrlDraft] = useState(settings.apiBaseUrl)
   const [currencyDraft, setCurrencyDraft] = useState(settings.defaultCurrency ?? "")
@@ -306,13 +308,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [syncingAction, setSyncingAction] = useState<string | null>(null)
   const [tursoResult, setTursoResult] = useState<{ ok: boolean; text: string } | null>(null)
 
-  // Always re-mask all 4 secret fields whenever leaving AI or Cloud sub-pages
+  // Always re-mask all 4 secret fields & clear unlocked copy slots whenever leaving AI or Cloud sub-pages
   useEffect(() => {
     if (subPage !== "ai") setShowKey(false)
     if (subPage !== "cloud") {
       setShowTursoUrl(false)
       setShowTursoToken(false)
       setShowTursoKey(false)
+    }
+    setReadyCopySlot(null)
+    if (readyCopyTimerRef.current !== null) {
+      window.clearTimeout(readyCopyTimerRef.current)
+      readyCopyTimerRef.current = null
     }
   }, [subPage])
 
@@ -382,6 +389,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }
 
+  const writeClipboardNow = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        return true
+      }
+    } catch {
+      // fall through to execCommand fallback
+    }
+    try {
+      const ta = document.createElement("textarea")
+      ta.value = text
+      ta.setAttribute("readonly", "")
+      ta.style.position = "fixed"
+      ta.style.top = "-9999px"
+      ta.style.opacity = "0"
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      ta.setSelectionRange(0, text.length)
+      const ok = document.execCommand("copy")
+      document.body.removeChild(ta)
+      return ok
+    } catch {
+      return false
+    }
+  }
+
+  const markCopied = (slot: "api" | "url" | "token" | "key") => {
+    setReadyCopySlot(null)
+    if (readyCopyTimerRef.current !== null) {
+      window.clearTimeout(readyCopyTimerRef.current)
+      readyCopyTimerRef.current = null
+    }
+    setCopiedSecret(slot)
+    notify(true, "Copied to clipboard.")
+    setTimeout(() => {
+      setCopiedSecret((prev) => (prev === slot ? null : prev))
+    }, 2000)
+  }
+
   const copyTextSecurely = async (
     value: string,
     slot: "api" | "url" | "token" | "key"
@@ -391,33 +439,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(false, "Nothing to copy.")
       return
     }
-    if (!(await confirmManualBiometric())) return
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(trimmed)
+
+    // If user JUST verified biometrics for this slot (<10s ago), copy synchronously inside this click gesture
+    if (readyCopySlot === slot) {
+      const ok = await writeClipboardNow(trimmed)
+      if (ok) {
+        markCopied(slot)
       } else {
-        throw new Error("fallback")
+        notify(false, "Browser blocked clipboard access. Tap the eye icon to reveal and copy manually.")
       }
-    } catch {
+      return
+    }
+
+    // Start biometric verification AND (synchronously inside click gesture) bind a ClipboardItem promise
+    // so Safari / Chrome can complete copy in 1 single click as soon as Touch ID / Face ID resolves.
+    const authPromise = confirmManualBiometric()
+    let clipboardItemPromise: Promise<boolean> = Promise.resolve(false)
+
+    if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
       try {
-        const ta = document.createElement("textarea")
-        ta.value = trimmed
-        ta.style.position = "fixed"
-        ta.style.opacity = "0"
-        document.body.appendChild(ta)
-        ta.focus()
-        ta.select()
-        document.execCommand("copy")
-        document.body.removeChild(ta)
+        const blobPromise = authPromise.then((ok) => {
+          if (!ok) throw new Error("cancelled")
+          return new Blob([trimmed], { type: "text/plain" })
+        })
+        clipboardItemPromise = navigator.clipboard
+          .write([new ClipboardItem({ "text/plain": blobPromise })])
+          .then(() => true)
+          .catch(() => false)
       } catch {
-        notify(false, "Could not copy to clipboard.")
-        return
+        clipboardItemPromise = Promise.resolve(false)
       }
     }
-    setCopiedSecret(slot)
-    setTimeout(() => {
-      setCopiedSecret((prev) => (prev === slot ? null : prev))
-    }, 2000)
+
+    const verified = await authPromise
+    if (!verified) return
+
+    if (await clipboardItemPromise) {
+      markCopied(slot)
+      return
+    }
+
+    // Fallback 1: direct write right after biometric sheet dismisses
+    if (await writeClipboardNow(trimmed)) {
+      markCopied(slot)
+      return
+    }
+
+    // Fallback 2: browser expired user-gesture activation during Touch ID modal -> arm 1-tap synchronous Copy
+    setReadyCopySlot(slot)
+    if (readyCopyTimerRef.current !== null) {
+      window.clearTimeout(readyCopyTimerRef.current)
+    }
+    readyCopyTimerRef.current = window.setTimeout(() => {
+      setReadyCopySlot((prev) => (prev === slot ? null : prev))
+      readyCopyTimerRef.current = null
+    }, 10000)
+    notify(true, "Verified! Tap the highlighted Copy button now to copy.")
   }
 
   const toggleSecretVisibility = async (
@@ -1275,12 +1352,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={!apiKeyDraft.trim()}
                       onClick={() => void copyTextSecurely(apiKeyDraft, "api")}
-                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      className={`h-8 rounded-[8px] flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors ${
+                        readyCopySlot === "api"
+                          ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
+                          : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
+                      }`}
                       aria-label={`Copy API key (${bioLabel})`}
-                      title={`Copy (${bioLabel})`}
+                      title={readyCopySlot === "api" ? "Tap to copy now" : `Copy (${bioLabel})`}
                     >
                       {copiedSecret === "api" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : readyCopySlot === "api" ? (
+                        <span>Copy</span>
                       ) : (
                         <Copy className="w-4 h-4" />
                       )}
@@ -1482,12 +1565,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={!tursoUrlDraft.trim()}
                       onClick={() => void copyTextSecurely(tursoUrlDraft, "url")}
-                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      className={`h-8 rounded-[8px] flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors ${
+                        readyCopySlot === "url"
+                          ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
+                          : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
+                      }`}
                       aria-label={`Copy database URL (${bioLabel})`}
-                      title={`Copy (${bioLabel})`}
+                      title={readyCopySlot === "url" ? "Tap to copy now" : `Copy (${bioLabel})`}
                     >
                       {copiedSecret === "url" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : readyCopySlot === "url" ? (
+                        <span>Copy</span>
                       ) : (
                         <Copy className="w-4 h-4" />
                       )}
@@ -1523,12 +1612,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={!tursoTokenDraft.trim()}
                       onClick={() => void copyTextSecurely(tursoTokenDraft, "token")}
-                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      className={`h-8 rounded-[8px] flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors ${
+                        readyCopySlot === "token"
+                          ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
+                          : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
+                      }`}
                       aria-label={`Copy auth token (${bioLabel})`}
-                      title={`Copy (${bioLabel})`}
+                      title={readyCopySlot === "token" ? "Tap to copy now" : `Copy (${bioLabel})`}
                     >
                       {copiedSecret === "token" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : readyCopySlot === "token" ? (
+                        <span>Copy</span>
                       ) : (
                         <Copy className="w-4 h-4" />
                       )}
@@ -1574,12 +1669,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={!tursoKeyDraft.trim()}
                       onClick={() => void copyTextSecurely(tursoKeyDraft, "key")}
-                      className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)] disabled:opacity-35 cursor-pointer transition-colors"
+                      className={`h-8 rounded-[8px] flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors ${
+                        readyCopySlot === "key"
+                          ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
+                          : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
+                      }`}
                       aria-label={`Copy encryption key (${bioLabel})`}
-                      title={`Copy (${bioLabel})`}
+                      title={readyCopySlot === "key" ? "Tap to copy now" : `Copy (${bioLabel})`}
                     >
                       {copiedSecret === "key" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
+                      ) : readyCopySlot === "key" ? (
+                        <span>Copy</span>
                       ) : (
                         <Copy className="w-4 h-4" />
                       )}
