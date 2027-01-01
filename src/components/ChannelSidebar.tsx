@@ -1,15 +1,23 @@
-import React from "react"
+import React, { useMemo, useState } from "react"
 import {
   BarChart3,
   BookOpen,
   Calculator,
-  ChevronRight,
+  CheckCheck,
+  CloudOff,
   Compass,
   Database,
-  Loader2,
+  Lock,
+  MessageCircle,
+  RefreshCw,
+  Search,
   Settings,
+  ShieldCheck,
+  WifiOff,
+  X,
 } from "lucide-react"
 import { getMessageChannelId, TRACE_CHANNELS, type TraceChannelConfig } from "@/ai/channels"
+import type { CloudSyncStatusInfo } from "@/db/sqliteEngine"
 import { formatMoney } from "@/lib/rtl"
 import type { ChatChannelId, ChatMessage } from "@/types"
 
@@ -22,30 +30,137 @@ interface ChannelSidebarProps {
   messages: ChatMessage[]
   streamingChannels: Set<ChatChannelId>
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
-  accountCount: number
   openDebtsCount: number
-  defaultCurrency: string | null
+  missingApiKey: boolean
+  isOnline: boolean
+  cloudStatus: CloudSyncStatusInfo
   onSelectChannel: (channelId: ChatChannelId) => void
-  onSelectWorkspaceView?: (view: "database" | "settings") => void
+  onSelectWorkspaceView: (view: WorkspaceView) => void
+  onSyncNow: () => void
 }
 
-export function ChannelIcon({
+const CHANNEL_AVATAR_STYLES: Record<ChatChannelId, string> = {
+  accountant: "bg-[#0e7ef8] text-white",
+  calculator: "bg-[#40dc5d] text-white",
+  analyst: "bg-[#5856d6] text-white",
+  advisor: "bg-[#ff9500] text-white",
+}
+
+export function ChannelAvatar({
   channelId,
-  className = "w-4 h-4",
+  size = "md",
 }: {
   channelId: ChatChannelId
-  className?: string
+  size?: "sm" | "md" | "lg"
 }) {
-  switch (channelId) {
-    case "accountant":
-      return <BookOpen className={className} />
-    case "calculator":
-      return <Calculator className={className} />
-    case "analyst":
-      return <BarChart3 className={className} />
-    case "advisor":
-      return <Compass className={className} />
-  }
+  const box =
+    size === "sm"
+      ? "w-9 h-9"
+      : size === "lg"
+        ? "w-[52px] h-[52px]"
+        : "w-11 h-11"
+  const iconSize = size === "sm" ? "w-[18px] h-[18px]" : size === "lg" ? "w-6 h-6" : "w-5 h-5"
+
+  const icon =
+    channelId === "accountant" ? (
+      <BookOpen className={iconSize} strokeWidth={2} />
+    ) : channelId === "calculator" ? (
+      <Calculator className={iconSize} strokeWidth={2} />
+    ) : channelId === "analyst" ? (
+      <BarChart3 className={iconSize} strokeWidth={2} />
+    ) : (
+      <Compass className={iconSize} strokeWidth={2} />
+    )
+
+  return (
+    <div
+      className={`${box} rounded-full flex items-center justify-center shrink-0 ${CHANNEL_AVATAR_STYLES[channelId]}`}
+    >
+      {icon}
+    </div>
+  )
+}
+
+export const WhatsAppTabBar: React.FC<{
+  activeView: WorkspaceView
+  openDebtsCount: number
+  missingApiKey: boolean
+  onSelectView: (view: WorkspaceView) => void
+  className?: string
+}> = ({ activeView, openDebtsCount, missingApiKey, onSelectView, className = "" }) => {
+  const tabs: Array<{
+    id: WorkspaceView
+    label: string
+    icon: React.FC<{ className?: string; strokeWidth?: number; fill?: string }>
+    badge?: number | null
+    badgeTone?: "red" | "blue"
+  }> = [
+    {
+      id: "chat",
+      label: "Chats",
+      icon: MessageCircle,
+    },
+    {
+      id: "database",
+      label: "Database",
+      icon: Database,
+      badge: openDebtsCount > 0 ? openDebtsCount : null,
+      badgeTone: "blue",
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: Settings,
+      badge: missingApiKey ? 1 : null,
+      badgeTone: "red",
+    },
+  ]
+
+  return (
+    <nav
+      aria-label="Primary navigation"
+      className={`bg-[#f7f4f8]/95 backdrop-blur-md border-t-[0.5px] border-[#c6c3c7] safe-pb-tab shrink-0 select-none ${className}`}
+    >
+      <div className="grid grid-cols-3 h-[52px]">
+        {tabs.map((tab) => {
+          const Icon = tab.icon
+          const active = activeView === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onSelectView(tab.id)}
+              className="flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Icon
+                  className={`w-[23px] h-[23px] ${active ? "text-[#0e7ef8]" : "text-[#838189]"}`}
+                  strokeWidth={active ? 2.1 : 1.75}
+                  fill={active && tab.id === "chat" ? "currentColor" : "none"}
+                />
+                {tab.badge ? (
+                  <span
+                    className={`absolute -top-1 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[11px] font-medium text-white flex items-center justify-center leading-none ${
+                      tab.badgeTone === "red" ? "bg-[#f12634]" : "bg-[#0e7ef8]"
+                    }`}
+                  >
+                    {tab.badge > 99 ? "99+" : tab.badge}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className={`text-[11px] font-medium tracking-[-0.1px] leading-tight ${
+                  active ? "text-[#0e7ef8]" : "text-[#838189]"
+                }`}
+              >
+                {tab.label}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </nav>
+  )
 }
 
 function formatShortTime(iso: string): string {
@@ -57,9 +172,18 @@ function formatShortTime(iso: string): string {
       d.getMonth() === now.getMonth() &&
       d.getDate() === now.getDate()
     if (sameDay) {
-      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
     }
-    return d.toLocaleDateString([], { month: "short", day: "numeric" })
+    const yesterday = new Date(now)
+    yesterday.setDate(now.getDate() - 1)
+    if (
+      d.getFullYear() === yesterday.getFullYear() &&
+      d.getMonth() === yesterday.getMonth() &&
+      d.getDate() === yesterday.getDate()
+    ) {
+      return "Yesterday"
+    }
+    return d.toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" })
   } catch {
     return ""
   }
@@ -84,7 +208,7 @@ function getPreviewText(channel: TraceChannelConfig, lastMsg: ChatMessage | null
   }
   const clean = lastMsg.content.replace(/\s+/g, " ").trim()
   if (!clean) return lastMsg.error ? lastMsg.error : channel.shortSubtitle
-  return clean.length > 56 ? `${clean.slice(0, 56)}...` : clean
+  return clean
 }
 
 export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
@@ -94,178 +218,235 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   messages,
   streamingChannels,
   balancesByCurrency,
-  accountCount,
   openDebtsCount,
-  defaultCurrency,
+  missingApiKey,
+  isOnline,
+  cloudStatus,
   onSelectChannel,
   onSelectWorkspaceView,
+  onSyncNow,
 }) => {
+  const [search, setSearch] = useState("")
   const isMobileList = mode === "mobile-list"
+
+  // Always preserve fixed order (Accountant #1); search filters by name, subtitle, or message content
+  const visibleChannels = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return TRACE_CHANNELS
+    return TRACE_CHANNELS.filter((ch) => {
+      if (ch.name.toLowerCase().includes(q) || ch.shortSubtitle.toLowerCase().includes(q)) {
+        return true
+      }
+      return messages.some(
+        (m) => getMessageChannelId(m) === ch.id && m.content.toLowerCase().includes(q)
+      )
+    })
+  }, [search, messages])
+
+  const renderSyncPill = () => {
+    if (cloudStatus.enabled) {
+      if (cloudStatus.state === "offline_readonly") {
+        return (
+          <span className="inline-flex items-center gap-1 text-[14px] text-[#b45309] font-medium">
+            <Lock className="w-3.5 h-3.5" />
+            <span>Offline</span>
+          </span>
+        )
+      }
+      if (cloudStatus.state === "syncing") {
+        return (
+          <span className="inline-flex items-center gap-1 text-[14px] text-[#0e7ef8]">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            <span>Syncing...</span>
+          </span>
+        )
+      }
+      if (cloudStatus.state === "error") {
+        return (
+          <button
+            type="button"
+            onClick={() => onSelectWorkspaceView("settings")}
+            className="inline-flex items-center gap-1 text-[14px] text-[#f12634] cursor-pointer"
+          >
+            <CloudOff className="w-3.5 h-3.5" />
+            <span>Sync Error</span>
+          </button>
+        )
+      }
+      return (
+        <button
+          type="button"
+          onClick={onSyncNow}
+          title={cloudStatus.encrypted ? "Encrypted cloud sync — tap to refresh" : "Tap to sync"}
+          className="inline-flex items-center gap-1 text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+        >
+          {cloudStatus.encrypted && <ShieldCheck className="w-4 h-4" />}
+          <span>{cloudStatus.encrypted ? "Synced" : "Sync"}</span>
+        </button>
+      )
+    }
+
+    if (!isOnline) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[14px] text-[#838189]">
+          <WifiOff className="w-3.5 h-3.5" />
+          <span>Offline</span>
+        </span>
+      )
+    }
+
+    return (
+      <span className="text-[15px] text-[#0e7ef8] font-medium">Trace</span>
+    )
+  }
 
   return (
     <aside
-      aria-label="Trace chats and workspace"
+      aria-label="Chats"
       className={
         isMobileList
           ? "flex-1 flex flex-col min-h-0 w-full bg-white"
-          : "hidden md:flex md:flex-col w-72 lg:w-80 shrink-0 border-e border-neutral-200 bg-neutral-50/50 min-h-0 select-none"
+          : "hidden md:flex md:flex-col w-[340px] lg:w-[380px] shrink-0 border-e border-[#e7e4e8] bg-white min-h-0 select-none"
       }
     >
-      {/* Compact Net Worth Strip */}
-      <div className="px-4 py-3 border-b border-neutral-200 bg-white space-y-1 shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-departure text-[10px] uppercase tracking-[0.14em] text-neutral-400">
-            NET LEDGER
-          </span>
-          <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500">
-            CUR: <strong className="text-neutral-900">{defaultCurrency ?? "UNSET"}</strong>
-          </span>
+      {/* WhatsApp iOS Top Bar + Large 'Chats' Title + #F0EDF1 Search */}
+      <div className="bg-white safe-pt shrink-0">
+        <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2 min-h-[38px]">
+          {renderSyncPill()}
+
+          {balancesByCurrency.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => onSelectWorkspaceView("database")}
+              className="text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 tabular-nums cursor-pointer truncate max-w-[60%]"
+              dir="ltr"
+              title="Open Database ledger"
+            >
+              {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectWorkspaceView("database")}
+              className="text-[15px] text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+            >
+              Ledger
+            </button>
+          )}
         </div>
-        {balancesByCurrency.length === 0 ? (
-          <p className="font-departure text-xs text-neutral-500">0 ACCOUNTS</p>
-        ) : (
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            {balancesByCurrency.map((item) => (
-              <span
-                key={item.currency}
-                className="font-departure text-sm font-bold text-neutral-950 tabular-nums"
-                dir="ltr"
+
+        <div className="px-4 pb-2">
+          <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+            Chats
+          </h1>
+        </div>
+
+        {/* Exact Figma Search Pill (#F0EDF1, radius 9px) */}
+        <div className="px-4 pb-3">
+          <div className="flex items-center gap-2 bg-[#f0edf1] rounded-[9px] px-2.5 py-[6px]">
+            <Search className="w-4 h-4 text-[#838189] shrink-0" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search"
+              className="flex-1 min-w-0 bg-transparent text-[16px] text-[#333034] placeholder:text-[#838189] outline-none leading-[1.3]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="text-[#838189] hover:text-[#333034] cursor-pointer"
+                aria-label="Clear search"
               >
-                {formatMoney(item.total, item.currency)}
-              </span>
-            ))}
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Fixed-Order Chats List (Accountant ALWAYS pinned #1) */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="px-4 pt-3 pb-1.5 flex items-center justify-between">
-          <span className="font-departure text-[10px] uppercase tracking-[0.14em] text-neutral-400">
-            CHATS
-          </span>
-          <span className="font-departure text-[9px] uppercase tracking-wider text-neutral-400">
-            FIXED ORDER
-          </span>
-        </div>
-
-        <div className="divide-y divide-neutral-200/70 border-t border-b border-neutral-200/70">
-          {TRACE_CHANNELS.map((channel) => {
+      {/* Fixed-Order Chats List (Accountant ALWAYS stays #1) */}
+      <div className="flex-1 overflow-y-auto border-t border-[#e7e4e8]">
+        {visibleChannels.length === 0 ? (
+          <div className="px-6 py-10 text-center text-[15px] text-[#838189]">
+            No chats match "{search}".
+          </div>
+        ) : (
+          visibleChannels.map((channel) => {
             const isSelected = activeView === "chat" && activeChannel === channel.id && !isMobileList
             const isStreaming = streamingChannels.has(channel.id)
             const lastMsg = getLastMessageForChannel(messages, channel.id)
-            const preview = isStreaming ? "Replying..." : getPreviewText(channel, lastMsg)
+            const preview = isStreaming ? "typing..." : getPreviewText(channel, lastMsg)
+            const lastFromUser = !isStreaming && lastMsg?.role === "user"
 
             return (
               <button
                 key={channel.id}
                 type="button"
                 onClick={() => onSelectChannel(channel.id)}
-                className={`w-full px-3.5 py-3 flex items-start gap-3 text-left transition-colors cursor-pointer ${
-                  isSelected
-                    ? "bg-white border-s-2 border-[#0052ff]"
-                    : "bg-transparent hover:bg-white/90 border-s-2 border-transparent"
+                className={`w-full ps-4 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                  isSelected ? "bg-[#f0edf1]/80" : "bg-white hover:bg-[#f7f4f8]/80 active:bg-[#f0edf1]"
                 }`}
               >
-                <div
-                  className={`w-9 h-9 border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
-                    isSelected
-                      ? "bg-[#0052ff] border-[#0038b8] text-white"
-                      : channel.id === "accountant"
-                        ? "bg-neutral-950 border-neutral-950 text-white"
-                        : "bg-white border-neutral-300 text-neutral-700"
-                  }`}
-                >
-                  <ChannelIcon channelId={channel.id} className="w-4 h-4" />
-                </div>
+                <ChannelAvatar channelId={channel.id} size="lg" />
 
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center justify-between gap-2">
+                {/* Inset divider aligned under text — classic WhatsApp iOS */}
+                <div className="flex-1 min-w-0 py-3 pe-4 border-b border-[#e7e4e8] min-h-[76px] flex flex-col justify-center gap-0.5">
+                  <div className="flex items-baseline justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`font-display text-sm font-bold truncate ${
-                          isSelected ? "text-[#0052ff]" : "text-neutral-950"
-                        }`}
-                      >
+                      <span className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034] truncate">
                         {channel.name}
                       </span>
                       {channel.badge && (
-                        <span className="font-departure text-[8px] uppercase tracking-wider px-1 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-500 shrink-0">
-                          {channel.badge}
+                        <span className="text-[11px] font-medium px-1.5 py-[1px] rounded-full bg-[#f0edf1] text-[#838189] shrink-0">
+                          {channel.id === "calculator" ? "Local" : "Read-only"}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {isStreaming ? (
-                        <Loader2 className="w-3 h-3 text-[#0052ff] animate-spin" />
-                      ) : lastMsg ? (
-                        <span className="font-departure text-[9px] text-neutral-400">
-                          {formatShortTime(lastMsg.createdAt)}
-                        </span>
-                      ) : null}
-                      {isMobileList && <ChevronRight className="w-3.5 h-3.5 text-neutral-400" />}
-                    </div>
+                    {isStreaming ? (
+                      <span className="text-[13px] font-medium text-[#0e7ef8] shrink-0">
+                        now
+                      </span>
+                    ) : lastMsg ? (
+                      <span
+                        className={`text-[14px] tracking-[-0.2px] shrink-0 tabular-nums ${
+                          isSelected ? "text-[#0e7ef8]" : "text-[#838189]"
+                        }`}
+                      >
+                        {formatShortTime(lastMsg.createdAt)}
+                      </span>
+                    ) : null}
                   </div>
 
-                  <p
-                    className={`text-xs truncate ${
-                      isStreaming ? "text-[#0052ff] font-medium" : "text-neutral-500"
-                    }`}
-                  >
-                    {preview}
-                  </p>
+                  <div className="flex items-start gap-1 min-w-0">
+                    {lastFromUser && (
+                      <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8] shrink-0 mt-[3px]" />
+                    )}
+                    <p
+                      className={`text-[15px] leading-[1.3] line-clamp-2 break-words ${
+                        isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"
+                      }`}
+                    >
+                      {preview}
+                    </p>
+                  </div>
                 </div>
               </button>
             )
-          })}
-        </div>
+          })
+        )}
       </div>
 
-      {/* Desktop-Only Workspace Navigation pinned at bottom of sidebar (Database + Settings) */}
-      {!isMobileList && onSelectWorkspaceView && (
-        <div className="border-t border-neutral-200 bg-white p-2 space-y-1 shrink-0">
-          <p className="px-2 pt-1 pb-0.5 font-departure text-[9px] uppercase tracking-[0.14em] text-neutral-400">
-            WORKSPACE
-          </p>
-
-          <button
-            type="button"
-            onClick={() => onSelectWorkspaceView("database")}
-            className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border ${
-              activeView === "database"
-                ? "bg-[#0052ff] border-[#0038b8] text-white"
-                : "bg-white border-transparent hover:border-neutral-200 hover:bg-neutral-50 text-neutral-800"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2 font-departure text-[11px] uppercase tracking-wider font-bold">
-              <Database className="w-3.5 h-3.5 shrink-0" />
-              <span>DATABASE</span>
-            </span>
-            <span
-              className={`font-departure text-[9px] uppercase tracking-wider ${
-                activeView === "database" ? "text-white/85" : "text-neutral-400"
-              }`}
-            >
-              {accountCount} ACC{openDebtsCount > 0 ? ` · ${openDebtsCount} DEBT` : ""}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onSelectWorkspaceView("settings")}
-            className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border ${
-              activeView === "settings"
-                ? "bg-[#0052ff] border-[#0038b8] text-white"
-                : "bg-white border-transparent hover:border-neutral-200 hover:bg-neutral-50 text-neutral-800"
-            }`}
-          >
-            <span className="inline-flex items-center gap-2 font-departure text-[11px] uppercase tracking-wider font-bold">
-              <Settings className="w-3.5 h-3.5 shrink-0" />
-              <span>SETTINGS</span>
-            </span>
-          </button>
-        </div>
+      {/* Desktop Left Sidebar Bottom Tab Bar (Mobile tab bar is rendered by App.tsx) */}
+      {!isMobileList && (
+        <WhatsAppTabBar
+          activeView={activeView}
+          openDebtsCount={openDebtsCount}
+          missingApiKey={missingApiKey}
+          onSelectView={onSelectWorkspaceView}
+        />
       )}
     </aside>
   )

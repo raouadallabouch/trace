@@ -1,13 +1,12 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
-  ArrowLeft,
-  ArrowRight,
   Brain,
   Check,
+  CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  Database,
   Loader2,
   Lock,
   RotateCcw,
@@ -18,14 +17,13 @@ import {
   Trash2,
   UserCheck,
 } from "lucide-react"
-import type { TraceSqliteEngine } from "@/db/sqliteEngine"
+import type { CloudSyncStatusInfo, TraceSqliteEngine } from "@/db/sqliteEngine"
 import { getMessageChannelId, type TraceChannelConfig } from "@/ai/channels"
 import { runAccountantTurn } from "@/ai/deepseekClient"
-import { formatMoney, hasArabic } from "@/lib/rtl"
+import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
 import { loadSettings, updateSettings } from "@/lib/storage"
 import type { AccountRow, AppSettings, ChatChannelId, ChatMessage, ToolExecutionReceipt } from "@/types"
-import { ChannelIcon } from "./ChannelSidebar"
-import GlyphButton from "./GlyphButton"
+import { ChannelAvatar } from "./ChannelSidebar"
 import MarkdownContent from "./MarkdownContent"
 
 interface ChatViewProps {
@@ -35,6 +33,7 @@ interface ChatViewProps {
   settings: AppSettings
   accounts: AccountRow[]
   balancesByCurrency: Array<{ currency: string; total: number; accountCount: number }>
+  cloudStatus: CloudSyncStatusInfo
   messages: ChatMessage[]
   readOnlyOffline?: boolean
   onChannelMessagesChange: (
@@ -51,9 +50,42 @@ interface ChatViewProps {
 
 function formatTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    return new Date(iso).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
   } catch {
     return ""
+  }
+}
+
+function formatDayLabel(iso: string): string {
+  try {
+    const d = new Date(iso)
+    const now = new Date()
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const startOfMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    const diffDays = Math.round((startOfToday - startOfMsg) / 86400000)
+    if (diffDays === 0) return "Today"
+    if (diffDays === 1) return "Yesterday"
+    return d.toLocaleDateString([], {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+    })
+  } catch {
+    return "Today"
+  }
+}
+
+function getDayKey(iso: string): string {
+  try {
+    const d = new Date(iso)
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+  } catch {
+    return iso.slice(0, 10)
   }
 }
 
@@ -68,65 +100,65 @@ const ToolReceiptCard: React.FC<{
 
   return (
     <div
-      className={`border text-xs ${
+      className={`rounded-[8px] border text-[12px] ${
         isError
-          ? "border-red-300 bg-red-50/40"
+          ? "border-[#f12634]/30 bg-[#f12634]/[0.05]"
           : receipt.mutatedDb
-            ? "border-neutral-950 bg-neutral-50/70"
+            ? "border-[#e7e4e8] bg-white"
             : isProfile
-              ? "border-[#0052ff]/40 bg-[#0052ff]/[0.03]"
-              : "border-neutral-200 bg-white"
+              ? "border-[#0e7ef8]/30 bg-[#0e7ef8]/[0.04]"
+              : "border-[#e7e4e8] bg-white"
       }`}
     >
       <div className="px-2.5 py-2 flex items-start justify-between gap-2">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex items-start gap-2 text-left min-w-0 flex-1 cursor-pointer"
+          className="flex items-start gap-1.5 text-left min-w-0 flex-1 cursor-pointer"
         >
-          <span className="pt-0.5 shrink-0 text-neutral-500">
+          <span className="pt-0.5 shrink-0 text-[#838189]">
             {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span
-                className={`font-departure text-[10px] uppercase tracking-wider px-1.5 py-0.5 ${
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] ${
                   isError
-                    ? "bg-red-600 text-white"
+                    ? "bg-[#f12634] text-white"
                     : receipt.mutatedDb
-                      ? "bg-neutral-950 text-white"
+                      ? "bg-[#333034] text-white"
                       : isProfile
-                        ? "bg-[#0052ff] text-white"
-                        : "bg-neutral-100 text-neutral-700 border border-neutral-200"
+                        ? "bg-[#0e7ef8] text-white"
+                        : "bg-[#f0edf1] text-[#333034]"
                 }`}
               >
-                {receipt.toolName}
+                {receipt.toolName.replace(/_/g, " ")}
               </span>
               {receipt.mutatedDb && !isError && (
-                <span className="font-departure text-[10px] uppercase tracking-wider text-emerald-700 inline-flex items-center gap-0.5">
+                <span className="text-[10px] font-medium text-[#1b8f3a] inline-flex items-center gap-0.5">
                   <Check className="w-3 h-3" />
-                  {receipt.undone ? "REVERTED" : "WRITTEN"}
+                  {receipt.undone ? "Reverted" : "Saved"}
                 </span>
               )}
               {isProfile && !isError && (
-                <span className="font-departure text-[10px] uppercase tracking-wider text-[#0052ff] inline-flex items-center gap-1">
+                <span className="text-[10px] font-medium text-[#0e7ef8] inline-flex items-center gap-0.5">
                   <UserCheck className="w-3 h-3" />
-                  SETTINGS SYNCED
+                  Settings updated
                 </span>
               )}
             </div>
-            <p className={`text-xs leading-snug ${isError ? "text-red-700" : "text-neutral-800"}`}>
+            <p className={`text-[12.5px] leading-snug ${isError ? "text-[#d91e2b]" : "text-[#333034]"}`}>
               {receipt.summary}
             </p>
             {receipt.balanceChange && (
-              <p className="font-departure text-[11px] text-neutral-600 tabular-nums" dir="ltr">
+              <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
                 {formatMoney(receipt.balanceChange.before, receipt.balanceChange.currency)} →{" "}
-                <span className="text-neutral-950 font-semibold">
+                <span className="text-[#333034] font-semibold">
                   {formatMoney(receipt.balanceChange.after, receipt.balanceChange.currency)}
                 </span>{" "}
                 <span
                   className={
-                    receipt.balanceChange.delta >= 0 ? "text-emerald-700" : "text-neutral-950"
+                    receipt.balanceChange.delta >= 0 ? "text-[#1b8f3a]" : "text-[#333034]"
                   }
                 >
                   ({formatMoney(receipt.balanceChange.delta, receipt.balanceChange.currency, true)})
@@ -134,10 +166,7 @@ const ToolReceiptCard: React.FC<{
               </p>
             )}
             {receipt.reason && (
-              <p className="text-[11px] text-neutral-500">
-                <span className="font-departure uppercase text-[10px] text-neutral-400 mr-1">NOTE:</span>
-                {receipt.reason}
-              </p>
+              <p className="text-[11.5px] text-[#838189] leading-snug">{receipt.reason}</p>
             )}
           </div>
         </button>
@@ -147,48 +176,34 @@ const ToolReceiptCard: React.FC<{
             type="button"
             disabled={undoingId === receipt.id}
             onClick={() => onUndo(receipt.snapshotId!, receipt.id)}
-            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase tracking-wider text-neutral-700 transition-colors cursor-pointer disabled:opacity-50"
-            title="Undo this database write cleanly"
+            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#0e7ef8]/40 bg-[#0e7ef8]/[0.06] hover:bg-[#0e7ef8] hover:text-white text-[11px] font-medium text-[#0e7ef8] transition-colors cursor-pointer disabled:opacity-50"
+            title="Undo this change"
           >
             {undoingId === receipt.id ? (
               <Loader2 className="w-3 h-3 animate-spin" />
             ) : (
               <RotateCcw className="w-3 h-3" />
             )}
-            <span>UNDO</span>
+            <span>Undo</span>
           </button>
         )}
       </div>
 
       {expanded && (
-        <div className="px-3 py-2 border-t border-neutral-200 bg-white space-y-1.5 text-[11px]" dir="ltr">
-          {receipt.errorMessage && (
-            <p className="text-red-700 font-departure">{receipt.errorMessage}</p>
-          )}
+        <div
+          className="px-2.5 py-2 border-t border-[#e7e4e8] bg-[#f7f4f8]/60 rounded-b-[8px] space-y-1.5 text-[11px]"
+          dir="ltr"
+        >
+          {receipt.errorMessage && <p className="text-[#d91e2b]">{receipt.errorMessage}</p>}
           {receipt.sql && (
-            <div>
-              <span className="block font-departure text-[10px] uppercase text-neutral-400 mb-0.5">
-                SQL
-              </span>
-              <pre className="p-2 bg-neutral-50 border border-neutral-200 font-departure text-[11px] overflow-x-auto whitespace-pre-wrap text-neutral-800">
-                {receipt.sql}
-              </pre>
-            </div>
-          )}
-          {receipt.affectedTables && receipt.affectedTables.length > 0 && (
-            <p className="font-departure text-[10px] text-neutral-500">
-              TABLES: {receipt.affectedTables.join(", ")}
-            </p>
+            <pre className="p-2 rounded-[6px] bg-white border border-[#e7e4e8] font-mono text-[11px] overflow-x-auto whitespace-pre-wrap text-[#333034]">
+              {receipt.sql}
+            </pre>
           )}
           {receipt.rawArgs && (
-            <div>
-              <span className="block font-departure text-[10px] uppercase text-neutral-400 mb-0.5">
-                ARGUMENTS
-              </span>
-              <pre className="p-2 bg-neutral-50 border border-neutral-200 font-departure text-[10px] overflow-x-auto whitespace-pre-wrap text-neutral-700">
-                {JSON.stringify(receipt.rawArgs, null, 2)}
-              </pre>
-            </div>
+            <pre className="p-2 rounded-[6px] bg-white border border-[#e7e4e8] font-mono text-[10.5px] overflow-x-auto whitespace-pre-wrap text-[#838189]">
+              {JSON.stringify(receipt.rawArgs, null, 2)}
+            </pre>
           )}
         </div>
       )}
@@ -221,77 +236,74 @@ const ThinkingTraceBlock: React.FC<{
   )
 
   return (
-    <div className="border border-neutral-200 bg-neutral-50/60">
+    <div className="mb-1.5 rounded-[9px] bg-[#f4f2fa] border border-[#e7e4e8] overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-neutral-100/70 transition-colors"
+        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#ece8f6]/70 transition-colors"
       >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-          <span className="inline-flex items-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-neutral-700">
-            <Brain className="w-3 h-3 text-[#0052ff] shrink-0" />
-            <span>{isLive ? "THINKING..." : "THINKING"}</span>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[11.5px]">
+          <span className="inline-flex items-center gap-1 font-medium text-[#333034]">
+            <Brain className="w-3.5 h-3.5 text-[#0e7ef8] shrink-0" />
+            <span>{isLive ? "Working..." : "Thinking"}</span>
           </span>
 
           {hasTools && (
-            <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500">
-              · {toolReceipts.length} {toolReceipts.length === 1 ? "TOOL" : "TOOLS"}
+            <span className="text-[#838189]">
+              · {toolReceipts.length} {toolReceipts.length === 1 ? "action" : "actions"}
             </span>
           )}
 
           {writeCount > 0 && (
-            <span className="font-departure text-[10px] uppercase tracking-wider text-emerald-700 inline-flex items-center gap-0.5">
-              <Check className="w-2.5 h-2.5" />
-              {writeCount} WRITTEN
+            <span className="text-[#1b8f3a] font-medium inline-flex items-center gap-0.5">
+              <Check className="w-3 h-3" />
+              {writeCount} saved
             </span>
           )}
 
           {profileUpdated && (
-            <span className="font-departure text-[10px] uppercase tracking-wider text-[#0052ff] inline-flex items-center gap-0.5">
-              <UserCheck className="w-2.5 h-2.5" />
-              SETTINGS SYNCED
+            <span className="text-[#0e7ef8] font-medium inline-flex items-center gap-0.5">
+              <UserCheck className="w-3 h-3" />
+              synced
             </span>
           )}
 
           {errorCount > 0 && (
-            <span className="font-departure text-[10px] uppercase tracking-wider text-red-600">
-              · {errorCount} {errorCount === 1 ? "ERROR" : "ERRORS"}
+            <span className="text-[#f12634] font-medium">
+              · {errorCount} {errorCount === 1 ? "error" : "errors"}
             </span>
           )}
 
           {isLive && liveToolStatus && (
-            <span className="font-departure text-[10px] uppercase tracking-wider text-[#0052ff] inline-flex items-center gap-1">
-              <Terminal className="w-2.5 h-2.5" />
+            <span className="text-[#0e7ef8] inline-flex items-center gap-1">
+              <Terminal className="w-3 h-3" />
               {liveToolStatus}
             </span>
           )}
         </div>
 
         {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 text-[#838189] shrink-0" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 text-[#838189] shrink-0" />
         )}
       </button>
 
       {open && (
-        <div className="p-2.5 border-t border-neutral-200 bg-white space-y-2">
-          {hasTools && (
-            <div className="space-y-1.5">
-              {toolReceipts.map((rcpt) => (
-                <ToolReceiptCard
-                  key={rcpt.id}
-                  receipt={rcpt}
-                  onUndo={onUndo}
-                  undoingId={undoingId}
-                />
-              ))}
-            </div>
-          )}
+        <div className="p-2 border-t border-[#e7e4e8] space-y-1.5">
+          {hasTools &&
+            toolReceipts.map((rcpt) => (
+              <ToolReceiptCard
+                key={rcpt.id}
+                receipt={rcpt}
+                onUndo={onUndo}
+                undoingId={undoingId}
+              />
+            ))}
 
           {isLive && liveToolStatus && (
-            <div className="flex items-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-[#0052ff] pt-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#0e7ef8] px-1 pt-0.5">
               <Loader2 className="w-3 h-3 animate-spin" />
               <span>{liveToolStatus}</span>
             </div>
@@ -307,8 +319,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   isVisible,
   engine,
   settings,
-  accounts,
   balancesByCurrency,
+  cloudStatus,
   messages,
   readOnlyOffline = false,
   onChannelMessagesChange,
@@ -342,7 +354,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const el = textareaRef.current
     if (!el) return
     el.style.height = "auto"
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+    el.style.height = `${Math.min(el.scrollHeight, 130)}px`
   }, [input])
 
   const handleToggleThink = () => {
@@ -385,8 +397,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       createdAt: new Date().toISOString(),
     }
 
-    // Show user message and clear input immediately (0ms delay),
-    // before any cloud sync or AI network request runs.
+    // Immediate 0ms display & composer clear before any cloud sync or AI network call
     const optimisticMessages = [...messages, userMsg]
     if (!overrideText) setInput("")
     onChannelMessagesChange(channel.id, optimisticMessages, { skipCloudSync: true })
@@ -425,7 +436,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             effectiveSettings = loadSettings()
           }
         } catch {
-          // Proceed or let write guard surface any cloud error
+          // Let write guard surface cloud errors if needed
         }
       }
 
@@ -444,7 +455,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
             streamedContent = full
             setLiveContent(full)
           },
-          onToolStart: (toolName) => setLiveToolStatus(`RUNNING ${toolName.toUpperCase()}...`),
+          onToolStart: (toolName) =>
+            setLiveToolStatus(`Running ${toolName.replace(/_/g, " ")}...`),
           onToolReceipt: (receipt) => {
             accumulatedReceipts.push(receipt)
             setLiveReceipts([...accumulatedReceipts])
@@ -467,10 +479,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     } catch (err) {
       const isAbort = err instanceof Error && err.name === "AbortError"
       const errText = isAbort
-        ? "Generation stopped."
+        ? "Stopped."
         : err instanceof Error
           ? err.message
-          : "Unexpected error talking to DeepSeek."
+          : "Unexpected error reaching DeepSeek."
 
       const errorMsg: ChatMessage = {
         id: `msg_${Date.now().toString(36)}_${channel.id}_err`,
@@ -504,293 +516,332 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }
 
-  const assistantLabel = `TRACE ${channel.name.toUpperCase()}`
+  const statusLine = isStreaming
+    ? "typing..."
+    : readOnlyOffline
+      ? "offline · read-only"
+      : channel.readOnlyAi
+        ? "read-only"
+        : "online"
+
+  const privacyNoticeText = cloudStatus.enabled
+    ? cloudStatus.encrypted
+      ? "Your finances and chats are end-to-end encrypted with your personal key before syncing. Only your devices can read them."
+      : "Synced with your private Turso cloud database. Enable end-to-end encryption anytime in Settings."
+    : "Your finances stay strictly on this device with no backend server. Only messages you send go directly to DeepSeek."
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 w-full bg-white">
-      {/* Channel Header + Compact Live Ledger Strip */}
-      <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 bg-white/95 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {onMobileBack && (
-            <button
-              type="button"
-              onClick={onMobileBack}
-              className="md:hidden inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 font-departure text-[10px] uppercase tracking-wider text-neutral-700 cursor-pointer shrink-0"
-              aria-label="Back to chats"
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>CHATS</span>
-            </button>
-          )}
-          <div
-            className={`w-7 h-7 border flex items-center justify-center shrink-0 ${
-              channel.id === "accountant"
-                ? "border-neutral-950 bg-neutral-950 text-white"
-                : "border-neutral-300 bg-neutral-50 text-neutral-800"
-            }`}
-          >
-            <ChannelIcon channelId={channel.id} className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-sm sm:text-base font-bold text-neutral-950 truncate">
-                {channel.name}
-              </h2>
-              {channel.badge && (
-                <span className="font-departure text-[9px] uppercase tracking-wider px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
-                  {channel.badge}
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-neutral-500 truncate hidden sm:block">
-              {channel.shortSubtitle}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 ms-auto min-w-0">
-          {balancesByCurrency.length > 0 && (
-            <div className="hidden lg:flex items-center gap-2 overflow-x-auto max-w-md">
-              {accounts.slice(0, 3).map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={onOpenDatabase}
-                  className="px-2 py-0.5 border border-neutral-200 bg-neutral-50 hover:border-[#0052ff] text-[11px] text-neutral-700 hover:text-[#0052ff] transition-colors whitespace-nowrap cursor-pointer tabular-nums"
-                >
-                  <span className="font-medium">{acc.name}</span>{" "}
-                  <span className="font-departure text-[10px] text-neutral-500" dir="ltr">
-                    {acc.balance.toFixed(2)} {acc.currency}
-                  </span>
-                </button>
-              ))}
-              {accounts.length > 3 && (
-                <button
-                  type="button"
-                  onClick={onOpenDatabase}
-                  className="font-departure text-[10px] uppercase text-[#0052ff] hover:underline cursor-pointer shrink-0"
-                >
-                  +{accounts.length - 3}
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {balancesByCurrency.length > 0 && (
-              <span
-                className="md:hidden font-departure text-xs font-bold text-neutral-950 tabular-nums"
-                dir="ltr"
-              >
-                {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onOpenDatabase}
-              className="md:hidden inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 text-[10px] font-departure uppercase tracking-wider text-neutral-600 hover:text-neutral-950 transition-colors cursor-pointer"
-              title="Open Database"
-            >
-              <Database className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
-        <div className="max-w-4xl mx-auto space-y-6">
-          {/* Undo feedback strip */}
-          {undoBanner && (
-            <div className="px-3 py-2 border border-neutral-950 bg-neutral-50 flex items-center justify-between gap-2 text-xs">
-              <span className="font-departure text-neutral-900">{undoBanner}</span>
+    <div className="flex flex-col flex-1 min-h-0 w-full">
+      {/* WhatsApp iOS Contact Header (#F4F2FA, hairline #E7E4E8) */}
+      <header className="bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8] safe-pt shrink-0">
+        <div className="px-2 sm:px-4 h-[54px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+            {onMobileBack && (
               <button
                 type="button"
-                onClick={() => setUndoBanner(null)}
-                className="font-departure text-[10px] uppercase text-neutral-500 hover:text-neutral-950 cursor-pointer"
+                onClick={onMobileBack}
+                className="md:hidden inline-flex items-center text-[#0e7ef8] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
+                aria-label="Back to Chats"
               >
-                DISMISS
+                <ChevronLeft className="w-7 h-7 -ms-1" strokeWidth={2.2} />
+                <span className="text-[16px] -ms-1">Chats</span>
               </button>
-            </div>
-          )}
+            )}
 
-          {/* Missing API key setup notice */}
-          {!settings.apiKey && (
-            <div className="p-4 border-s-2 border-[#0052ff] border-y border-e border-neutral-200 bg-neutral-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="font-departure text-[11px] uppercase tracking-wider text-[#0052ff]">
-                  SETUP REQUIRED · ON-DEVICE API KEY
-                </p>
-                <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed">
-                  Paste your DeepSeek API key in Settings to activate AI chats. Your key stays strictly on your device and talks directly to DeepSeek.
-                </p>
-              </div>
-              <GlyphButton
-                variant="reversed"
-                onClick={onOpenSettings}
-                className="h-9 px-4 text-xs shrink-0 self-start sm:self-center"
+            <ChannelAvatar channelId={channel.id} size="sm" />
+
+            <div className="min-w-0">
+              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[#333034] leading-tight truncate">
+                {channel.name}
+              </h2>
+              <p
+                className={`text-[12px] leading-tight truncate ${
+                  isStreaming ? "text-[#0e7ef8] font-medium" : "text-[#838189]"
+                }`}
               >
-                <Settings className="w-3.5 h-3.5" />
-                <span>SETTINGS</span>
-              </GlyphButton>
+                {statusLine}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {balancesByCurrency.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenDatabase}
+                className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12.5px] font-semibold text-[#333034] hover:text-[#0e7ef8] transition-colors cursor-pointer tabular-nums"
+                dir="ltr"
+                title="Open Database"
+              >
+                {formatMoney(balancesByCurrency[0].total, balancesByCurrency[0].currency)}
+              </button>
+            )}
+
+            {messages.length > 0 && !isStreaming && !readOnlyOffline && (
+              confirmClear ? (
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#f12634]/40 px-2.5 py-1 text-[12px]">
+                  <span className="text-[#f12634] font-medium">Clear?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChannelMessagesChange(channel.id, [])
+                      setConfirmClear(false)
+                    }}
+                    className="font-semibold text-[#f12634] cursor-pointer"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="text-[#838189] cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(true)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-black/[0.05] transition-colors cursor-pointer"
+                  title={`Clear ${channel.name} messages`}
+                  aria-label={`Clear ${channel.name} messages`}
+                >
+                  <Trash2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                </button>
+              )
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Warm WhatsApp Wallpaper Message Canvas (#EFEAE2) */}
+      <div className="flex-1 overflow-y-auto wa-wallpaper px-3 sm:px-6 py-4">
+        <div className="max-w-3xl mx-auto space-y-2.5">
+          {/* Today pill + Yellow WhatsApp-style Privacy/Encryption Notice (#FFF7BF) */}
+          {messages.length === 0 && (
+            <div className="flex justify-center">
+              <span className="px-3 py-1 rounded-full bg-[#f7f1ec]/95 text-[12px] font-semibold text-[#333034] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+                Today
+              </span>
             </div>
           )}
 
-          {messages.length === 0 && !isStreaming ? (
-            <div className="py-6 sm:py-10 space-y-8">
-              <div className="space-y-3 max-w-2xl">
-                <p className="font-departure text-xs uppercase tracking-[0.14em] text-[#0052ff]">
-                  {channel.heroKicker}
-                </p>
-                <h1 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-neutral-950 leading-[1.08]">
-                  {channel.heroTitle}
-                </h1>
-                <p className="text-sm text-neutral-600 leading-relaxed max-w-[60ch]">
-                  {channel.heroBody}
-                </p>
-              </div>
-
-              {channel.starters.length > 0 && (
-                <div className="border-t-2 border-neutral-950 pt-4 space-y-3">
-                  <p className="font-departure text-[11px] uppercase tracking-widest text-neutral-500">
-                    QUICK STARTERS
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {channel.starters.map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        onClick={() => {
-                          if (settings.apiKey && !readOnlyOffline) {
-                            void sendMessage(item.text)
-                          } else {
-                            setInput(item.text)
-                            textareaRef.current?.focus()
-                          }
-                        }}
-                        className="group p-3.5 border border-neutral-200 hover:border-[#0052ff] bg-white text-left transition-colors cursor-pointer space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-500 group-hover:text-[#0052ff]">
-                            {item.label}
-                          </span>
-                          <ArrowRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#0052ff]" />
-                        </div>
-                        <p
-                          dir={item.rtl ? "rtl" : "ltr"}
-                          className={`text-xs sm:text-sm text-neutral-800 leading-snug ${
-                            item.rtl ? "font-cairo text-right" : "font-sans"
-                          }`}
-                        >
-                          {item.text}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+          <div className="flex justify-center py-1">
+            <div className="max-w-[330px] sm:max-w-[400px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
+              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
+              <span>{privacyNoticeText}</span>
             </div>
-          ) : (
-            <>
-              {messages.map((msg) => {
-                const isUser = msg.role === "user"
-                return (
-                  <article
-                    key={msg.id}
-                    className={
-                      isUser
-                        ? "ps-3.5 sm:ps-4 py-3 pe-3 border-s-2 border-neutral-950 bg-neutral-50/90 space-y-1.5"
-                        : `ps-3.5 sm:ps-4 py-1 border-s-2 ${
-                            msg.error ? "border-red-600" : "border-[#0052ff]"
-                          } space-y-2.5`
-                    }
+          </div>
+
+          {/* Undo feedback pill */}
+          {undoBanner && (
+            <div className="flex justify-center">
+              <div className="px-3.5 py-1.5 rounded-full bg-white text-[#333034] text-[12.5px] shadow-[0_1px_2px_rgba(0,0,0,0.12)] inline-flex items-center gap-2">
+                <span>{undoBanner}</span>
+                <button
+                  type="button"
+                  onClick={() => setUndoBanner(null)}
+                  className="text-[#0e7ef8] font-medium cursor-pointer"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Setup API key banner */}
+          {!settings.apiKey && (
+            <div className="flex justify-center py-1">
+              <div className="w-full max-w-md p-3.5 rounded-[12px] bg-white wa-bubble-shadow flex items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-[14px] font-semibold text-[#333034]">Add DeepSeek API Key</p>
+                  <p className="text-[12.5px] text-[#838189] leading-snug">
+                    Paste your key in Settings to start chatting with {channel.name}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[13px] font-medium shrink-0 cursor-pointer transition-colors"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Settings</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Empty state floating quick-starter chips */}
+          {messages.length === 0 && !isStreaming && channel.starters.length > 0 && (
+            <div className="pt-3 space-y-2 max-w-md mx-auto">
+              <p className="text-center text-[12px] font-medium text-[#838189]">
+                Try asking {channel.name}
+              </p>
+              <div className="space-y-2">
+                {channel.starters.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => {
+                      if (settings.apiKey && !readOnlyOffline) {
+                        void sendMessage(item.text)
+                      } else {
+                        setInput(item.text)
+                        textareaRef.current?.focus()
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[12px] bg-white hover:bg-[#f7f4f8] active:bg-[#f0edf1] wa-bubble-shadow text-left transition-colors cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`font-departure text-[10px] uppercase tracking-[0.12em] ${
-                          isUser
-                            ? "text-neutral-600"
-                            : msg.error
-                              ? "text-red-600"
-                              : "text-[#0052ff]"
-                        }`}
-                      >
-                        {isUser ? "YOU" : assistantLabel}
-                      </span>
-                      <span className="font-departure text-[10px] text-neutral-400">
-                        {formatTime(msg.createdAt)}
-                      </span>
-                    </div>
+                    <p
+                      dir={item.rtl ? "rtl" : "ltr"}
+                      className={`text-[14.5px] text-[#333034] leading-snug ${
+                        item.rtl ? "font-cairo text-right" : "font-sans"
+                      }`}
+                    >
+                      {item.text}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-                    {!isUser && msg.toolReceipts && msg.toolReceipts.length > 0 && (
-                      <ThinkingTraceBlock
-                        toolReceipts={msg.toolReceipts}
-                        onUndo={readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt}
-                        undoingId={undoingId}
-                      />
-                    )}
+          {/* Message Bubbles grouped with Date Pills */}
+          {messages.map((msg, idx) => {
+            const isUser = msg.role === "user"
+            const prevDay = idx > 0 ? getDayKey(messages[idx - 1].createdAt) : null
+            const currDay = getDayKey(msg.createdAt)
+            const showDayPill = currDay !== prevDay
+            const userDir = isUser ? detectDirection(msg.content) : "ltr"
 
-                    {msg.content && <MarkdownContent content={msg.content} />}
-
-                    {msg.error && (
-                      <div className="p-2.5 border border-red-300 bg-red-50/60 flex items-start gap-2 text-xs text-red-700">
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>{msg.error}</span>
-                      </div>
-                    )}
-                  </article>
-                )
-              })}
-
-              {/* Live streaming assistant turn */}
-              {isStreaming && (
-                <article className="ps-3.5 sm:ps-4 py-1 border-s-2 border-[#0052ff] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-departure text-[10px] uppercase tracking-[0.12em] text-[#0052ff] inline-flex items-center gap-1.5">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>{assistantLabel}</span>
+            return (
+              <React.Fragment key={msg.id}>
+                {showDayPill && (
+                  <div className="flex justify-center py-1.5">
+                    <span className="px-3 py-1 rounded-full bg-[#f7f1ec]/95 text-[12px] font-semibold text-[#333034] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+                      {formatDayLabel(msg.createdAt)}
                     </span>
                   </div>
+                )}
 
-                  {(liveReceipts.length > 0 || liveToolStatus) && (
-                    <ThinkingTraceBlock
-                      toolReceipts={liveReceipts}
-                      isLive
-                      liveToolStatus={liveToolStatus}
-                    />
-                  )}
-
-                  {liveContent ? (
-                    <MarkdownContent content={liveContent} />
-                  ) : (
-                    <div className="flex items-center gap-2 text-xs font-departure uppercase tracking-wider text-neutral-400">
-                      <span>{settings.thinkingEnabled ? "THINKING..." : "COMPOSING..."}</span>
+                {isUser ? (
+                  /* Outgoing Green Bubble (#E4FFD5) */
+                  <div className="flex justify-end">
+                    <div className="max-w-[84%] sm:max-w-[70%] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                      <p
+                        dir={userDir}
+                        className={`text-[15.5px] leading-[1.38] whitespace-pre-wrap break-words ${
+                          userDir === "rtl" ? "font-cairo text-right" : "font-sans text-left"
+                        }`}
+                      >
+                        {msg.content}
+                      </p>
+                      <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
+                        <span className="text-[11px] text-[#838189] tabular-nums">
+                          {formatTime(msg.createdAt)}
+                        </span>
+                        <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8]" />
+                      </div>
                     </div>
-                  )}
-                </article>
-              )}
-            </>
+                  </div>
+                ) : (
+                  /* Incoming White Bubble (#FFFFFF) */
+                  <div className="flex justify-start">
+                    <div className="max-w-[88%] sm:max-w-[74%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow">
+                      {msg.toolReceipts && msg.toolReceipts.length > 0 && (
+                        <ThinkingTraceBlock
+                          toolReceipts={msg.toolReceipts}
+                          onUndo={
+                            readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
+                          }
+                          undoingId={undoingId}
+                        />
+                      )}
+
+                      {msg.content && <MarkdownContent content={msg.content} />}
+
+                      {msg.error && (
+                        <div className="mt-1.5 px-2.5 py-2 rounded-[8px] bg-[#f12634]/[0.07] border border-[#f12634]/25 flex items-start gap-2 text-[13px] text-[#c81e2b]">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{msg.error}</span>
+                        </div>
+                      )}
+
+                      <div className="mt-1 flex items-center justify-end select-none">
+                        <span className="text-[11px] text-[#838189] tabular-nums">
+                          {formatTime(msg.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
+            )
+          })}
+
+          {/* Live Streaming Incoming White Bubble */}
+          {isStreaming && (
+            <div className="flex justify-start">
+              <div className="max-w-[88%] sm:max-w-[74%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3 py-2 wa-bubble-shadow min-w-[110px]">
+                {(liveReceipts.length > 0 || liveToolStatus) && (
+                  <ThinkingTraceBlock
+                    toolReceipts={liveReceipts}
+                    isLive
+                    liveToolStatus={liveToolStatus}
+                  />
+                )}
+
+                {liveContent ? (
+                  <MarkdownContent content={liveContent} />
+                ) : (
+                  <div className="flex items-center gap-2 py-0.5 text-[14px] text-[#838189]">
+                    <Loader2 className="w-3.5 h-3.5 text-[#0e7ef8] animate-spin" />
+                    <span>{settings.thinkingEnabled ? "Thinking..." : "Typing..."}</span>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
+
           <div ref={bottomRef} />
         </div>
       </div>
 
-      {/* Sticky Composer with integrated `Think` toggle inside input box */}
-      <div className="px-4 sm:px-6 lg:px-8 pt-2 pb-3 safe-pb bg-white border-t border-neutral-100 shrink-0">
-        <div className="max-w-4xl mx-auto">
-          {readOnlyOffline && (
-            <div className="mb-2 px-3 py-1.5 border border-amber-500/60 bg-amber-50 text-amber-800 flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>OFFLINE READ-ONLY · RECONNECT TO CHAT (CALCULATOR WORKS OFFLINE)</span>
-            </div>
-          )}
-          <div
-            className={`border bg-white transition-colors ${
-              readOnlyOffline
-                ? "border-neutral-300 bg-neutral-50/70"
-                : "border-neutral-950 focus-within:border-[#0052ff]"
+      {/* WhatsApp iOS Bottom Composer Bar (#F4F2FA, 0.5px #C6C3C7 border) */}
+      <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 pt-2 safe-pb shrink-0">
+        {readOnlyOffline && (
+          <div className="max-w-3xl mx-auto mb-2 px-3 py-1.5 rounded-[10px] bg-[#fff7bf] text-[#333034] flex items-center gap-2 text-[12px]">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>Offline read-only mode. Reconnect to send messages (Calculator still works offline).</span>
+          </div>
+        )}
+
+        <div className="max-w-3xl mx-auto flex items-end gap-2">
+          {/* Think toggle pill — ON by default right in the composer */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.thinkingEnabled}
+            onClick={handleToggleThink}
+            disabled={isStreaming}
+            title={
+              settings.thinkingEnabled
+                ? "Think mode is ON (tap to disable)"
+                : "Think mode is OFF (tap to enable)"
+            }
+            className={`h-[36px] px-2.5 rounded-full inline-flex items-center gap-1 text-[12.5px] font-medium transition-colors cursor-pointer shrink-0 select-none disabled:opacity-50 ${
+              settings.thinkingEnabled
+                ? "bg-[#0e7ef8] text-white"
+                : "bg-white border border-[#c6c3c7] text-[#838189] hover:text-[#333034]"
             }`}
           >
+            <Brain className="w-4 h-4 shrink-0" />
+            <span className="hidden xs:inline">Think</span>
+          </button>
+
+          {/* White Pill Input (#FFFFFF, border #E7E4E8, 16px prevents iOS zoom) */}
+          <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-3.5 py-[6px] transition-colors">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -799,106 +850,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isStreaming || readOnlyOffline}
-              placeholder={
-                readOnlyOffline
-                  ? "Offline — browse cached history, use Calculator, or reconnect to chat..."
-                  : channel.placeholder
-              }
-              className={`w-full px-3.5 pt-3 pb-2 bg-transparent text-sm sm:text-[15px] text-neutral-950 placeholder:text-neutral-400 outline-none resize-none leading-relaxed max-h-40 disabled:cursor-not-allowed ${
+              placeholder={readOnlyOffline ? "Offline (read-only)" : "Message"}
+              className={`w-full bg-transparent text-[16px] text-[#333034] placeholder:text-[#838189] outline-none resize-none leading-[1.3] max-h-[130px] disabled:cursor-not-allowed ${
                 inputHasArabic ? "font-cairo" : "font-sans"
               }`}
             />
-
-            {/* Bottom control strip INSIDE the input box */}
-            <div className="px-2.5 pb-2.5 pt-1 flex items-center justify-between gap-2 border-t border-neutral-100">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.thinkingEnabled}
-                  onClick={handleToggleThink}
-                  disabled={isStreaming}
-                  title={
-                    settings.thinkingEnabled
-                      ? "DeepSeek Thinking Mode is ON (click to disable)"
-                      : "DeepSeek Thinking Mode is OFF (click to enable)"
-                  }
-                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 border font-departure text-[11px] uppercase tracking-[0.06em] transition-colors cursor-pointer select-none disabled:opacity-50 ${
-                    settings.thinkingEnabled
-                      ? "bg-[#0052ff] border-[#0038b8] text-white"
-                      : "bg-white border-neutral-300 text-neutral-500 hover:border-neutral-950 hover:text-neutral-950"
-                  }`}
-                >
-                  <Brain className="w-3.5 h-3.5 shrink-0" />
-                  <span>Think</span>
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 inline-block ${
-                      settings.thinkingEnabled ? "bg-white" : "bg-neutral-300"
-                    }`}
-                  />
-                </button>
-
-                {messages.length > 0 && !isStreaming && !readOnlyOffline && (
-                  confirmClear ? (
-                    <div className="inline-flex items-center gap-1 border border-red-300 bg-red-50 px-2 h-8">
-                      <span className="font-departure text-[10px] uppercase text-red-700">CLEAR?</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onChannelMessagesChange(channel.id, [])
-                          setConfirmClear(false)
-                        }}
-                        className="font-departure text-[10px] uppercase font-bold text-red-700 hover:underline px-1 cursor-pointer"
-                      >
-                        YES
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClear(false)}
-                        className="font-departure text-[10px] uppercase text-neutral-600 hover:underline px-1 cursor-pointer"
-                      >
-                        NO
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClear(true)}
-                      className="inline-flex items-center justify-center w-8 h-8 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
-                      title={`Clear ${channel.name} messages (keeps database and other chats intact)`}
-                      aria-label={`Clear ${channel.name} history`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {isStreaming ? (
-                  <button
-                    type="button"
-                    onClick={handleStop}
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 bg-neutral-950 text-white font-departure text-[11px] uppercase tracking-wider hover:bg-neutral-800 transition-colors cursor-pointer"
-                  >
-                    <Square className="w-3 h-3 fill-current" />
-                    <span>STOP</span>
-                  </button>
-                ) : (
-                  <GlyphButton
-                    variant="reversed"
-                    onClick={() => void sendMessage()}
-                    disabled={!input.trim() || readOnlyOffline}
-                    className="h-8 px-4 text-[11px]"
-                  >
-                    <span>SEND</span>
-                    <Send className="w-3 h-3" />
-                  </GlyphButton>
-                )}
-              </div>
-            </div>
           </div>
+
+          {/* Exact Figma Circular #0E7EF8 Send Button / Stop Button */}
+          {isStreaming ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              aria-label="Stop generation"
+              className="w-[36px] h-[36px] rounded-full bg-[#333034] hover:bg-black text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void sendMessage()}
+              disabled={!input.trim() || readOnlyOffline}
+              aria-label="Send message"
+              className="w-[36px] h-[36px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            >
+              <Send className="w-[17px] h-[17px] -ms-0.5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

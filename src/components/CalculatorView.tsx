@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from "react"
 import {
-  ArrowLeft,
-  Calculator,
   Check,
+  CheckCheck,
+  ChevronLeft,
   Copy,
   Delete,
   Keyboard,
   LayoutGrid,
+  Lock,
   Plus,
   Trash2,
 } from "lucide-react"
 import { accountToSlug, evaluateCalculatorExpression } from "@/lib/calculator"
 import type { AccountRow, AppSettings, ChatMessage } from "@/types"
+import { ChannelAvatar } from "./ChannelSidebar"
 
 interface CalculatorViewProps {
   settings: AppSettings
@@ -26,7 +28,11 @@ interface CalculatorViewProps {
 
 function formatTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    return new Date(iso).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
   } catch {
     return ""
   }
@@ -35,7 +41,6 @@ function formatTime(iso: string): string {
 export const CalculatorView: React.FC<CalculatorViewProps> = ({
   settings,
   accounts,
-  balancesByCurrency,
   messages,
   readOnlyOffline = false,
   onAppendEntries,
@@ -52,7 +57,6 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
-  // Find the most recent successful calculation answer for ANS chaining
   const lastAnswer = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]
@@ -63,7 +67,6 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
     return null
   }, [messages])
 
-  // Live preview calculation while typing or tapping keypad
   const livePreview = useMemo(() => {
     const trimmed = expression.trim()
     if (!trimmed) return null
@@ -194,11 +197,10 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       setCopiedId(id)
       setTimeout(() => setCopiedId(null), 1500)
     } catch {
-      // ignore clipboard restriction
+      // ignore clipboard errors
     }
   }
 
-  // Pair up user + assistant entries into clean tape rows
   const tapePairs = useMemo(() => {
     const pairs: Array<{ user: ChatMessage; result?: ChatMessage }> = []
     for (let i = 0; i < messages.length; i++) {
@@ -220,331 +222,306 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
 
   const activeAccounts = useMemo(() => accounts.filter((a) => !a.is_archived), [accounts])
 
-  const keypadBtnBase =
-    "h-11 sm:h-12 border border-neutral-200 bg-white hover:bg-neutral-50 active:bg-neutral-100 font-departure text-sm sm:text-base text-neutral-950 flex items-center justify-center transition-colors cursor-pointer select-none"
-  const keypadOpBtn =
-    "h-11 sm:h-12 border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 hover:border-neutral-400 active:bg-neutral-200 font-departure text-sm sm:text-base text-neutral-900 flex items-center justify-center transition-colors cursor-pointer select-none"
+  // Authentic iOS keyboard keycap styles matching Figma message.1 keyboard
+  const iosDigitKey =
+    "h-11 sm:h-12 rounded-[7px] bg-white hover:bg-[#f7f7f9] active:bg-[#e5e7eb] text-[#1c1a1d] text-[19px] font-normal shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
+  const iosUtilKey =
+    "h-11 sm:h-12 rounded-[7px] bg-[#b4b9c4] hover:bg-[#a6acb8] active:bg-[#949ba8] text-[#1c1a1d] text-[15px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer select-none"
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 w-full bg-white">
-      {/* Channel Header */}
-      <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-200 flex items-center justify-between gap-2 bg-white/95 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {onMobileBack && (
-            <button
-              type="button"
-              onClick={onMobileBack}
-              className="md:hidden inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 hover:border-neutral-950 font-departure text-[10px] uppercase tracking-wider text-neutral-700 cursor-pointer shrink-0"
-              aria-label="Back to chats"
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>CHATS</span>
-            </button>
-          )}
-          <div className="w-7 h-7 border border-neutral-950 bg-neutral-950 text-white flex items-center justify-center shrink-0">
-            <Calculator className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-sm sm:text-base font-bold text-neutral-950 truncate">
-                Calculator
-              </h2>
-              <span className="font-departure text-[9px] uppercase tracking-wider px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
-                LOCAL · NO AI
-              </span>
-            </div>
-            <p className="text-[11px] text-neutral-500 truncate hidden sm:block">
-              Exact decimal math with live account balance shortcuts · works offline
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setKeypadOpen((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2 py-1 border font-departure text-[10px] uppercase tracking-wider transition-colors cursor-pointer ${
-              keypadOpen
-                ? "border-[#0052ff] bg-[#0052ff]/[0.06] text-[#0052ff]"
-                : "border-neutral-200 text-neutral-600 hover:border-neutral-950"
-            }`}
-            title={keypadOpen ? "Hide calculator keypad" : "Show calculator keypad"}
-          >
-            <LayoutGrid className="w-3 h-3" />
-            <span className="hidden sm:inline">KEYPAD</span>
-          </button>
-
-          {messages.length > 0 && !readOnlyOffline && (
-            confirmClear ? (
-              <div className="inline-flex items-center gap-1 border border-red-300 bg-red-50 px-2 h-7">
-                <span className="font-departure text-[10px] uppercase text-red-700">CLEAR?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearChannel()
-                    setConfirmClear(false)
-                  }}
-                  className="font-departure text-[10px] uppercase font-bold text-red-700 hover:underline px-1 cursor-pointer"
-                >
-                  YES
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(false)}
-                  className="font-departure text-[10px] uppercase text-neutral-600 hover:underline px-1 cursor-pointer"
-                >
-                  NO
-                </button>
-              </div>
-            ) : (
+    <div className="flex flex-col flex-1 min-h-0 w-full">
+      {/* WhatsApp iOS Contact Header (#F4F2FA) */}
+      <header className="bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8] safe-pt shrink-0">
+        <div className="px-2 sm:px-4 h-[54px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+            {onMobileBack && (
               <button
                 type="button"
-                onClick={() => setConfirmClear(true)}
-                className="inline-flex items-center justify-center w-7 h-7 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
-                title="Clear calculator tape"
-                aria-label="Clear calculator tape"
+                onClick={onMobileBack}
+                className="md:hidden inline-flex items-center text-[#0e7ef8] hover:opacity-75 py-1 pe-1 cursor-pointer shrink-0"
+                aria-label="Back to Chats"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-7 h-7 -ms-1" strokeWidth={2.2} />
+                <span className="text-[16px] -ms-1">Chats</span>
               </button>
-            )
-          )}
-        </div>
-      </div>
+            )}
 
-      {/* Scrollable Tape Stream */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto space-y-3">
-          {tapePairs.length === 0 ? (
-            <div className="py-6 sm:py-10 space-y-5">
-              <div className="space-y-2 max-w-xl">
-                <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
-                  ZERO-AI · OFFLINE DECIMAL CALCULATOR
-                </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-neutral-950 leading-[1.1]">
-                  Instant math with your live balances.
-                </h1>
-                <p className="text-sm text-neutral-600 leading-relaxed">
-                  Tap keys below or type directly. Insert live balances with <code className="font-departure text-xs px-1 py-0.5 bg-neutral-100">/total</code> or any <code className="font-departure text-xs px-1 py-0.5 bg-neutral-100">@account</code> chip, chain previous results with <code className="font-departure text-xs px-1 py-0.5 bg-neutral-100">ANS</code>, and run percentages like <code className="font-departure text-xs px-1 py-0.5 bg-neutral-100">15% of 4890</code> or <code className="font-departure text-xs px-1 py-0.5 bg-neutral-100">200 + 15%</code>.
-                </p>
-              </div>
+            <ChannelAvatar channelId="calculator" size="sm" />
 
-              {balancesByCurrency.length > 0 && (
-                <div className="border-t-2 border-neutral-950 pt-3 flex flex-wrap items-center gap-4">
-                  {balancesByCurrency.map((b) => (
-                    <div key={b.currency} className="space-y-0.5">
-                      <span className="block font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                        LIVE NET ({b.currency})
-                      </span>
-                      <span className="font-departure text-base font-bold text-neutral-950 tabular-nums">
-                        {b.total.toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        {b.currency}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="min-w-0">
+              <h2 className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.35px] text-[#333034] leading-tight truncate">
+                Calculator
+              </h2>
+              <p className="text-[12px] text-[#838189] leading-tight truncate">
+                local · no AI · works offline
+              </p>
             </div>
-          ) : (
-            tapePairs.map(({ user, result }) => {
-              const formatted = result?.calcMeta?.formattedResult ?? result?.content ?? ""
-              const exact = result?.calcMeta?.exactResult ?? formatted.replace(/,/g, "")
-              const breakdown = result?.calcMeta?.resolvedExpression
+          </div>
 
-              return (
-                <div
-                  key={user.id}
-                  className="border border-neutral-200 bg-neutral-50/40 px-3.5 py-2.5 space-y-1.5"
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setKeypadOpen((v) => !v)}
+              className={`px-2.5 py-1 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                keypadOpen
+                  ? "bg-[#0e7ef8]/12 text-[#0e7ef8]"
+                  : "bg-white border border-[#e7e4e8] text-[#838189] hover:text-[#333034]"
+              }`}
+              title={keypadOpen ? "Hide keypad" : "Show keypad"}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Keypad</span>
+            </button>
+
+            {messages.length > 0 && !readOnlyOffline && (
+              confirmClear ? (
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#f12634]/40 px-2.5 py-1 text-[12px]">
+                  <span className="text-[#f12634] font-medium">Clear?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearChannel()
+                      setConfirmClear(false)
+                    }}
+                    className="font-semibold text-[#f12634] cursor-pointer"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="text-[#838189] cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(true)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-black/[0.05] transition-colors cursor-pointer"
+                  title="Clear calculator history"
+                  aria-label="Clear calculator history"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="font-departure text-xs sm:text-sm text-neutral-700 break-all" dir="ltr">
-                        {user.content}
-                      </p>
+                  <Trash2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                </button>
+              )
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Warm WhatsApp Wallpaper Tape Stream (#EFEAE2) */}
+      <div className="flex-1 overflow-y-auto wa-wallpaper px-3 sm:px-6 py-4">
+        <div className="max-w-3xl mx-auto space-y-2.5">
+          <div className="flex justify-center py-0.5">
+            <div className="max-w-[360px] px-3.5 py-2 rounded-[10px] bg-[#fff7bf] text-[#333034] text-[12px] leading-[1.4] text-center shadow-[0_1px_1px_rgba(0,0,0,0.09)]">
+              <Lock className="w-3 h-3 inline-block -mt-0.5 mr-1 text-[#333034]" />
+              <span>
+                100% local exact calculator with zero AI. Tap any account chip,{" "}
+                <strong>/total</strong>, or <strong>ANS</strong> to calculate with live balances.
+              </span>
+            </div>
+          </div>
+
+          {tapePairs.map(({ user, result }) => {
+            const formatted = result?.calcMeta?.formattedResult ?? result?.content ?? ""
+            const exact = result?.calcMeta?.exactResult ?? formatted.replace(/,/g, "")
+            const breakdown = result?.calcMeta?.resolvedExpression
+
+            return (
+              <div key={user.id} className="space-y-1.5">
+                {/* Outgoing Green Bubble: User Expression */}
+                <div className="flex justify-end">
+                  <div className="max-w-[85%] sm:max-w-[70%] bg-[#e4ffd5] text-[#333034] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                    <p
+                      className="text-[16px] leading-[1.35] font-medium tabular-nums break-all"
+                      dir="ltr"
+                    >
+                      {user.content}
+                    </p>
+                    <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
+                      <span className="text-[11px] text-[#838189] tabular-nums">
+                        {formatTime(user.createdAt)}
+                      </span>
+                      <CheckCheck className="w-[15px] h-[15px] text-[#0e7ef8]" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Incoming White Bubble: Exact Result */}
+                {result && (
+                  <div className="flex justify-start">
+                    <div className="max-w-[88%] sm:max-w-[72%] bg-white text-[#333034] rounded-[12px] rounded-tl-[4px] px-3.5 py-2 wa-bubble-shadow space-y-1.5">
                       {breakdown && (
-                        <p className="font-departure text-[10px] text-neutral-400 break-all" dir="ltr">
+                        <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
                           {breakdown}
                         </p>
                       )}
-                    </div>
-                    <span className="font-departure text-[10px] text-neutral-400 shrink-0">
-                      {formatTime(user.createdAt)}
-                    </span>
-                  </div>
-
-                  {result && (
-                    <div className="pt-1.5 border-t border-neutral-200 flex items-center justify-between gap-3">
-                      <span
-                        className="font-departure text-lg sm:text-xl font-bold text-neutral-950 tabular-nums"
+                      <p
+                        className="text-[22px] font-bold tracking-[-0.4px] text-[#1c1a1d] tabular-nums leading-tight"
                         dir="ltr"
                       >
                         = {formatted}
-                      </span>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => insertToken(exact)}
-                          className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase tracking-wider text-neutral-600 transition-colors cursor-pointer"
-                          title="Insert result into expression"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>USE</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(result.id, exact)}
-                          className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-200 bg-white hover:border-neutral-950 font-departure text-[10px] uppercase tracking-wider text-neutral-600 transition-colors cursor-pointer"
-                          title="Copy exact number"
-                        >
-                          {copiedId === result.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600" />
-                              <span className="text-emerald-700">COPIED</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>COPY</span>
-                            </>
-                          )}
-                        </button>
+                      </p>
+                      <div className="flex items-center justify-between gap-3 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => insertToken(exact)}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8]/12 text-[12px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Use</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(result.id, exact)}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#f4f2fa] hover:bg-[#e7e4e8] text-[12px] font-medium text-[#333034] transition-colors cursor-pointer"
+                          >
+                            {copiedId === result.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-[#1b8f3a]" />
+                                <span className="text-[#1b8f3a]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3 text-[#838189]" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <span className="text-[11px] text-[#838189] tabular-nums">
+                          {formatTime(result.createdAt)}
+                        </span>
                       </div>
                     </div>
-                  )}
-                </div>
-              )
-            })
-          )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
           <div ref={bottomRef} />
         </div>
       </div>
 
-      {/* Bottom Calculator Console & Custom Swiss Keypad */}
-      <div className="border-t border-neutral-200 bg-neutral-50/70 px-3 sm:px-6 pt-2.5 pb-3 safe-pb shrink-0">
-        <div className="max-w-3xl mx-auto space-y-2">
-          {/* Account Balance & Shortcut Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-            {activeAccounts.length > 0 && (
-              <button
-                type="button"
-                onClick={() => insertToken("/total")}
-                className="px-2 py-1 border border-neutral-950 bg-neutral-950 text-white hover:bg-[#0052ff] hover:border-[#0052ff] font-departure text-[10px] uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer shrink-0"
-              >
-                /total
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => insertToken("ANS")}
-              disabled={lastAnswer === null}
-              className="px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase tracking-wider text-neutral-700 whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              ANS{lastAnswer !== null ? ` (${Number(lastAnswer).toLocaleString(undefined, { maximumFractionDigits: 2 })})` : ""}
-            </button>
-            {activeAccounts.map((acc) => {
-              const slug = accountToSlug(acc.name)
-              return (
+      {/* WhatsApp Composer + Account Balance Chips + Native iOS-Style Keypad */}
+      <div className="shrink-0">
+        {/* Top strip: Balance shortcut pills + Rounded Expression Bar (#F4F2FA) */}
+        <div className="bg-[#f4f2fa] border-t-[0.5px] border-[#c6c3c7] px-2.5 sm:px-4 py-2 space-y-2">
+          <div className="max-w-3xl mx-auto space-y-2">
+            {/* Horizontally scrollable rounded balance chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {activeAccounts.length > 0 && (
                 <button
-                  key={acc.id}
                   type="button"
-                  onClick={() => insertToken(`@${slug}`)}
-                  className="px-2 py-1 border border-neutral-200 bg-white hover:border-[#0052ff] hover:text-[#0052ff] text-[11px] text-neutral-700 whitespace-nowrap transition-colors cursor-pointer shrink-0 tabular-nums"
-                  title={`Insert @${slug} (${acc.balance.toFixed(2)} ${acc.currency})`}
+                  onClick={() => insertToken("/total")}
+                  className="px-2.5 py-1 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
                 >
-                  <span className="font-medium">{acc.name}</span>{" "}
-                  <span className="font-departure text-[10px] text-neutral-500" dir="ltr">
-                    {acc.balance.toFixed(2)} {acc.currency}
-                  </span>
+                  /total
                 </button>
-              )
-            })}
-          </div>
-
-          {/* Expression Display + Live Preview */}
-          <div className="border border-neutral-950 bg-white focus-within:border-[#0052ff] transition-colors">
-            <div className="flex items-center gap-2 px-3 py-2">
-              <input
-                ref={inputRef}
-                type="text"
-                dir="ltr"
-                inputMode={keypadOpen && !useNativeKeyboard ? "none" : "text"}
-                value={expression}
-                onChange={(e) => {
-                  setExpression(e.target.value)
-                  setErrorMsg(null)
-                }}
-                onKeyDown={handleKeyDown}
-                placeholder="0  (e.g. @cash + 250 × 2, or 15% of /total)"
-                className="flex-1 min-w-0 bg-transparent font-departure text-base sm:text-lg text-neutral-950 placeholder:text-neutral-400 outline-none tabular-nums"
-              />
-
-              {/* Toggle native keyboard for mobile users who want to type @names manually */}
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  setUseNativeKeyboard((v) => !v)
-                  requestAnimationFrame(() => inputRef.current?.focus())
-                }}
-                className={`p-1.5 border transition-colors cursor-pointer shrink-0 sm:hidden ${
-                  useNativeKeyboard
-                    ? "border-[#0052ff] text-[#0052ff] bg-[#0052ff]/[0.06]"
-                    : "border-neutral-200 text-neutral-500"
-                }`}
-                title="Toggle device keyboard"
-                aria-label="Toggle device keyboard"
+                onClick={() => insertToken("ANS")}
+                disabled={lastAnswer === null}
+                className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12px] font-medium text-[#333034] whitespace-nowrap transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Keyboard className="w-4 h-4" />
+                ANS
+                {lastAnswer !== null
+                  ? ` (${Number(lastAnswer).toLocaleString(undefined, { maximumFractionDigits: 2 })})`
+                  : ""}
               </button>
+              {activeAccounts.map((acc) => {
+                const slug = accountToSlug(acc.name)
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => insertToken(`@${slug}`)}
+                    className="px-2.5 py-1 rounded-full bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[12px] text-[#333034] whitespace-nowrap transition-colors cursor-pointer shrink-0 tabular-nums"
+                    title={`Insert @${slug} (${acc.balance.toFixed(2)} ${acc.currency})`}
+                  >
+                    <span className="font-medium">{acc.name}</span>{" "}
+                    <span className="text-[#838189]" dir="ltr">
+                      {acc.balance.toFixed(2)} {acc.currency}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Rounded White Expression Pill + Live Preview */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 bg-white border border-[#e7e4e8] focus-within:border-[#0e7ef8]/60 rounded-[20px] px-3.5 py-1.5 flex items-center gap-2">
+                <input
+                  ref={inputRef}
+                  type="text"
+                  dir="ltr"
+                  inputMode={keypadOpen && !useNativeKeyboard ? "none" : "text"}
+                  value={expression}
+                  onChange={(e) => {
+                    setExpression(e.target.value)
+                    setErrorMsg(null)
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder="0"
+                  className="flex-1 min-w-0 bg-transparent text-[17px] text-[#333034] placeholder:text-[#838189] outline-none tabular-nums"
+                />
+
+                {errorMsg ? (
+                  <span className="text-[12px] text-[#f12634] truncate max-w-[45%] shrink-0">
+                    {errorMsg}
+                  </span>
+                ) : livePreview ? (
+                  <span
+                    className="text-[15px] font-semibold text-[#0e7ef8] tabular-nums shrink-0"
+                    dir="ltr"
+                  >
+                    = {livePreview.formattedResult}
+                  </span>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseNativeKeyboard((v) => !v)
+                    requestAnimationFrame(() => inputRef.current?.focus())
+                  }}
+                  className={`p-1 rounded-full transition-colors cursor-pointer shrink-0 sm:hidden ${
+                    useNativeKeyboard ? "text-[#0e7ef8] bg-[#0e7ef8]/10" : "text-[#838189]"
+                  }`}
+                  title="Toggle system keyboard"
+                  aria-label="Toggle system keyboard"
+                >
+                  <Keyboard className="w-4 h-4" />
+                </button>
+              </div>
 
               {!keypadOpen && (
                 <button
                   type="button"
                   onClick={handleEvaluate}
                   disabled={!expression.trim()}
-                  className="h-8 px-4 bg-[#0052ff] hover:bg-[#0038b8] text-white font-departure text-xs uppercase tracking-wider cursor-pointer disabled:opacity-40"
+                  className="w-[36px] h-[36px] rounded-full bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[18px] font-semibold flex items-center justify-center cursor-pointer shrink-0"
                 >
                   =
                 </button>
               )}
             </div>
-
-            {/* Live instant preview / error bar */}
-            <div className="px-3 py-1 border-t border-neutral-100 bg-neutral-50/70 flex items-center justify-between min-h-[26px]">
-              {errorMsg ? (
-                <span className="font-departure text-[11px] text-red-600 truncate">{errorMsg}</span>
-              ) : livePreview ? (
-                <>
-                  <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                    PREVIEW
-                  </span>
-                  <span
-                    className="font-departure text-xs sm:text-sm font-bold text-[#0052ff] tabular-nums"
-                    dir="ltr"
-                  >
-                    = {livePreview.formattedResult}
-                  </span>
-                </>
-              ) : (
-                <span className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                  {readOnlyOffline
-                    ? "OFFLINE LOCAL TAPE · READY"
-                    : "EXACT DECIMAL ENGINE · READY"}
-                </span>
-              )}
-            </div>
           </div>
+        </div>
 
-          {/* Custom 5x5 Swiss-Modernist Calculator Keypad */}
-          {keypadOpen && (
-            <div className="grid grid-cols-5 gap-1.5 select-none" dir="ltr">
+        {/* Native iOS Keyboard Tray (#D1D5DB) matching Figma message.1 keyboard */}
+        {keypadOpen && (
+          <div className="bg-[#cfd3dc] px-2 sm:px-4 pt-2 safe-pb">
+            <div className="max-w-3xl mx-auto grid grid-cols-5 gap-1.5 select-none" dir="ltr">
               {/* Row 1 */}
               <button
                 type="button"
                 onClick={handleClearInput}
-                className="h-11 sm:h-12 border border-red-200 bg-red-50/60 hover:bg-red-100 text-red-700 font-departure text-xs sm:text-sm font-bold flex items-center justify-center transition-colors cursor-pointer"
+                className="h-11 sm:h-12 rounded-[7px] bg-[#b4b9c4] hover:bg-[#a6acb8] active:bg-[#949ba8] text-[#d91e2b] text-[15px] font-semibold shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
               >
                 AC
               </button>
@@ -552,77 +529,77 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                 type="button"
                 onClick={handleBackspace}
                 aria-label="Backspace"
-                className={keypadOpBtn}
+                className={iosUtilKey}
               >
-                <Delete className="w-4 h-4" />
+                <Delete className="w-5 h-5" />
               </button>
-              <button type="button" onClick={() => insertToken("(")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken("(")} className={iosUtilKey}>
                 (
               </button>
-              <button type="button" onClick={() => insertToken(")")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(")")} className={iosUtilKey}>
                 )
               </button>
-              <button type="button" onClick={() => insertToken("%")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken("%")} className={iosUtilKey}>
                 %
               </button>
 
               {/* Row 2 */}
-              <button type="button" onClick={() => insertToken("7")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("7")} className={iosDigitKey}>
                 7
               </button>
-              <button type="button" onClick={() => insertToken("8")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("8")} className={iosDigitKey}>
                 8
               </button>
-              <button type="button" onClick={() => insertToken("9")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("9")} className={iosDigitKey}>
                 9
               </button>
-              <button type="button" onClick={() => insertToken(" ÷ ")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(" ÷ ")} className={iosUtilKey}>
                 ÷
               </button>
-              <button type="button" onClick={() => insertToken(" ^ ")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(" ^ ")} className={iosUtilKey}>
                 ^
               </button>
 
               {/* Row 3 */}
-              <button type="button" onClick={() => insertToken("4")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("4")} className={iosDigitKey}>
                 4
               </button>
-              <button type="button" onClick={() => insertToken("5")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("5")} className={iosDigitKey}>
                 5
               </button>
-              <button type="button" onClick={() => insertToken("6")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("6")} className={iosDigitKey}>
                 6
               </button>
-              <button type="button" onClick={() => insertToken(" × ")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(" × ")} className={iosUtilKey}>
                 ×
               </button>
               <button
                 type="button"
                 onClick={() => insertToken(" of ")}
-                className={`${keypadOpBtn} text-xs uppercase`}
-                title="Percentage of value (e.g. 15% of 4890)"
+                className={iosUtilKey}
+                title="Percentage of value"
               >
-                OF
+                of
               </button>
 
               {/* Row 4 */}
-              <button type="button" onClick={() => insertToken("1")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("1")} className={iosDigitKey}>
                 1
               </button>
-              <button type="button" onClick={() => insertToken("2")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("2")} className={iosDigitKey}>
                 2
               </button>
-              <button type="button" onClick={() => insertToken("3")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken("3")} className={iosDigitKey}>
                 3
               </button>
-              <button type="button" onClick={() => insertToken(" − ")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(" − ")} className={iosUtilKey}>
                 −
               </button>
               <button
                 type="button"
                 onClick={() => insertToken("ANS")}
                 disabled={lastAnswer === null}
-                className={`${keypadOpBtn} text-xs uppercase disabled:opacity-40 disabled:cursor-not-allowed`}
+                className={`${iosUtilKey} text-[13px] disabled:opacity-45 disabled:cursor-not-allowed`}
               >
                 ANS
               </button>
@@ -631,26 +608,26 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               <button
                 type="button"
                 onClick={() => insertToken("0")}
-                className={`${keypadBtnBase} col-span-2`}
+                className={`${iosDigitKey} col-span-2`}
               >
                 0
               </button>
-              <button type="button" onClick={() => insertToken(".")} className={keypadBtnBase}>
+              <button type="button" onClick={() => insertToken(".")} className={iosDigitKey}>
                 .
               </button>
-              <button type="button" onClick={() => insertToken(" + ")} className={keypadOpBtn}>
+              <button type="button" onClick={() => insertToken(" + ")} className={iosUtilKey}>
                 +
               </button>
               <button
                 type="button"
                 onClick={handleEvaluate}
-                className="h-11 sm:h-12 border border-[#0038b8] bg-[#0052ff] hover:bg-[#0038b8] active:bg-[#002d94] text-white font-departure text-lg font-bold flex items-center justify-center transition-colors cursor-pointer"
+                className="h-11 sm:h-12 rounded-[7px] bg-[#0e7ef8] hover:bg-[#0067da] active:bg-[#0055b8] text-white text-[22px] font-medium shadow-[0_1px_0_rgba(0,0,0,0.3)] flex items-center justify-center transition-colors cursor-pointer"
               >
                 =
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   )

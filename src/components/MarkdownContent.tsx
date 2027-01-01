@@ -34,14 +34,14 @@ function renderInline(text: string): React.ReactNode[] {
         <code
           key={key++}
           dir="ltr"
-          className="font-departure text-[0.82em] px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-900 [unicode-bidi:isolate]"
+          className="font-mono text-[0.86em] px-1.5 py-0.5 rounded-[5px] bg-black/[0.06] text-[#333034] [unicode-bidi:isolate]"
         >
           {token.slice(1, -1)}
         </code>
       )
     } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
-        <strong key={key++} className="font-semibold text-neutral-950">
+        <strong key={key++} className="font-semibold text-[#1c1a1d]">
           {token.slice(2, -2)}
         </strong>
       )
@@ -215,7 +215,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
     <div
       dir={dir}
       className={cn(
-        "space-y-2 text-sm sm:text-[15px] text-neutral-800 break-words",
+        "space-y-1.5 text-[15.5px] leading-[1.38] text-[#333034] break-words",
         isRtl ? "font-cairo text-right" : "font-sans text-left",
         className
       )}
@@ -227,14 +227,14 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
               <div
                 key={idx}
                 dir="ltr"
-                className="my-2.5 border border-neutral-200 bg-neutral-50 overflow-x-auto text-left"
+                className="my-2 rounded-[8px] border border-[#e7e4e8] bg-[#f4f2fa]/80 overflow-x-auto text-left"
               >
                 {block.lang && (
-                  <div className="px-3 py-1 border-b border-neutral-200 text-[10px] font-departure uppercase tracking-wider text-neutral-500">
+                  <div className="px-2.5 py-1 border-b border-[#e7e4e8] text-[11px] font-medium text-[#838189]">
                     {block.lang}
                   </div>
                 )}
-                <pre className="p-3 text-xs font-departure text-neutral-900 leading-relaxed whitespace-pre">
+                <pre className="p-2.5 text-[12.5px] font-mono text-[#333034] leading-relaxed whitespace-pre">
                   {block.code}
                 </pre>
               </div>
@@ -242,25 +242,25 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
           case "table":
             return (
-              <div key={idx} className="my-3 overflow-x-auto border-t border-b border-neutral-200">
-                <table className="w-full text-xs sm:text-sm border-collapse">
+              <div key={idx} className="my-2 overflow-x-auto rounded-[8px] border border-[#e7e4e8] bg-white/70">
+                <table className="w-full text-[13px] border-collapse">
                   <thead>
-                    <tr className="border-b border-neutral-950 bg-neutral-50">
+                    <tr className="border-b border-[#e7e4e8] bg-[#f4f2fa]">
                       {block.headers.map((h, hIdx) => (
                         <th
                           key={hIdx}
-                          className="py-2 px-2.5 text-start font-departure text-[11px] uppercase tracking-wider text-neutral-700 font-semibold whitespace-nowrap"
+                          className="py-1.5 px-2.5 text-start text-[12px] font-semibold text-[#333034] whitespace-nowrap"
                         >
                           {renderInline(h)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-neutral-200">
+                  <tbody className="divide-y divide-[#e7e4e8]">
                     {block.rows.map((r, rIdx) => (
                       <tr key={rIdx}>
                         {r.map((cell, cIdx) => (
-                          <td key={cIdx} className="py-2 px-2.5 text-neutral-800 align-top tabular-nums">
+                          <td key={cIdx} className="py-1.5 px-2.5 text-[#333034] align-top tabular-nums">
                             {renderInline(cell)}
                           </td>
                         ))}
@@ -276,11 +276,10 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
               <div
                 key={idx}
                 className={cn(
-                  "font-bold text-neutral-950 tracking-tight",
-                  block.level === 1 && "text-base sm:text-lg mt-3 mb-1",
-                  block.level === 2 && "text-sm sm:text-base mt-3 mb-1",
-                  block.level >= 3 &&
-                    "text-xs sm:text-sm uppercase font-departure tracking-wider mt-2.5 mb-1 text-neutral-700"
+                  "font-semibold text-[#1c1a1d] tracking-[-0.01em]",
+                  block.level === 1 && "text-[17px] mt-2 mb-0.5",
+                  block.level === 2 && "text-[16px] mt-2 mb-0.5",
+                  block.level >= 3 && "text-[15px] mt-1.5 mb-0.5"
                 )}
               >
                 {renderInline(block.text)}
@@ -288,13 +287,13 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
             )
 
           case "hr":
-            return <hr key={idx} className="my-3 border-neutral-200" />
+            return <hr key={idx} className="my-2 border-[#e7e4e8]" />
 
           case "blockquote":
             return (
               <blockquote
                 key={idx}
-                className="my-2 ps-3 border-s-2 border-neutral-950 text-neutral-700 space-y-1"
+                className="my-1.5 ps-2.5 py-1 rounded-[6px] bg-black/[0.04] border-s-[3px] border-[#0e7ef8] text-[#333034] space-y-0.5"
               >
                 {block.lines.map((ql, qIdx) => (
                   <p key={qIdx}>{renderInline(ql)}</p>
@@ -304,9 +303,9 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
           case "ul":
             return (
-              <ul key={idx} className="my-2 space-y-1 ps-4 list-disc marker:text-[#0052ff]">
+              <ul key={idx} className="my-1.5 space-y-1 ps-4 list-disc marker:text-[#0e7ef8]">
                 {block.items.map((item, iIdx) => (
-                  <li key={iIdx} className="leading-relaxed">
+                  <li key={iIdx} className="leading-[1.38]">
                     {renderInline(item)}
                   </li>
                 ))}
@@ -317,10 +316,10 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
             return (
               <ol
                 key={idx}
-                className="my-2 space-y-1 ps-5 list-decimal marker:font-departure marker:text-xs marker:text-neutral-500"
+                className="my-1.5 space-y-1 ps-5 list-decimal marker:text-[13px] marker:text-[#838189]"
               >
                 {block.items.map((item, iIdx) => (
-                  <li key={iIdx} className="leading-relaxed">
+                  <li key={iIdx} className="leading-[1.38]">
                     {renderInline(item)}
                   </li>
                 ))}
@@ -329,7 +328,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
           case "paragraph":
             return (
-              <p key={idx} className="leading-relaxed whitespace-pre-wrap">
+              <p key={idx} className="leading-[1.38] whitespace-pre-wrap">
                 {renderInline(block.text)}
               </p>
             )

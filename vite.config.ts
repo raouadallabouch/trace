@@ -32,8 +32,8 @@ export default defineConfig(({ command }) => {
           scope: base,
           display: "standalone",
           orientation: "portrait-primary",
-          background_color: "#ffffff",
-          theme_color: "#ffffff",
+          background_color: "#f4f2fa",
+          theme_color: "#f4f2fa",
           categories: ["finance", "productivity", "utilities"],
           icons: [
             {

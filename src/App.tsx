@@ -1,17 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { motion } from "motion/react"
-import {
-  Cloud,
-  CloudOff,
-  Database,
-  Loader2,
-  Lock,
-  MessageSquare,
-  RefreshCw,
-  Settings,
-  ShieldCheck,
-  WifiOff,
-} from "lucide-react"
+import { Loader2 } from "lucide-react"
 import { dbEngine, type CloudSyncStatusInfo } from "@/db/sqliteEngine"
 import { getMessageChannelId, TRACE_CHANNELS } from "@/ai/channels"
 import { loadSettings, subscribeSettings } from "@/lib/storage"
@@ -25,9 +13,10 @@ import type {
   TableSchemaInfo,
   TransactionRow,
 } from "@/types"
-import TraceLogo from "@/components/TraceLogo"
-import TopoBackground from "@/components/TopoBackground"
-import ChannelSidebar, { type WorkspaceView } from "@/components/ChannelSidebar"
+import ChannelSidebar, {
+  WhatsAppTabBar,
+  type WorkspaceView,
+} from "@/components/ChannelSidebar"
 import ChatView from "@/components/ChatView"
 import CalculatorView from "@/components/CalculatorView"
 import DatabaseView from "@/components/DatabaseView"
@@ -36,7 +25,7 @@ import SettingsView from "@/components/SettingsView"
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>("chat")
   const [activeChannel, setActiveChannel] = useState<ChatChannelId>("accountant")
-  // Mobile Option 2: opens straight into Accountant; tapping `<- CHATS` opens the fixed-order Chats List
+  // Mobile opens straight inside Accountant; tapping `< Chats` opens Chats List + Bottom Tab Bar
   const [mobileShowList, setMobileShowList] = useState(false)
 
   const [ready, setReady] = useState(false)
@@ -223,6 +212,13 @@ export default function App() {
     setMobileShowList(false)
   }, [])
 
+  const handleSelectWorkspaceView = useCallback((view: WorkspaceView) => {
+    setActiveView(view)
+    if (view === "chat") {
+      setMobileShowList(true)
+    }
+  }, [])
+
   const messagesByChannel = useMemo(() => {
     const map: Record<ChatChannelId, ChatMessage[]> = {
       accountant: [],
@@ -242,143 +238,30 @@ export default function App() {
   )
 
   const readOnlyOffline = cloudStatus.readOnlyOffline
+  const missingApiKey = !settings.apiKey.trim()
+  // On mobile, show the WhatsApp bottom tab bar on Chats List, Database, and Settings (hide inside active chat)
+  const showMobileTabBar = activeView !== "chat" || mobileShowList
 
   return (
-    <div className="h-[100dvh] w-full bg-white text-neutral-950 flex flex-col relative overflow-hidden">
-      <TopoBackground />
-
-      {/* Full-Width Sticky Swiss-Architectural Header */}
-      <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-neutral-200 safe-pt shrink-0">
-        <div className="w-full px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => handleSelectChannel("accountant")}
-            className="focus:outline-none cursor-pointer shrink-0"
-            aria-label="Trace Home"
-          >
-            <TraceLogo compact={false} />
-          </button>
-
-          {/* Mobile-only Segmented Navigation Switcher (Desktop uses the Left Sidebar) */}
-          <nav
-            aria-label="Main navigation"
-            className="md:hidden relative inline-flex items-center bg-neutral-100 p-1 border border-neutral-200 select-none"
-          >
-            {(
-              [
-                { id: "chat", label: "CHAT", icon: MessageSquare },
-                { id: "database", label: "DB", icon: Database },
-                { id: "settings", label: "SET", icon: Settings },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon
-              const isSelected = activeView === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveView(item.id)}
-                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 font-departure text-[10px] uppercase tracking-wider z-10 cursor-pointer transition-colors ${
-                    isSelected ? "text-white font-bold" : "text-neutral-600 hover:text-neutral-950"
-                  }`}
-                >
-                  {isSelected && (
-                    <motion.div
-                      layoutId="tracePrimaryNav"
-                      className="absolute inset-0 bg-[#0052ff] z-[-1]"
-                      transition={{ type: "spring", stiffness: 500, damping: 35 }}
-                    />
-                  )}
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              )
-            })}
-          </nav>
-
-          {/* Live Local / Cloud Sync Status Indicator */}
-          <div className="hidden md:flex items-center gap-2 font-departure text-[10px] uppercase tracking-wider">
-            {cloudStatus.enabled ? (
-              cloudStatus.state === "offline_readonly" ? (
-                <span className="inline-flex items-center gap-1.5 px-2 py-1 border border-amber-500/60 bg-amber-50 text-amber-800">
-                  <Lock className="w-3 h-3" />
-                  <span>OFFLINE · READ-ONLY</span>
-                </span>
-              ) : cloudStatus.state === "syncing" ? (
-                <span className="inline-flex items-center gap-1.5 text-[#0052ff]">
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  <span>SYNCING...</span>
-                </span>
-              ) : cloudStatus.state === "error" ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveView("settings")}
-                  title={cloudStatus.error ?? "Cloud sync error — click to inspect Settings"}
-                  className="inline-flex items-center gap-1.5 px-2 py-1 border border-red-400 bg-red-50 text-red-700 cursor-pointer"
-                >
-                  <CloudOff className="w-3 h-3" />
-                  <span>SYNC ERROR</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void runCloudSync("auto")}
-                  title={
-                    cloudStatus.encrypted
-                      ? "End-to-End Encrypted (AES-256-GCM) with Turso — click to sync"
-                      : "Cloud synced with Turso — click to check for updates"
-                  }
-                  className="inline-flex items-center gap-1.5 text-neutral-600 hover:text-[#0052ff] transition-colors cursor-pointer"
-                >
-                  {cloudStatus.encrypted ? (
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#16a34a]" />
-                  ) : (
-                    <Cloud className="w-3.5 h-3.5 text-[#16a34a]" />
-                  )}
-                  <span>{cloudStatus.encrypted ? "E2EE SYNCED" : "TURSO SYNCED"}</span>
-                  <RefreshCw className="w-3 h-3 text-neutral-400" />
-                </button>
-              )
-            ) : !isOnline ? (
-              <span className="inline-flex items-center gap-1.5 text-amber-700">
-                <WifiOff className="w-3.5 h-3.5" />
-                <span>OFFLINE</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 text-neutral-500">
-                <span className="w-2 h-2 bg-[#16a34a] inline-block" aria-hidden="true" />
-                <span>LOCAL DB</span>
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile-visible slim offline read-only banner right under header */}
-        {readOnlyOffline && (
-          <div className="md:hidden border-t border-amber-300 bg-amber-50 px-4 py-1.5 flex items-center justify-center gap-1.5 font-departure text-[10px] uppercase tracking-wider text-amber-800">
-            <Lock className="w-3 h-3 shrink-0" />
-            <span>OFFLINE · READ-ONLY CACHE</span>
-          </div>
-        )}
-      </header>
-
-      {/* Full-Width Split Workspace Body */}
-      <main className="relative z-10 flex-1 flex min-h-0 w-full overflow-hidden">
+    <div className="h-[100dvh] w-full bg-[#f4f2fa] text-[#333034] flex flex-col overflow-hidden">
+      <main className="flex-1 flex min-h-0 w-full overflow-hidden">
         {bootError ? (
-          <div className="max-w-xl mx-auto my-16 px-6 space-y-3 border-s-2 border-red-600">
-            <p className="font-departure text-xs uppercase text-red-600">SQLITE INITIALIZATION ERROR</p>
-            <p className="text-sm text-neutral-700">{bootError}</p>
+          <div className="flex-1 flex items-center justify-center p-6">
+            <div className="max-w-md w-full p-5 rounded-[12px] bg-white border border-[#e7e4e8] space-y-2">
+              <p className="text-[14px] font-semibold text-[#f12634]">
+                Local Database Initialization Error
+              </p>
+              <p className="text-[14px] text-[#333034]">{bootError}</p>
+            </div>
           </div>
         ) : !ready ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 py-20">
-            <Loader2 className="w-5 h-5 text-[#0052ff] animate-spin" />
-            <p className="font-departure text-xs uppercase tracking-widest text-neutral-500">
-              MOUNTING LOCAL SQLITE ENGINE...
-            </p>
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-white">
+            <Loader2 className="w-6 h-6 text-[#0e7ef8] animate-spin" />
+            <p className="text-[14px] text-[#838189]">Opening Trace...</p>
           </div>
         ) : (
           <>
-            {/* Desktop-Only Permanent Left Sidebar (Fixed-Order 4 Chats + Database + Settings) */}
+            {/* Desktop Left Sidebar (WhatsApp Desktop split view with bottom tab bar) */}
             <ChannelSidebar
               mode="desktop-sidebar"
               activeView={activeView}
@@ -386,16 +269,18 @@ export default function App() {
               messages={messages}
               streamingChannels={streamingChannels}
               balancesByCurrency={balancesByCurrency}
-              accountCount={accounts.length}
               openDebtsCount={openDebtsCount}
-              defaultCurrency={settings.defaultCurrency}
+              missingApiKey={missingApiKey}
+              isOnline={isOnline}
+              cloudStatus={cloudStatus}
               onSelectChannel={handleSelectChannel}
-              onSelectWorkspaceView={(view) => setActiveView(view)}
+              onSelectWorkspaceView={handleSelectWorkspaceView}
+              onSyncNow={() => void runCloudSync("auto")}
             />
 
-            {/* Right Main Content Pane */}
+            {/* Main Right Pane (Full-screen on Mobile, Right column on Desktop) */}
             <div className="flex-1 min-w-0 flex flex-col min-h-0 bg-white">
-              {/* Mobile-Only Fixed-Order Chats List (shown when user taps `<- CHATS`) */}
+              {/* Mobile-Only Fixed-Order Chats List (shown when user taps `< Chats` or Chats tab) */}
               {activeView === "chat" && mobileShowList && (
                 <div className="md:hidden flex-1 flex flex-col min-h-0">
                   <ChannelSidebar
@@ -405,25 +290,29 @@ export default function App() {
                     messages={messages}
                     streamingChannels={streamingChannels}
                     balancesByCurrency={balancesByCurrency}
-                    accountCount={accounts.length}
                     openDebtsCount={openDebtsCount}
-                    defaultCurrency={settings.defaultCurrency}
+                    missingApiKey={missingApiKey}
+                    isOnline={isOnline}
+                    cloudStatus={cloudStatus}
                     onSelectChannel={handleSelectChannel}
+                    onSelectWorkspaceView={handleSelectWorkspaceView}
+                    onSyncNow={() => void runCloudSync("auto")}
                   />
                 </div>
               )}
 
-              {/* Persistent Mounted AI & Calculator Channels (switching never aborts an active reply) */}
+              {/* Persistent Mounted Channels so switching never aborts an active AI reply */}
               {TRACE_CHANNELS.map((channel) => {
-                const isChannelVisible =
-                  activeView === "chat" && activeChannel === channel.id && !mobileShowList
+                const isSelectedChannel = activeView === "chat" && activeChannel === channel.id
+                const channelVisibilityClass = !isSelectedChannel
+                  ? "hidden"
+                  : mobileShowList
+                    ? "hidden md:flex md:flex-col flex-1 min-h-0"
+                    : "flex flex-col flex-1 min-h-0"
 
                 if (channel.kind === "calculator") {
                   return (
-                    <div
-                      key={channel.id}
-                      className={isChannelVisible ? "flex flex-col flex-1 min-h-0" : "hidden"}
-                    >
+                    <div key={channel.id} className={channelVisibilityClass}>
                       <CalculatorView
                         settings={settings}
                         accounts={accounts}
@@ -439,17 +328,15 @@ export default function App() {
                 }
 
                 return (
-                  <div
-                    key={channel.id}
-                    className={isChannelVisible ? "flex flex-col flex-1 min-h-0" : "hidden"}
-                  >
+                  <div key={channel.id} className={channelVisibilityClass}>
                     <ChatView
                       channel={channel}
-                      isVisible={isChannelVisible}
+                      isVisible={isSelectedChannel}
                       engine={dbEngine}
                       settings={settings}
                       accounts={accounts}
                       balancesByCurrency={balancesByCurrency}
+                      cloudStatus={cloudStatus}
                       messages={messagesByChannel[channel.id]}
                       readOnlyOffline={readOnlyOffline}
                       onChannelMessagesChange={handleChannelMessagesChange}
@@ -463,9 +350,9 @@ export default function App() {
                 )
               })}
 
-              {/* Database View (full-width scrollable right pane with LEDGER, DEBTS & LOANS, TABLES, AUDIT) */}
+              {/* Database View */}
               {activeView === "database" && (
-                <div className="flex-1 overflow-y-auto min-h-0">
+                <div className="flex-1 overflow-y-auto min-h-0 bg-[#f4f2fa]">
                   <DatabaseView
                     engine={dbEngine}
                     settings={settings}
@@ -482,9 +369,9 @@ export default function App() {
                 </div>
               )}
 
-              {/* Settings View (scrollable right pane) */}
+              {/* Settings View */}
               {activeView === "settings" && (
-                <div className="flex-1 overflow-y-auto min-h-0">
+                <div className="flex-1 overflow-y-auto min-h-0 bg-[#f4f2fa]">
                   <SettingsView
                     engine={dbEngine}
                     settings={settings}
@@ -494,6 +381,17 @@ export default function App() {
                     onDatabaseRestored={handleDatabaseRestored}
                   />
                 </div>
+              )}
+
+              {/* Mobile-Only WhatsApp iOS Bottom Tab Bar (Chats | Database | Settings) */}
+              {showMobileTabBar && (
+                <WhatsAppTabBar
+                  activeView={activeView}
+                  openDebtsCount={openDebtsCount}
+                  missingApiKey={missingApiKey}
+                  onSelectView={handleSelectWorkspaceView}
+                  className="md:hidden"
+                />
               )}
             </div>
           </>

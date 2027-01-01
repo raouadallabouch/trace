@@ -1,19 +1,14 @@
 import React, { useMemo, useState } from "react"
-import { motion } from "motion/react"
 import {
   AlertCircle,
   Check,
-  Database,
   Edit3,
-  HandCoins,
-  History,
   Lock,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  Table2,
   Trash2,
   X,
 } from "lucide-react"
@@ -28,7 +23,6 @@ import type {
   TableSchemaInfo,
   TransactionRow,
 } from "@/types"
-import GlyphButton from "./GlyphButton"
 
 interface DatabaseViewProps {
   engine: TraceSqliteEngine
@@ -91,6 +85,9 @@ function formatCompactCell(
   return { display: full, full, truncated: false }
 }
 
+const iosInputClass =
+  "h-10 px-3 rounded-[9px] bg-[#f0edf1] border border-transparent focus:bg-white focus:border-[#0e7ef8] text-[15px] text-[#333034] placeholder:text-[#838189] outline-none transition-colors"
+
 export const DatabaseView: React.FC<DatabaseViewProps> = ({
   engine,
   settings,
@@ -108,7 +105,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [debtFilter, setDebtFilter] = useState<"open" | "settled" | "all">("open")
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null)
 
-  // Ledger tab states
+  // Ledger states
   const [showAddAccount, setShowAddAccount] = useState(false)
   const [newAccName, setNewAccName] = useState("")
   const [newAccInstitution, setNewAccInstitution] = useState("")
@@ -164,6 +161,28 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       )
     })
   }, [transactions, txSearch, txFilterAccount])
+
+  const openDebtsCount = useMemo(
+    () => debts.filter((d) => d.status === "open").length,
+    [debts]
+  )
+
+  const debtSummariesByCurrency = useMemo(() => {
+    const map = new Map<string, { currency: string; owedToMe: number; iOwe: number }>()
+    for (const d of debts) {
+      if (d.status !== "open") continue
+      const entry = map.get(d.currency) ?? { currency: d.currency, owedToMe: 0, iOwe: 0 }
+      if (d.direction === "owed_to_me") entry.owedToMe += d.remaining_amount
+      else entry.iOwe += d.remaining_amount
+      map.set(d.currency, entry)
+    }
+    return Array.from(map.values())
+  }, [debts])
+
+  const filteredDebts = useMemo(() => {
+    if (debtFilter === "all") return debts
+    return debts.filter((d) => d.status === debtFilter)
+  }, [debts, debtFilter])
 
   const activeTableSchema = useMemo(
     () => schema.find((t) => t.name === selectedTable) ?? schema[0] ?? null,
@@ -222,7 +241,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       setNewAccReason("Manual account creation")
       setShowAddAccount(false)
       onRefresh()
-      flash("ok", "Account created locally.")
+      flash("ok", "Account created.")
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "Failed to create account.")
     }
@@ -290,6 +309,38 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       flash("ok", "Transaction deleted and account balance adjusted.")
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "Failed to delete transaction.")
+    }
+  }
+
+  const handleSettleDebt = async (debt: DebtRow) => {
+    try {
+      await engine.manageDebt({
+        action: "settle",
+        debt_id: debt.id,
+        reason: `Manually marked debt with ${debt.person} as settled from Database view.`,
+        actor: "user",
+        toolName: "manual_debt_settle",
+      })
+      onRefresh()
+      flash("ok", `Marked debt with ${debt.person} as settled.`)
+    } catch (err) {
+      flash("err", err instanceof Error ? err.message : "Failed to settle debt.")
+    }
+  }
+
+  const handleDeleteDebt = async (debt: DebtRow) => {
+    try {
+      await engine.manageDebt({
+        action: "delete",
+        debt_id: debt.id,
+        reason: `Manually deleted debt record for ${debt.person} from Database view.`,
+        actor: "user",
+        toolName: "manual_debt_delete",
+      })
+      onRefresh()
+      flash("ok", `Deleted debt record for ${debt.person}.`)
+    } catch (err) {
+      flash("err", err instanceof Error ? err.message : "Failed to delete debt.")
     }
   }
 
@@ -400,10 +451,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         setSqlResult(res)
       } else {
         if (readOnlyOffline) {
-          flash(
-            "err",
-            "Offline Read-Only Mode: only SELECT / PRAGMA read queries are allowed while offline."
-          )
+          flash("err", "Offline Read-Only Mode: only SELECT / PRAGMA queries are allowed offline.")
           return
         }
         const res = await engine.executeWriteSql({
@@ -415,7 +463,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           allowBalanceUpdate: true,
         })
         setSqlWriteFeedback(
-          `Executed successfully (${res.rowsModified} row(s) modified, tables: ${
+          `Executed (${res.rowsModified} row(s) modified, tables: ${
             res.affectedTables.join(", ") || "none"
           }). Undo snapshot saved.`
         )
@@ -423,60 +471,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       }
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "SQL execution failed.")
-    }
-  }
-
-  const openDebtsCount = useMemo(
-    () => debts.filter((d) => d.status === "open").length,
-    [debts]
-  )
-
-  const debtSummariesByCurrency = useMemo(() => {
-    const map = new Map<string, { currency: string; owedToMe: number; iOwe: number }>()
-    for (const d of debts) {
-      if (d.status !== "open") continue
-      const entry = map.get(d.currency) ?? { currency: d.currency, owedToMe: 0, iOwe: 0 }
-      if (d.direction === "owed_to_me") entry.owedToMe += d.remaining_amount
-      else entry.iOwe += d.remaining_amount
-      map.set(d.currency, entry)
-    }
-    return Array.from(map.values())
-  }, [debts])
-
-  const filteredDebts = useMemo(() => {
-    if (debtFilter === "all") return debts
-    return debts.filter((d) => d.status === debtFilter)
-  }, [debts, debtFilter])
-
-  const handleSettleDebt = async (debt: DebtRow) => {
-    try {
-      await engine.manageDebt({
-        action: "settle",
-        debt_id: debt.id,
-        reason: `Manually marked debt with ${debt.person} as settled from Database view.`,
-        actor: "user",
-        toolName: "manual_debt_settle",
-      })
-      onRefresh()
-      flash("ok", `Marked debt with ${debt.person} as settled.`)
-    } catch (err) {
-      flash("err", err instanceof Error ? err.message : "Failed to settle debt.")
-    }
-  }
-
-  const handleDeleteDebt = async (debt: DebtRow) => {
-    try {
-      await engine.manageDebt({
-        action: "delete",
-        debt_id: debt.id,
-        reason: `Manually deleted debt record for ${debt.person} from Database view.`,
-        actor: "user",
-        toolName: "manual_debt_delete",
-      })
-      onRefresh()
-      flash("ok", `Deleted debt record for ${debt.person}.`)
-    } catch (err) {
-      flash("err", err instanceof Error ? err.message : "Failed to delete debt.")
     }
   }
 
@@ -491,327 +485,336 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }
 
   return (
-    <div className="flex-1 w-full max-w-[100rem] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Header + Offline badge + Sub-tab switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-neutral-200 pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
+    <div className="min-h-full w-full bg-[#f4f2fa] safe-pt pb-12">
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5">
+        {/* WhatsApp iOS Large Header + Segmented Control */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-[#838189]">
               {cloudStatus?.enabled
                 ? readOnlyOffline
-                  ? "OFFLINE MIRROR · READ-ONLY"
+                  ? "Offline Mirror · Read-Only"
                   : cloudStatus.encrypted
-                    ? "E2EE AES-256 CLOUD + LOCAL MIRROR"
-                    : "TURSO CLOUD + LOCAL MIRROR"
-                : "100% OFFLINE · ON-DEVICE SQLITE 3"}
-            </p>
+                    ? "Encrypted Cloud + Local"
+                    : "Cloud + Local Mirror"
+                : "On-Device Storage"}
+            </span>
             {cloudStatus?.enabled && !readOnlyOffline && onSyncNow && (
               <button
                 type="button"
                 onClick={() => void onSyncNow()}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-neutral-200 hover:border-[#0052ff] font-departure text-[9px] uppercase text-neutral-500 hover:text-[#0052ff] cursor-pointer"
-                title="Sync now with Turso"
+                className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
               >
-                <RefreshCw className="w-2.5 h-2.5" />
-                <span>SYNC</span>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sync</span>
               </button>
             )}
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
-            Database &amp; Ledger
-          </h1>
-        </div>
 
-        <div
-          role="tablist"
-          className="relative inline-flex flex-wrap items-center bg-neutral-100 p-1 border border-neutral-200 select-none self-start sm:self-auto"
-        >
-          {(
-            [
-              { id: "ledger", label: "LEDGER", icon: Database },
-              {
-                id: "debts",
-                label: openDebtsCount > 0 ? `DEBTS (${openDebtsCount})` : "DEBTS & LOANS",
-                icon: HandCoins,
-              },
-              { id: "tables", label: `TABLES (${schema.length})`, icon: Table2 },
-              { id: "audit", label: "AUDIT & UNDO", icon: History },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon
-            const active = subTab === t.id
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSubTab(t.id)}
-                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 font-departure text-[11px] uppercase tracking-wider z-10 cursor-pointer transition-colors ${
-                  active ? "text-white font-bold" : "text-neutral-600 hover:text-neutral-950"
-                }`}
-              >
-                {active && (
-                  <motion.div
-                    layoutId="dbSubTab"
-                    className="absolute inset-0 bg-[#0052ff] z-[-1]"
-                    transition={{ type: "spring", stiffness: 500, damping: 35 }}
-                  />
-                )}
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+              Database
+            </h1>
 
-      {/* Strict Offline Read-Only Banner */}
-      {readOnlyOffline && (
-        <div className="px-4 py-3 border-s-2 border-amber-600 border-y border-e border-amber-300 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
-          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <p className="font-departure text-[11px] uppercase tracking-wider font-bold">
-              OFFLINE · READ-ONLY MODE
-            </p>
-            <p className="text-amber-800">
-              You can browse all cached accounts, transactions, tables, and run read-only SELECT queries offline. Editing, deleting, adding records, and Undo are locked until your internet connection returns so your cloud database stays conflict-free.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Status notification */}
-      {statusMsg && (
-        <div
-          className={`px-3.5 py-2.5 border text-xs flex items-center justify-between gap-2 ${
-            statusMsg.type === "err"
-              ? "border-red-500 bg-red-50 text-red-700"
-              : "border-neutral-950 bg-neutral-50 text-neutral-900"
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            {statusMsg.type === "err" ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-            )}
-            <span>{statusMsg.text}</span>
-          </span>
-          <button type="button" onClick={() => setStatusMsg(null)} className="cursor-pointer">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 1: LEDGER (ACCOUNTS + TRANSACTIONS)                           */}
-      {/* ================================================================= */}
-      {subTab === "ledger" && (
-        <div className="space-y-8">
-          {/* Accounts Ledger */}
-          <section className="border-t-2 border-neutral-950 pt-4 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
-                ACCOUNTS ({accounts.length})
-              </h2>
-              {!readOnlyOffline && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewAccCurrency(settings.defaultCurrency ?? "")
-                    setShowAddAccount((v) => !v)
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>NEW ACCOUNT</span>
-                </button>
-              )}
+            {/* iOS Pill Segmented Control */}
+            <div
+              role="tablist"
+              className="grid grid-cols-4 sm:inline-flex bg-[#e7e4e8]/90 p-[3px] rounded-[10px] select-none"
+            >
+              {(
+                [
+                  { id: "ledger", label: "Ledger" },
+                  { id: "debts", label: openDebtsCount > 0 ? `Debts (${openDebtsCount})` : "Debts" },
+                  { id: "tables", label: "Tables" },
+                  { id: "audit", label: "History" },
+                ] as const
+              ).map((t) => {
+                const active = subTab === t.id
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSubTab(t.id)}
+                    className={`px-3 py-1.5 rounded-[8px] text-[13px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? "bg-white text-[#333034] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                        : "text-[#838189] hover:text-[#333034]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                )
+              })}
             </div>
+          </div>
+        </div>
 
-            {showAddAccount && !readOnlyOffline && (
-              <form
-                onSubmit={handleCreateAccount}
-                className="p-4 border border-neutral-950 bg-neutral-50/70 grid grid-cols-1 sm:grid-cols-3 gap-3"
-              >
-                <input
-                  required
-                  value={newAccName}
-                  onChange={(e) => setNewAccName(e.target.value)}
-                  placeholder="Account name (e.g. Main Cash)"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <input
-                  value={newAccInstitution}
-                  onChange={(e) => setNewAccInstitution(e.target.value)}
-                  placeholder="Bank / Institution (optional)"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <select
-                  value={newAccType}
-                  onChange={(e) => setNewAccType(e.target.value)}
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                >
-                  {ACCOUNT_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  required
-                  value={newAccCurrency}
-                  onChange={(e) => setNewAccCurrency(e.target.value.toUpperCase())}
-                  placeholder="Currency (e.g. MAD, USD, EUR)"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm font-departure uppercase outline-none"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={newAccBalance}
-                  onChange={(e) => setNewAccBalance(e.target.value)}
-                  placeholder="Opening balance"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm font-departure outline-none"
-                />
-                <input
-                  required
-                  value={newAccReason}
-                  onChange={(e) => setNewAccReason(e.target.value)}
-                  placeholder="Audit note / reason"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <div className="sm:col-span-3 flex items-center justify-end gap-2">
+        {/* Offline Read-Only Yellow Pill */}
+        {readOnlyOffline && (
+          <div className="px-4 py-3 rounded-[12px] bg-[#fff7bf] text-[#333034] flex items-start gap-2.5 text-[13px] shadow-[0_1px_1px_rgba(0,0,0,0.08)]">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Offline Read-Only Mode:</strong> You can inspect all accounts, transactions,
+              debts, and tables offline. Edits unlock automatically once you reconnect.
+            </span>
+          </div>
+        )}
+
+        {/* Toast feedback */}
+        {statusMsg && (
+          <div
+            className={`px-4 py-2.5 rounded-[12px] text-[13.5px] flex items-center justify-between gap-2 shadow-xs ${
+              statusMsg.type === "err"
+                ? "bg-[#f12634]/10 text-[#c81e2b] border border-[#f12634]/25"
+                : "bg-white text-[#333034] border border-[#e7e4e8]"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              {statusMsg.type === "err" ? (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              ) : (
+                <Check className="w-4 h-4 text-[#1b8f3a] shrink-0" />
+              )}
+              <span>{statusMsg.text}</span>
+            </span>
+            <button type="button" onClick={() => setStatusMsg(null)} className="cursor-pointer">
+              <X className="w-4 h-4 text-[#838189]" />
+            </button>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 1: LEDGER (ACCOUNTS + TRANSACTIONS)                           */}
+        {/* ================================================================= */}
+        {subTab === "ledger" && (
+          <div className="space-y-6">
+            {/* Accounts Grouped Card */}
+            <section className="space-y-2">
+              <div className="px-1 flex items-center justify-between gap-2">
+                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+                  Accounts ({accounts.length})
+                </h2>
+                {!readOnlyOffline && (
                   <button
                     type="button"
-                    onClick={() => setShowAddAccount(false)}
-                    className="h-9 px-3 border border-neutral-300 bg-white font-departure text-[11px] uppercase cursor-pointer"
+                    onClick={() => {
+                      setNewAccCurrency(settings.defaultCurrency ?? "")
+                      setShowAddAccount((v) => !v)
+                    }}
+                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
                   >
-                    CANCEL
+                    <Plus className="w-4 h-4" />
+                    <span>New Account</span>
                   </button>
-                  <GlyphButton type="submit" variant="reversed" className="h-9 px-4 text-[11px]">
-                    CREATE ACCOUNT
-                  </GlyphButton>
-                </div>
-              </form>
-            )}
+                )}
+              </div>
 
-            {accounts.length === 0 ? (
-              <p className="py-6 text-sm text-neutral-500 border-t border-b border-neutral-200">
-                No accounts yet. Tell Trace your balance in Chat or add an account manually above.
-              </p>
-            ) : (
-              <div className="divide-y divide-neutral-200 border-t border-b border-neutral-200">
-                {accounts.map((acc) => {
-                  const isEditing = editingAccId === acc.id
-                  return (
-                    <div key={acc.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      {isEditing ? (
-                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <input
-                            value={editAccName}
-                            onChange={(e) => setEditAccName(e.target.value)}
-                            className="h-9 px-2.5 border border-neutral-300 text-sm outline-none focus:border-[#0052ff]"
-                            placeholder="Name"
-                          />
-                          <input
-                            value={editAccInst}
-                            onChange={(e) => setEditAccInst(e.target.value)}
-                            className="h-9 px-2.5 border border-neutral-300 text-sm outline-none focus:border-[#0052ff]"
-                            placeholder="Institution"
-                          />
-                          <input
-                            value={editAccNotes}
-                            onChange={(e) => setEditAccNotes(e.target.value)}
-                            className="h-9 px-2.5 border border-neutral-300 text-sm outline-none focus:border-[#0052ff]"
-                            placeholder="Notes"
-                          />
-                          <div className="sm:col-span-3 flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleSaveAccountEdit(acc)}
-                              className="px-3 py-1 bg-[#0052ff] text-white font-departure text-[10px] uppercase cursor-pointer"
-                            >
-                              SAVE
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingAccId(null)}
-                              className="px-3 py-1 border border-neutral-300 font-departure text-[10px] uppercase cursor-pointer"
-                            >
-                              CANCEL
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="space-y-0.5 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold text-neutral-950 text-sm sm:text-base">
-                                {acc.name}
-                              </span>
-                              <span className="px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 font-departure text-[10px] uppercase text-neutral-600">
-                                {acc.account_type}
-                              </span>
-                            </div>
-                            <p className="text-xs text-neutral-500">
-                              {[acc.institution, acc.notes].filter(Boolean).join(" · ") || acc.id}
-                            </p>
-                          </div>
+              {showAddAccount && !readOnlyOffline && (
+                <form
+                  onSubmit={handleCreateAccount}
+                  className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                >
+                  <input
+                    required
+                    value={newAccName}
+                    onChange={(e) => setNewAccName(e.target.value)}
+                    placeholder="Account name"
+                    className={iosInputClass}
+                  />
+                  <input
+                    value={newAccInstitution}
+                    onChange={(e) => setNewAccInstitution(e.target.value)}
+                    placeholder="Bank / Institution (optional)"
+                    className={iosInputClass}
+                  />
+                  <select
+                    value={newAccType}
+                    onChange={(e) => setNewAccType(e.target.value)}
+                    className={iosInputClass}
+                  >
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    required
+                    value={newAccCurrency}
+                    onChange={(e) => setNewAccCurrency(e.target.value.toUpperCase())}
+                    placeholder="Currency (MAD, USD, EUR)"
+                    className={`${iosInputClass} uppercase`}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={newAccBalance}
+                    onChange={(e) => setNewAccBalance(e.target.value)}
+                    placeholder="Opening balance"
+                    className={`${iosInputClass} tabular-nums`}
+                  />
+                  <input
+                    required
+                    value={newAccReason}
+                    onChange={(e) => setNewAccReason(e.target.value)}
+                    placeholder="Audit note"
+                    className={iosInputClass}
+                  />
+                  <div className="sm:col-span-3 flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddAccount(false)}
+                      className="px-4 py-1.5 rounded-full text-[14px] text-[#838189] hover:text-[#333034] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                    >
+                      Create Account
+                    </button>
+                  </div>
+                </form>
+              )}
 
-                          <div className="flex items-center justify-between sm:justify-end gap-4">
-                            <span
-                              dir="ltr"
-                              className="font-departure text-base sm:text-lg font-bold text-neutral-950 tabular-nums"
-                            >
-                              {formatMoney(acc.balance, acc.currency)}
-                            </span>
-                            {!readOnlyOffline && (
+              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+                {accounts.length === 0 ? (
+                  <p className="p-5 text-[15px] text-[#838189]">
+                    No accounts yet. Tell Accountant your balances in Chats or tap New Account.
+                  </p>
+                ) : (
+                  accounts.map((acc, idx) => {
+                    const isEditing = editingAccId === acc.id
+                    return (
+                      <div
+                        key={acc.id}
+                        className={`px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                          idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input
+                              value={editAccName}
+                              onChange={(e) => setEditAccName(e.target.value)}
+                              className={iosInputClass}
+                            />
+                            <input
+                              value={editAccInst}
+                              onChange={(e) => setEditAccInst(e.target.value)}
+                              placeholder="Institution"
+                              className={iosInputClass}
+                            />
+                            <input
+                              value={editAccNotes}
+                              onChange={(e) => setEditAccNotes(e.target.value)}
+                              placeholder="Notes"
+                              className={iosInputClass}
+                            />
+                            <div className="sm:col-span-3 flex justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingAccId(acc.id)
-                                  setEditAccName(acc.name)
-                                  setEditAccInst(acc.institution ?? "")
-                                  setEditAccNotes(acc.notes ?? "")
-                                }}
-                                className="p-1.5 border border-neutral-200 hover:border-[#0052ff] text-neutral-500 hover:text-[#0052ff] transition-colors cursor-pointer"
-                                title="Edit account details"
+                                onClick={() => setEditingAccId(null)}
+                                className="px-3.5 py-1 rounded-full text-[13px] text-[#838189] cursor-pointer"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                Cancel
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveAccountEdit(acc)}
+                                className="px-4 py-1 rounded-full bg-[#0e7ef8] text-white text-[13px] font-medium cursor-pointer"
+                              >
+                                Save
+                              </button>
+                            </div>
                           </div>
-                        </>
-                      )}
-                    </div>
-                  )
-                })}
+                        ) : (
+                          <>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[16px] font-semibold text-[#333034]">
+                                  {acc.name}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-[#f0edf1] text-[11px] font-medium text-[#838189] capitalize">
+                                  {acc.account_type}
+                                </span>
+                              </div>
+                              <p className="text-[13px] text-[#838189] truncate">
+                                {[acc.institution, acc.notes].filter(Boolean).join(" · ") || "Active account"}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                              <span
+                                dir="ltr"
+                                className="text-[17px] font-semibold text-[#333034] tabular-nums"
+                              >
+                                {formatMoney(acc.balance, acc.currency)}
+                              </span>
+                              {!readOnlyOffline && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingAccId(acc.id)
+                                    setEditAccName(acc.name)
+                                    setEditAccInst(acc.institution ?? "")
+                                    setEditAccNotes(acc.notes ?? "")
+                                  }}
+                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#0e7ef8] hover:bg-[#f0edf1] cursor-pointer"
+                                  title="Edit account"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
               </div>
-            )}
-          </section>
+            </section>
 
-          {/* Transactions Ledger */}
-          <section className="border-t-2 border-neutral-950 pt-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
-                TRANSACTIONS ({filteredTransactions.length})
-              </h2>
+            {/* Transactions Grouped Card */}
+            <section className="space-y-2.5">
+              <div className="px-1 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+                  Transactions ({filteredTransactions.length})
+                </h2>
+                {accounts.length > 0 && !readOnlyOffline && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxAccountId(accounts[0]?.id ?? "")
+                      setShowAddTx((v) => !v)
+                    }}
+                    className="inline-flex items-center gap-1 text-[14px] font-medium text-[#0e7ef8] hover:opacity-80 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Log Entry</span>
+                  </button>
+                )}
+              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              {/* Search + Account Filter */}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex-1 flex items-center gap-2 bg-[#e7e4e8]/75 rounded-[10px] px-3 py-1.5">
+                  <Search className="w-4 h-4 text-[#838189] shrink-0" />
                   <input
                     value={txSearch}
                     onChange={(e) => setTxSearch(e.target.value)}
-                    placeholder="Search reason, category..."
-                    className="h-9 pl-8 pr-3 border border-neutral-300 focus:border-[#0052ff] text-xs outline-none bg-white w-44 sm:w-56"
+                    placeholder="Search reason, category, merchant..."
+                    className="flex-1 min-w-0 bg-transparent text-[15px] text-[#333034] placeholder:text-[#838189] outline-none"
                   />
                 </div>
                 <select
                   value={txFilterAccount}
                   onChange={(e) => setTxFilterAccount(e.target.value)}
-                  className="h-9 px-2.5 border border-neutral-300 focus:border-[#0052ff] text-xs outline-none bg-white"
+                  className="h-[38px] px-3 rounded-[10px] bg-white border border-[#e7e4e8] text-[14px] text-[#333034] outline-none"
                 >
                   <option value="">All Accounts</option>
                   {accounts.map((a) => (
@@ -820,194 +823,167 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     </option>
                   ))}
                 </select>
-                {accounts.length > 0 && !readOnlyOffline && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTxAccountId(accounts[0]?.id ?? "")
-                      setShowAddTx((v) => !v)
-                    }}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase tracking-wider transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>LOG ENTRY</span>
-                  </button>
-                )}
               </div>
-            </div>
 
-            {showAddTx && accounts.length > 0 && !readOnlyOffline && (
-              <form
-                onSubmit={handleAddTransaction}
-                className="p-4 border border-neutral-950 bg-neutral-50/70 grid grid-cols-1 sm:grid-cols-3 gap-3"
-              >
-                <select
-                  value={txAccountId || accounts[0]?.id}
-                  onChange={(e) => setTxAccountId(e.target.value)}
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
+              {showAddTx && accounts.length > 0 && !readOnlyOffline && (
+                <form
+                  onSubmit={handleAddTransaction}
+                  className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.currency})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={txType}
-                  onChange={(e) =>
-                    setTxType(e.target.value as "expense" | "income" | "reconciliation_adjustment")
-                  }
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                >
-                  <option value="expense">Expense</option>
-                  <option value="income">Income</option>
-                  <option value="reconciliation_adjustment">Reconciliation Adjustment (+/-)</option>
-                </select>
-                <input
-                  required
-                  type="number"
-                  step="0.01"
-                  value={txAmount}
-                  onChange={(e) => setTxAmount(e.target.value)}
-                  placeholder="Amount"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm font-departure outline-none"
-                />
-                <input
-                  value={txCategory}
-                  onChange={(e) => setTxCategory(e.target.value)}
-                  placeholder="Category (e.g. Groceries)"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <input
-                  value={txMerchant}
-                  onChange={(e) => setTxMerchant(e.target.value)}
-                  placeholder="Merchant / Party (optional)"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <input
-                  required
-                  value={txReason}
-                  onChange={(e) => setTxReason(e.target.value)}
-                  placeholder="Required audit reason"
-                  className="h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none"
-                />
-                <div className="sm:col-span-3 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddTx(false)}
-                    className="h-9 px-3 border border-neutral-300 bg-white font-departure text-[11px] uppercase cursor-pointer"
+                  <select
+                    value={txAccountId || accounts[0]?.id}
+                    onChange={(e) => setTxAccountId(e.target.value)}
+                    className={iosInputClass}
                   >
-                    CANCEL
-                  </button>
-                  <GlyphButton type="submit" variant="reversed" className="h-9 px-4 text-[11px]">
-                    RECORD ENTRY
-                  </GlyphButton>
-                </div>
-              </form>
-            )}
-
-            {filteredTransactions.length === 0 ? (
-              <p className="py-6 text-sm text-neutral-500 border-t border-b border-neutral-200">
-                No transactions match this filter yet.
-              </p>
-            ) : (
-              <div className="divide-y divide-neutral-200 border-t border-b border-neutral-200">
-                {filteredTransactions.map((tx) => {
-                  const acc = accountMap.get(tx.account_id)
-                  const isPos = tx.amount > 0
-                  return (
-                    <div
-                      key={tx.id}
-                      className="py-3 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start"
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({a.currency})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={txType}
+                    onChange={(e) =>
+                      setTxType(e.target.value as "expense" | "income" | "reconciliation_adjustment")
+                    }
+                    className={iosInputClass}
+                  >
+                    <option value="expense">Expense</option>
+                    <option value="income">Income</option>
+                    <option value="reconciliation_adjustment">Adjustment (+/-)</option>
+                  </select>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    placeholder="Amount"
+                    className={`${iosInputClass} tabular-nums`}
+                  />
+                  <input
+                    value={txCategory}
+                    onChange={(e) => setTxCategory(e.target.value)}
+                    placeholder="Category"
+                    className={iosInputClass}
+                  />
+                  <input
+                    value={txMerchant}
+                    onChange={(e) => setTxMerchant(e.target.value)}
+                    placeholder="Merchant / Party (optional)"
+                    className={iosInputClass}
+                  />
+                  <input
+                    required
+                    value={txReason}
+                    onChange={(e) => setTxReason(e.target.value)}
+                    placeholder="Reason / Note"
+                    className={iosInputClass}
+                  />
+                  <div className="sm:col-span-3 flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTx(false)}
+                      className="px-4 py-1.5 rounded-full text-[14px] text-[#838189] cursor-pointer"
                     >
-                      <div className="sm:col-span-3 space-y-0.5">
-                        <span className="font-departure text-[11px] text-neutral-500 block">
-                          {formatOccurredPrecision(tx.occurred_at)}
-                        </span>
-                        <span className="text-xs font-medium text-neutral-900 block">
-                          {acc?.name ?? tx.account_id}
-                        </span>
-                        <span className="inline-block px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 font-departure text-[9px] uppercase text-neutral-600">
-                          {tx.type.replace(/_/g, " ")}
-                        </span>
-                      </div>
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                    >
+                      Save Entry
+                    </button>
+                  </div>
+                </form>
+              )}
 
-                      <div className="sm:col-span-6 space-y-0.5">
-                        <p className="text-sm text-neutral-900 leading-snug">{tx.reason}</p>
-                        <p className="text-xs text-neutral-500">
-                          {[tx.category, tx.merchant_or_party].filter(Boolean).join(" · ") || "—"}
-                        </p>
-                      </div>
+              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+                {filteredTransactions.length === 0 ? (
+                  <p className="p-5 text-[15px] text-[#838189]">No transactions recorded yet.</p>
+                ) : (
+                  filteredTransactions.map((tx, idx) => {
+                    const acc = accountMap.get(tx.account_id)
+                    const isPos = tx.amount > 0
+                    return (
+                      <div
+                        key={tx.id}
+                        className={`px-4 py-3 flex items-start justify-between gap-3 ${
+                          idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5 flex-1">
+                          <p className="text-[15px] font-medium text-[#333034] leading-snug">
+                            {tx.reason}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-[#838189]">
+                            <span>{acc?.name ?? "Account"}</span>
+                            <span>·</span>
+                            <span>{formatOccurredPrecision(tx.occurred_at)}</span>
+                            {(tx.category || tx.merchant_or_party) && (
+                              <>
+                                <span>·</span>
+                                <span>
+                                  {[tx.category, tx.merchant_or_party].filter(Boolean).join(" / ")}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
 
-                      <div className="sm:col-span-3 flex sm:flex-col items-center sm:items-end justify-between gap-1">
-                        <span
-                          dir="ltr"
-                          className={`font-departure text-sm font-bold tabular-nums ${
-                            isPos ? "text-emerald-700" : "text-neutral-950"
-                          }`}
-                        >
-                          {formatMoney(tx.amount, tx.currency, true)}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {tx.balance_after !== null && (
-                            <span
-                              dir="ltr"
-                              className="font-departure text-[10px] text-neutral-400 tabular-nums"
-                            >
-                              BAL {tx.balance_after.toFixed(2)}
-                            </span>
-                          )}
-                          {!readOnlyOffline && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteTransaction(tx)}
-                              className="p-1 text-neutral-400 hover:text-red-600 transition-colors cursor-pointer"
-                              title="Delete transaction and adjust balance"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            dir="ltr"
+                            className={`text-[15.5px] font-semibold tabular-nums ${
+                              isPos ? "text-[#1b8f3a]" : "text-[#333034]"
+                            }`}
+                          >
+                            {formatMoney(tx.amount, tx.currency, true)}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {tx.balance_after !== null && (
+                              <span dir="ltr" className="text-[11.5px] text-[#838189] tabular-nums">
+                                Bal {tx.balance_after.toFixed(2)}
+                              </span>
+                            )}
+                            {!readOnlyOffline && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteTransaction(tx)}
+                                className="text-[#838189] hover:text-[#f12634] transition-colors cursor-pointer"
+                                title="Delete transaction"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })
+                )}
               </div>
-            )}
-          </section>
-        </div>
-      )}
+            </section>
+          </div>
+        )}
 
-      {/* ================================================================= */}
-      {/* TAB 2: TABLES & SQL EXPLORER (ALL CORE + CUSTOM AI TABLES)        */}
-      {/* ================================================================= */}
-      {/* ================================================================= */}
-      {/* TAB 2: DEBTS & LOANS                                              */}
-      {/* ================================================================= */}
-      {subTab === "debts" && (
-        <div className="space-y-6">
-          {/* Live Summary Strip */}
-          <div className="border-t-2 border-neutral-950 pt-4 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
-                  DEBTS &amp; LOANS OVERVIEW
-                </h2>
-                <p className="text-xs text-neutral-500 mt-1">
-                  Tell Accountant in Chat to record new loans, log repayments, or ask about balances owed.
-                </p>
-              </div>
-
-              <div className="inline-flex items-center border border-neutral-200 bg-neutral-100 p-0.5 self-start sm:self-auto">
+        {/* ================================================================= */}
+        {/* TAB 2: DEBTS & LOANS                                              */}
+        {/* ================================================================= */}
+        {subTab === "debts" && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+              <p className="text-[13px] text-[#838189]">
+                Tell Accountant in Chats whenever you borrow, lend, or repay money.
+              </p>
+              <div className="inline-flex bg-[#e7e4e8]/90 p-[2px] rounded-[8px] self-start sm:self-auto">
                 {(["open", "settled", "all"] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setDebtFilter(f)}
-                    className={`px-2.5 py-1 font-departure text-[10px] uppercase tracking-wider cursor-pointer transition-colors ${
-                      debtFilter === f
-                        ? "bg-neutral-950 text-white font-bold"
-                        : "text-neutral-600 hover:text-neutral-950"
+                    className={`px-3 py-1 rounded-[6px] text-[12px] font-medium capitalize cursor-pointer transition-colors ${
+                      debtFilter === f ? "bg-white text-[#333034] shadow-xs" : "text-[#838189]"
                     }`}
                   >
                     {f}
@@ -1021,20 +997,20 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 {debtSummariesByCurrency.map((sum) => (
                   <div
                     key={sum.currency}
-                    className="p-3.5 border border-neutral-200 bg-neutral-50/60 space-y-2"
+                    className="p-4 rounded-[12px] bg-white border border-[#e7e4e8] space-y-2"
                   >
-                    <p className="font-departure text-[10px] uppercase tracking-wider text-neutral-400">
-                      OPEN SUMMARY ({sum.currency})
+                    <p className="text-[12px] font-semibold uppercase tracking-wide text-[#838189]">
+                      Open Summary ({sum.currency})
                     </p>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs text-neutral-600">Owed to you</span>
-                      <span className="font-departure text-sm font-bold text-emerald-700 tabular-nums" dir="ltr">
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-[14px] text-[#838189]">Owed to you</span>
+                      <span className="text-[16px] font-semibold text-[#1b8f3a] tabular-nums" dir="ltr">
                         {formatMoney(sum.owedToMe, sum.currency)}
                       </span>
                     </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs text-neutral-600">You owe</span>
-                      <span className="font-departure text-sm font-bold text-neutral-950 tabular-nums" dir="ltr">
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-[14px] text-[#838189]">You owe</span>
+                      <span className="text-[16px] font-semibold text-[#333034] tabular-nums" dir="ltr">
                         {formatMoney(sum.iOwe, sum.currency)}
                       </span>
                     </div>
@@ -1043,63 +1019,61 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
             )}
 
-            {filteredDebts.length === 0 ? (
-              <div className="py-8 text-sm text-neutral-500 border-t border-b border-neutral-200">
-                {debts.length === 0
-                  ? "No debts or loans recorded yet. Tell Accountant in Chat whenever you borrow, lend, or repay money."
-                  : `No ${debtFilter} debts or loans match this filter.`}
-              </div>
-            ) : (
-              <div className="divide-y divide-neutral-200 border-t border-b border-neutral-200">
-                {filteredDebts.map((debt) => {
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              {filteredDebts.length === 0 ? (
+                <p className="p-5 text-[15px] text-[#838189]">
+                  {debts.length === 0
+                    ? "No debts or loans recorded yet."
+                    : `No ${debtFilter} debts match this filter.`}
+                </p>
+              ) : (
+                filteredDebts.map((debt, idx) => {
                   const linkedAcc = debt.account_id ? accountMap.get(debt.account_id) : null
                   const isSettled = debt.status === "settled"
                   return (
                     <div
                       key={debt.id}
-                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                      }`}
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-display text-base font-bold text-neutral-950">
+                          <span className="text-[16px] font-semibold text-[#333034]">
                             {debt.person}
                           </span>
                           <span
-                            className={`font-departure text-[10px] uppercase tracking-wider px-1.5 py-0.5 border ${
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                               isSettled
-                                ? "border-neutral-200 bg-neutral-100 text-neutral-500"
+                                ? "bg-[#f0edf1] text-[#838189]"
                                 : debt.direction === "owed_to_me"
-                                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                                  : "border-neutral-950 bg-neutral-950 text-white"
+                                  ? "bg-[#e4ffd5] text-[#1b8f3a]"
+                                  : "bg-[#f12634]/12 text-[#c81e2b]"
                             }`}
                           >
                             {isSettled
-                              ? "SETTLED"
+                              ? "Settled"
                               : debt.direction === "owed_to_me"
-                                ? "OWED TO YOU"
-                                : "YOU OWE"}
+                                ? "Owed to you"
+                                : "You owe"}
                           </span>
-                          <span className="font-departure text-[10px] text-neutral-400">
+                          <span className="text-[12px] text-[#838189]">
                             {formatOccurredPrecision(debt.occurred_at)}
+                            {linkedAcc ? ` · ${linkedAcc.name}` : ""}
                           </span>
-                          {linkedAcc && (
-                            <span className="font-departure text-[10px] text-neutral-500">
-                              · {linkedAcc.name}
-                            </span>
-                          )}
                         </div>
-                        <p className="text-xs text-neutral-600">{debt.reason}</p>
+                        <p className="text-[13.5px] text-[#838189]">{debt.reason}</p>
                       </div>
 
-                      <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                         <div className="text-right">
                           <p
-                            className={`font-departure text-base font-bold tabular-nums ${
+                            className={`text-[16.5px] font-semibold tabular-nums ${
                               isSettled
-                                ? "text-neutral-400 line-through"
+                                ? "text-[#838189] line-through"
                                 : debt.direction === "owed_to_me"
-                                  ? "text-emerald-700"
-                                  : "text-neutral-950"
+                                  ? "text-[#1b8f3a]"
+                                  : "text-[#333034]"
                             }`}
                             dir="ltr"
                           >
@@ -1109,428 +1083,422 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             )}
                           </p>
                           {!isSettled && debt.remaining_amount < debt.original_amount && (
-                            <p className="font-departure text-[10px] text-neutral-400 tabular-nums" dir="ltr">
+                            <p className="text-[11.5px] text-[#838189] tabular-nums" dir="ltr">
                               of {formatMoney(debt.original_amount, debt.currency)}
                             </p>
                           )}
                         </div>
 
                         {!readOnlyOffline && (
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1.5">
                             {!isSettled && (
                               <button
                                 type="button"
                                 onClick={() => void handleSettleDebt(debt)}
-                                title="Mark as settled (without modifying account balance)"
-                                className="px-2 py-1 border border-neutral-300 hover:border-emerald-600 hover:text-emerald-700 font-departure text-[10px] uppercase cursor-pointer"
+                                className="px-3 py-1 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8] hover:text-white text-[12px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
                               >
-                                SETTLE
+                                Settle
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => void handleDeleteDebt(debt)}
-                              title="Delete debt record"
-                              className="p-1.5 border border-neutral-200 hover:border-red-500 text-neutral-400 hover:text-red-600 cursor-pointer"
+                              className="w-8 h-8 rounded-full flex items-center justify-center text-[#838189] hover:text-[#f12634] hover:bg-[#f0edf1] cursor-pointer"
+                              title="Delete debt"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
                         )}
                       </div>
                     </div>
                   )
-                })}
-              </div>
-            )}
+                })
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {subTab === "tables" && (
-        <div className="space-y-6">
-          {/* Table selector strip */}
-          <div className="flex flex-wrap items-center gap-2">
-            {schema.map((tbl) => {
-              const active = activeTableSchema?.name === tbl.name
-              return (
-                <button
-                  key={tbl.name}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTable(tbl.name)
-                    setEditingRowIdx(null)
-                    setShowInsertRow(false)
-                  }}
-                  className={`px-3 py-1.5 border font-departure text-xs flex items-center gap-2 cursor-pointer transition-colors ${
-                    active
-                      ? "bg-neutral-950 border-neutral-950 text-white"
-                      : "bg-white border-neutral-300 text-neutral-700 hover:border-[#0052ff]"
-                  }`}
-                >
-                  <span>{tbl.name}</span>
-                  <span
-                    className={`text-[10px] px-1 ${
-                      active ? "bg-white/20 text-white" : "bg-neutral-100 text-neutral-500"
+        {/* ================================================================= */}
+        {/* TAB 3: TABLES & SQL EXPLORER                                      */}
+        {/* ================================================================= */}
+        {subTab === "tables" && (
+          <div className="space-y-5">
+            {/* Table selector pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {schema.map((tbl) => {
+                const active = activeTableSchema?.name === tbl.name
+                return (
+                  <button
+                    key={tbl.name}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTable(tbl.name)
+                      setEditingRowIdx(null)
+                      setShowInsertRow(false)
+                    }}
+                    className={`px-3 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      active
+                        ? "bg-[#0e7ef8] text-white"
+                        : "bg-white border border-[#e7e4e8] text-[#333034] hover:border-[#0e7ef8]"
                     }`}
                   >
-                    {tbl.rowCount}
-                  </span>
-                  {!tbl.isCore && (
-                    <span className="text-[9px] uppercase text-[#70aaff] font-bold">AI</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          {activeTableSchema && (
-            <section className="border-t-2 border-neutral-950 pt-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-departure text-sm font-bold text-neutral-950">
-                    {activeTableSchema.name}{" "}
-                    <span className="text-xs font-normal text-neutral-500">
-                      ({activeTableSchema.rowCount} rows · {activeTableSchema.columns.length} cols)
+                    <span>{tbl.name}</span>
+                    <span
+                      className={`text-[11px] px-1.5 py-0.5 rounded-full ${
+                        active ? "bg-white/25 text-white" : "bg-[#f0edf1] text-[#838189]"
+                      }`}
+                    >
+                      {tbl.rowCount}
                     </span>
-                  </h2>
-                  <p className="font-departure text-[10px] text-neutral-500 mt-0.5 break-all">
-                    {activeTableSchema.columns.map((c) => `${c.name}:${c.type || "ANY"}`).join(" · ")}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    value={tableFilter}
-                    onChange={(e) => setTableFilter(e.target.value)}
-                    placeholder="Filter rows..."
-                    className="h-8 px-2.5 border border-neutral-300 focus:border-[#0052ff] text-xs outline-none bg-white w-36 sm:w-48"
-                  />
-                  {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInsertRowDraft({})
-                        setShowInsertRow((v) => !v)
-                      }}
-                      className="inline-flex items-center gap-1 h-8 px-2.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[10px] uppercase cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>ADD ROW</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {showInsertRow && activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
-                <form
-                  onSubmit={handleInsertTableRow}
-                  className="p-3.5 border border-neutral-950 bg-neutral-50 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
-                >
-                  {activeTableData.columns.map((col) => (
-                    <div key={col} className="space-y-1">
-                      <label className="block font-departure text-[10px] uppercase text-neutral-500">
-                        {col}
-                      </label>
-                      <input
-                        value={insertRowDraft[col] ?? ""}
-                        onChange={(e) =>
-                          setInsertRowDraft((prev) => ({ ...prev, [col]: e.target.value }))
-                        }
-                        className="w-full h-9 px-2.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-xs outline-none"
-                      />
-                    </div>
-                  ))}
-                  <div className="sm:col-span-3 flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowInsertRow(false)}
-                      className="h-8 px-3 border border-neutral-300 bg-white font-departure text-[10px] uppercase cursor-pointer"
-                    >
-                      CANCEL
-                    </button>
-                    <button
-                      type="submit"
-                      className="h-8 px-4 bg-[#0052ff] text-white font-departure text-[10px] uppercase cursor-pointer"
-                    >
-                      INSERT ROW
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="overflow-x-auto border border-neutral-200 bg-white">
-                <table className="w-full text-xs border-collapse" dir="ltr">
-                  <thead>
-                    <tr className="border-b border-neutral-950 bg-neutral-50">
-                      {activeTableData.columns.map((col) => (
-                        <th
-                          key={col}
-                          className="py-2 px-2.5 text-left font-departure text-[10px] uppercase tracking-wider text-neutral-600 whitespace-nowrap"
-                        >
-                          {col}
-                        </th>
-                      ))}
-                      {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
-                        <th className="py-2 px-2.5 text-right font-departure text-[10px] uppercase text-neutral-500">
-                          ACTIONS
-                        </th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-200">
-                    {activeTableData.rows.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={activeTableData.columns.length + 1}
-                          className="py-6 text-center text-neutral-500"
-                        >
-                          Empty table.
-                        </td>
-                      </tr>
-                    ) : (
-                      activeTableData.rows.map((row, idx) => {
-                        const isEditing = editingRowIdx === idx
-                        return (
-                          <tr key={String(row.__rowid__ ?? idx)} className="hover:bg-neutral-50/70">
-                            {activeTableData.columns.map((col) => {
-                              const isNull = row[col] === null || row[col] === undefined
-                              const cell = isNull ? null : formatCompactCell(col, row[col])
-                              return (
-                                <td
-                                  key={col}
-                                  title={cell?.full}
-                                  className="py-2 px-2.5 align-middle whitespace-nowrap text-neutral-800"
-                                >
-                                  {isEditing ? (
-                                    <input
-                                      value={editingRowDraft[col] ?? ""}
-                                      onChange={(e) =>
-                                        setEditingRowDraft((p) => ({ ...p, [col]: e.target.value }))
-                                      }
-                                      className="min-w-[140px] w-full px-1.5 py-1 border border-[#0052ff] bg-white text-xs outline-none"
-                                    />
-                                  ) : isNull ? (
-                                    <span className="font-departure text-[10px] text-neutral-300">
-                                      NULL
-                                    </span>
-                                  ) : cell?.truncated ? (
-                                    <span
-                                      title={cell.full}
-                                      className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
-                                    >
-                                      {cell.display}
-                                    </span>
-                                  ) : (
-                                    cell?.display
-                                  )}
-                                </td>
-                              )
-                            })}
-                            {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
-                              <td className="py-2 px-2.5 text-right whitespace-nowrap align-middle">
-                                {isEditing ? (
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleSaveRowEdit(row)}
-                                      className="px-2 py-0.5 bg-[#0052ff] text-white font-departure text-[10px] cursor-pointer"
-                                    >
-                                      SAVE
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingRowIdx(null)}
-                                      className="px-2 py-0.5 border border-neutral-300 font-departure text-[10px] cursor-pointer"
-                                    >
-                                      X
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleStartRowEdit(idx, row)}
-                                      className="text-neutral-400 hover:text-[#0052ff] cursor-pointer"
-                                      title="Edit row"
-                                    >
-                                      <Edit3 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteTableRow(row)}
-                                      className="text-neutral-400 hover:text-red-600 cursor-pointer"
-                                      title="Delete row"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                )}
-                              </td>
-                            )}
-                          </tr>
-                        )
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
-          {/* Offline SQL Console */}
-          <section className="border-t-2 border-neutral-950 pt-4 space-y-3">
-            <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
-              OFFLINE SQL CONSOLE
-            </h2>
-            <textarea
-              dir="ltr"
-              rows={3}
-              value={sqlInput}
-              onChange={(e) => setSqlInput(e.target.value)}
-              placeholder="SELECT * FROM accounts;"
-              className="w-full p-3 border border-neutral-300 focus:border-[#0052ff] font-departure text-xs bg-white outline-none"
-            />
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-              <input
-                value={sqlReason}
-                onChange={(e) => setSqlReason(e.target.value)}
-                placeholder="Audit reason (optional for SELECT, recommended for write SQL)"
-                className="flex-1 h-9 px-3 border border-neutral-300 focus:border-[#0052ff] text-xs outline-none bg-white"
-              />
-              <GlyphButton
-                variant="standard"
-                onClick={() => void handleRunSqlConsole()}
-                className="h-9 px-4 text-[11px]"
-              >
-                <Play className="w-3 h-3" />
-                <span>EXECUTE SQL</span>
-              </GlyphButton>
+                  </button>
+                )
+              })}
             </div>
 
-            {sqlWriteFeedback && (
-              <p className="p-2.5 border border-neutral-950 bg-neutral-50 font-departure text-xs text-neutral-800">
-                {sqlWriteFeedback}
-              </p>
-            )}
+            {activeTableSchema && (
+              <section className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#e7e4e8] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-[#333034]">
+                      {activeTableSchema.name}{" "}
+                      <span className="text-[13px] font-normal text-[#838189]">
+                        ({activeTableSchema.rowCount} rows)
+                      </span>
+                    </h2>
+                  </div>
 
-            {sqlResult && (
-              <div className="overflow-x-auto border border-neutral-200 bg-white">
-                <table className="w-full text-xs border-collapse" dir="ltr">
-                  <thead>
-                    <tr className="border-b border-neutral-950 bg-neutral-50">
-                      {sqlResult.columns.map((c) => (
-                        <th key={c} className="py-1.5 px-2.5 text-left font-departure text-[10px] uppercase text-neutral-600">
-                          {c}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-neutral-200">
-                    {sqlResult.rows.map((r, i) => (
-                      <tr key={i}>
-                        {sqlResult.columns.map((c) => {
-                          const isNull = r[c] === null || r[c] === undefined
-                          const cell = isNull ? null : formatCompactCell(c, r[c])
-                          return (
-                            <td
-                              key={c}
-                              title={cell?.full}
-                              className="py-1.5 px-2.5 whitespace-nowrap font-departure text-[11px] text-neutral-800"
-                            >
-                              {isNull ? (
-                                <span className="text-neutral-300">NULL</span>
-                              ) : cell?.truncated ? (
-                                <span
-                                  title={cell.full}
-                                  className="cursor-help underline decoration-dotted decoration-neutral-400 underline-offset-2"
-                                >
-                                  {cell.display}
-                                </span>
-                              ) : (
-                                cell?.display
-                              )}
-                            </td>
-                          )
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 3: AUDIT LOG & 1-TAP UNDO                                     */}
-      {/* ================================================================= */}
-      {subTab === "audit" && (
-        <section className="border-t-2 border-neutral-950 pt-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-600">
-              CHANGE LEDGER &amp; SNAPSHOT UNDO ({auditLogs.length})
-            </h2>
-          </div>
-
-          {auditLogs.length === 0 ? (
-            <p className="py-6 text-sm text-neutral-500 border-t border-b border-neutral-200">
-              No database mutations recorded yet.
-            </p>
-          ) : (
-            <div className="divide-y divide-neutral-200 border-t border-b border-neutral-200">
-              {auditLogs.map((log) => (
-                <div key={log.id} className="py-3.5 space-y-2">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-1.5 py-0.5 font-departure text-[10px] uppercase ${
-                            log.actor === "ai"
-                              ? "bg-[#0052ff] text-white"
-                              : "bg-neutral-950 text-white"
-                          }`}
-                        >
-                          {log.actor}
-                        </span>
-                        <span className="px-1.5 py-0.5 border border-neutral-200 bg-neutral-50 font-departure text-[10px] uppercase text-neutral-700">
-                          {log.tool_name}
-                        </span>
-                        <span className="font-departure text-[10px] text-neutral-400">
-                          {log.created_at.replace("T", " ").slice(0, 19)}
-                        </span>
-                      </div>
-                      <p className="text-sm font-semibold text-neutral-950">{log.summary}</p>
-                      <p className="text-xs text-neutral-600">{log.reason}</p>
-                    </div>
-
-                    {log.snapshot_id && !readOnlyOffline && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={tableFilter}
+                      onChange={(e) => setTableFilter(e.target.value)}
+                      placeholder="Filter rows..."
+                      className="h-8 px-3 rounded-[8px] bg-[#f0edf1] text-[13px] text-[#333034] placeholder:text-[#838189] outline-none w-36 sm:w-48"
+                    />
+                    {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
                       <button
                         type="button"
-                        onClick={() => void handleUndoAudit(log.snapshot_id!)}
-                        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-neutral-950 bg-white hover:bg-[#0052ff] hover:border-[#0052ff] hover:text-white font-departure text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
+                        onClick={() => {
+                          setInsertRowDraft({})
+                          setShowInsertRow((v) => !v)
+                        }}
+                        className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#0e7ef8] text-white text-[12.5px] font-medium cursor-pointer"
                       >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>RESTORE BEFORE THIS</span>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Row</span>
                       </button>
                     )}
                   </div>
-
-                  {log.sql_executed && (
-                    <pre
-                      dir="ltr"
-                      className="p-2 bg-neutral-50 border border-neutral-200 font-departure text-[10px] text-neutral-600 overflow-x-auto whitespace-pre-wrap"
-                    >
-                      {log.sql_executed}
-                    </pre>
-                  )}
                 </div>
-              ))}
+
+                {showInsertRow && activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
+                  <form
+                    onSubmit={handleInsertTableRow}
+                    className="p-4 border-b border-[#e7e4e8] bg-[#f7f4f8] grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                  >
+                    {activeTableData.columns.map((col) => (
+                      <div key={col} className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[#838189]">{col}</label>
+                        <input
+                          value={insertRowDraft[col] ?? ""}
+                          onChange={(e) =>
+                            setInsertRowDraft((prev) => ({ ...prev, [col]: e.target.value }))
+                          }
+                          className="w-full h-9 px-2.5 rounded-[8px] bg-white border border-[#e7e4e8] focus:border-[#0e7ef8] text-[13px] outline-none"
+                        />
+                      </div>
+                    ))}
+                    <div className="sm:col-span-3 flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowInsertRow(false)}
+                        className="px-3.5 py-1 rounded-full text-[13px] text-[#838189] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1 rounded-full bg-[#0e7ef8] text-white text-[13px] font-medium cursor-pointer"
+                      >
+                        Insert
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[13px] border-collapse" dir="ltr">
+                    <thead>
+                      <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">
+                        {activeTableData.columns.map((col) => (
+                          <th
+                            key={col}
+                            className="py-2 px-3 text-left text-[11.5px] font-semibold uppercase tracking-wide text-[#838189] whitespace-nowrap"
+                          >
+                            {col}
+                          </th>
+                        ))}
+                        {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
+                          <th className="py-2 px-3 text-right text-[11.5px] font-semibold uppercase text-[#838189]">
+                            Actions
+                          </th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e7e4e8]">
+                      {activeTableData.rows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={activeTableData.columns.length + 1}
+                            className="py-6 text-center text-[#838189]"
+                          >
+                            Empty table.
+                          </td>
+                        </tr>
+                      ) : (
+                        activeTableData.rows.map((row, idx) => {
+                          const isEditing = editingRowIdx === idx
+                          return (
+                            <tr key={String(row.__rowid__ ?? idx)} className="hover:bg-[#f7f4f8]/70">
+                              {activeTableData.columns.map((col) => {
+                                const isNull = row[col] === null || row[col] === undefined
+                                const cell = isNull ? null : formatCompactCell(col, row[col])
+                                return (
+                                  <td
+                                    key={col}
+                                    title={cell?.full}
+                                    className="py-2.5 px-3 align-middle whitespace-nowrap text-[#333034]"
+                                  >
+                                    {isEditing ? (
+                                      <input
+                                        value={editingRowDraft[col] ?? ""}
+                                        onChange={(e) =>
+                                          setEditingRowDraft((p) => ({
+                                            ...p,
+                                            [col]: e.target.value,
+                                          }))
+                                        }
+                                        className="min-w-[130px] w-full px-2 py-1 rounded-[6px] border border-[#0e7ef8] bg-white text-[13px] outline-none"
+                                      />
+                                    ) : isNull ? (
+                                      <span className="text-[11px] text-[#c6c3c7]">NULL</span>
+                                    ) : cell?.truncated ? (
+                                      <span
+                                        title={cell.full}
+                                        className="cursor-help underline decoration-dotted decoration-[#838189] underline-offset-2"
+                                      >
+                                        {cell.display}
+                                      </span>
+                                    ) : (
+                                      cell?.display
+                                    )}
+                                  </td>
+                                )
+                              })}
+                              {activeTableSchema.name !== "audit_log" && !readOnlyOffline && (
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap align-middle">
+                                  {isEditing ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleSaveRowEdit(row)}
+                                        className="px-2.5 py-0.5 rounded-full bg-[#0e7ef8] text-white text-[12px] font-medium cursor-pointer"
+                                      >
+                                        Save
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingRowIdx(null)}
+                                        className="px-2 py-0.5 rounded-full text-[12px] text-[#838189] cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStartRowEdit(idx, row)}
+                                        className="text-[#0e7ef8] hover:opacity-75 cursor-pointer"
+                                        title="Edit row"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteTableRow(row)}
+                                        className="text-[#838189] hover:text-[#f12634] cursor-pointer"
+                                        title="Delete row"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          )
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {/* Offline SQL Console Card */}
+            <section className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#838189]">
+                SQL Console
+              </h2>
+              <textarea
+                dir="ltr"
+                rows={3}
+                value={sqlInput}
+                onChange={(e) => setSqlInput(e.target.value)}
+                placeholder="SELECT * FROM accounts;"
+                className="w-full p-3 rounded-[9px] bg-[#f0edf1] focus:bg-white border border-transparent focus:border-[#0e7ef8] font-mono text-[13px] text-[#333034] outline-none"
+              />
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                <input
+                  value={sqlReason}
+                  onChange={(e) => setSqlReason(e.target.value)}
+                  placeholder="Audit note (optional for SELECT)"
+                  className={`${iosInputClass} flex-1`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleRunSqlConsole()}
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-full bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[14px] font-medium cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Run SQL</span>
+                </button>
+              </div>
+
+              {sqlWriteFeedback && (
+                <p className="p-3 rounded-[9px] bg-[#f4f2fa] text-[13px] text-[#333034]">
+                  {sqlWriteFeedback}
+                </p>
+              )}
+
+              {sqlResult && (
+                <div className="overflow-x-auto rounded-[9px] border border-[#e7e4e8]">
+                  <table className="w-full text-[12.5px] border-collapse" dir="ltr">
+                    <thead>
+                      <tr className="border-b border-[#e7e4e8] bg-[#f7f4f8]">
+                        {sqlResult.columns.map((c) => (
+                          <th key={c} className="py-2 px-3 text-left text-[11px] font-semibold uppercase text-[#838189]">
+                            {c}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e7e4e8]">
+                      {sqlResult.rows.map((r, i) => (
+                        <tr key={i}>
+                          {sqlResult.columns.map((c) => {
+                            const isNull = r[c] === null || r[c] === undefined
+                            const cell = isNull ? null : formatCompactCell(c, r[c])
+                            return (
+                              <td
+                                key={c}
+                                title={cell?.full}
+                                className="py-2 px-3 whitespace-nowrap font-mono text-[12px] text-[#333034]"
+                              >
+                                {isNull ? (
+                                  <span className="text-[#c6c3c7]">NULL</span>
+                                ) : cell?.truncated ? (
+                                  <span
+                                    title={cell.full}
+                                    className="cursor-help underline decoration-dotted decoration-[#838189] underline-offset-2"
+                                  >
+                                    {cell.display}
+                                  </span>
+                                ) : (
+                                  cell?.display
+                                )}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 4: CHANGE HISTORY & 1-TAP UNDO                                */}
+        {/* ================================================================= */}
+        {subTab === "audit" && (
+          <section className="space-y-2">
+            <h2 className="px-1 text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+              Change History &amp; Undo ({auditLogs.length})
+            </h2>
+
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              {auditLogs.length === 0 ? (
+                <p className="p-5 text-[15px] text-[#838189]">No database changes recorded yet.</p>
+              ) : (
+                auditLogs.map((log, idx) => (
+                  <div
+                    key={log.id}
+                    className={`px-4 py-3.5 space-y-2 ${idx > 0 ? "border-t border-[#e7e4e8]" : ""}`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-semibold ${
+                              log.actor === "ai"
+                                ? "bg-[#0e7ef8] text-white"
+                                : "bg-[#333034] text-white"
+                            }`}
+                          >
+                            {log.actor === "ai" ? "AI" : "You"}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#f0edf1] text-[#333034]">
+                            {log.tool_name.replace(/_/g, " ")}
+                          </span>
+                          <span className="text-[#838189]">
+                            {log.created_at.replace("T", " ").slice(0, 19)}
+                          </span>
+                        </div>
+                        <p className="text-[15px] font-semibold text-[#333034]">{log.summary}</p>
+                        <p className="text-[13px] text-[#838189]">{log.reason}</p>
+                      </div>
+
+                      {log.snapshot_id && !readOnlyOffline && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoAudit(log.snapshot_id!)}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f4f2fa] hover:bg-[#0e7ef8] hover:text-white text-[12.5px] font-medium text-[#0e7ef8] transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Restore</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {log.sql_executed && (
+                      <pre
+                        dir="ltr"
+                        className="p-2.5 rounded-[8px] bg-[#f7f4f8] font-mono text-[11px] text-[#838189] overflow-x-auto whitespace-pre-wrap"
+                      >
+                        {log.sql_executed}
+                      </pre>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
-          )}
-        </section>
-      )}
+          </section>
+        )}
+      </div>
     </div>
   )
 }

@@ -3,18 +3,18 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   CloudDownload,
-  CloudOff,
   CloudUpload,
+  Coins,
   Copy,
   Download,
   Eye,
   EyeOff,
   HardDrive,
   KeyRound,
-  Loader2,
   Lock,
   RefreshCw,
   ShieldCheck,
@@ -34,7 +34,6 @@ import {
 } from "@/lib/storage"
 import { normalizeCurrencyCode } from "@/lib/rtl"
 import type { AppSettings, GenderOption } from "@/types"
-import GlyphButton from "./GlyphButton"
 
 interface SettingsViewProps {
   engine: TraceSqliteEngine
@@ -44,6 +43,8 @@ interface SettingsViewProps {
   onClearChat: () => Promise<void>
   onDatabaseRestored: () => Promise<void>
 }
+
+type SettingsSubPage = "root" | "profile" | "ai" | "cloud" | "currency" | "storage" | "reset"
 
 const CURRENCY_PRESETS = ["MAD", "USD", "EUR", "GBP", "SAR", "AED"]
 
@@ -65,6 +66,56 @@ function formatBytes(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+function getInitials(name: string | null): string {
+  if (!name || !name.trim()) return ""
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("")
+}
+
+const iosInputClass =
+  "w-full h-11 px-3.5 rounded-[10px] bg-[#f0edf1] border border-transparent focus:bg-white focus:border-[#0e7ef8] text-[15px] text-[#333034] placeholder:text-[#838189] outline-none transition-colors disabled:opacity-50"
+
+const SettingsRow: React.FC<{
+  icon: React.ReactNode
+  tileBg: string
+  title: string
+  value?: React.ReactNode
+  badge?: number | null
+  hasTopDivider?: boolean
+  onClick: () => void
+}> = ({ icon, tileBg, title, value, badge, hasTopDivider = false, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="w-full flex items-center ps-4 bg-white hover:bg-[#f7f4f8] active:bg-[#f0edf1] transition-colors cursor-pointer text-left"
+  >
+    <div
+      className={`w-[29px] h-[29px] rounded-[7px] flex items-center justify-center text-white shrink-0 ${tileBg}`}
+    >
+      {icon}
+    </div>
+    <div
+      className={`flex-1 min-w-0 ms-3.5 pe-4 py-3 flex items-center justify-between gap-2 ${
+        hasTopDivider ? "border-t border-[#e7e4e8]" : ""
+      }`}
+    >
+      <span className="text-[17px] tracking-[-0.3px] text-[#333034] truncate">{title}</span>
+      <div className="flex items-center gap-2 shrink-0">
+        {badge ? (
+          <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#f12634] text-white text-[12px] font-semibold flex items-center justify-center">
+            {badge}
+          </span>
+        ) : null}
+        {value && <span className="text-[15px] text-[#838189]">{value}</span>}
+        <ChevronRight className="w-[18px] h-[18px] text-[#c6c3c7]" />
+      </div>
+    </div>
+  </button>
+)
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   engine,
   settings,
@@ -73,6 +124,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearChat,
   onDatabaseRestored,
 }) => {
+  const [subPage, setSubPage] = useState<SettingsSubPage>("root")
+
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.apiKey)
   const [showKey, setShowKey] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -148,24 +201,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSaveApiSettings = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const normalizedCur = currencyDraft.trim() ? normalizeCurrencyCode(currencyDraft) : null
-      const currencyChanged = normalizedCur !== settings.defaultCurrency
-      if (currencyChanged && readOnlyOffline) {
-        notify(false, "Offline Read-Only: reconnect before changing synced Default Currency.")
-        return
-      }
       updateSettings({
         apiKey: apiKeyDraft.trim(),
         model: modelDraft.trim() || DEFAULT_MODEL_ID,
         apiBaseUrl: baseUrlDraft.trim() || DEFAULT_API_BASE_URL,
-        defaultCurrency: normalizedCur,
       })
-      if (currencyChanged && engine.isCloudEnabled() && engine.isOnline()) {
-        await engine.syncMetaToCloud()
-      }
-      notify(true, "API & currency settings saved on this device.")
+      notify(true, "AI settings saved on this device.")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Invalid settings value.")
+    }
+  }
+
+  const handleSaveCurrency = async (nextCurrency: string | null) => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect before changing Default Currency.")
+      return
+    }
+    try {
+      const normalizedCur = nextCurrency && nextCurrency.trim()
+        ? normalizeCurrencyCode(nextCurrency)
+        : null
+      updateSettings({ defaultCurrency: normalizedCur })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      notify(
+        true,
+        normalizedCur
+          ? `Default currency set to ${normalizedCur}.`
+          : "Default currency cleared. Accountant will ask before recording."
+      )
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Invalid currency code.")
     }
   }
 
@@ -187,8 +254,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setConnResult({
         ok: true,
         text: res.hasFlashModel
-          ? `Connected — deepseek-flash verified (${res.models.length} models available).`
-          : `Connected (${res.models.length} models returned: ${res.models.slice(0, 5).join(", ")}).`,
+          ? `Connected! deepseek-flash verified (${res.models.length} models).`
+          : `Connected (${res.models.length} models available).`,
       })
     } else {
       setConnResult({ ok: false, text: res.error || "Connection failed." })
@@ -207,7 +274,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (encKey && encKey.length < 6) {
       setTursoResult({
         ok: false,
-        text: "Secret Encryption Key must be at least 6 characters (or leave empty for non-E2EE mode).",
+        text: "Encryption Key must be at least 6 characters (or leave empty).",
       })
       return
     }
@@ -232,15 +299,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await onDatabaseRestored()
       const scrubbedNote =
         syncRes.scrubbedTables && syncRes.scrubbedTables.length > 0
-          ? ` Scrubbed ${syncRes.scrubbedTables.length} plaintext table(s) from Turso.`
+          ? ` Cleaned ${syncRes.scrubbedTables.length} legacy table(s).`
           : ""
-      const encPrefix = syncRes.encrypted ? "[E2EE AES-256-GCM] " : ""
+      const encPrefix = syncRes.encrypted ? "[Encrypted] " : ""
       const actionMsg =
         syncRes.action === "pushed"
-          ? `${encPrefix}Connected & uploaded your data to Turso!${scrubbedNote}`
+          ? `${encPrefix}Connected & uploaded your ledger!${scrubbedNote}`
           : syncRes.action === "pulled"
-            ? `${encPrefix}Connected & decrypted/restored your cloud ledger from Turso!`
-            : `${encPrefix}Connected & already up to date with Turso.`
+            ? `${encPrefix}Connected & restored your cloud ledger!`
+            : `${encPrefix}Connected & up to date.`
       setTursoResult({
         ok: true,
         text: `${actionMsg} (rev #${syncRes.revision ?? 0})`,
@@ -283,10 +350,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ok: true,
         text:
           res.action === "pushed"
-            ? `Pushed local database to Turso (rev #${res.revision ?? 0}).`
+            ? `Pushed local ledger to cloud (rev #${res.revision ?? 0}).`
             : res.action === "pulled"
-              ? `Pulled latest database from Turso (rev #${res.revision ?? 0}).`
-              : `Already in sync with Turso (rev #${res.revision ?? 0}).`,
+              ? `Pulled latest ledger from cloud (rev #${res.revision ?? 0}).`
+              : `Already up to date (rev #${res.revision ?? 0}).`,
       })
     } catch (err) {
       setTursoResult({
@@ -306,13 +373,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       tursoLastSyncedAt: null,
     })
     setTursoResult(null)
-    notify(true, "Disconnected Turso Cloud Sync. Trace is now in local-only mode (cached data kept).")
+    notify(true, "Disconnected Cloud Sync. Local cached data kept.")
   }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
     if (readOnlyOffline) {
-      notify(false, "Offline Read-Only: reconnect to update your cloud-synced profile.")
+      notify(false, "Offline Read-Only: reconnect to update your profile.")
       return
     }
     try {
@@ -332,12 +399,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (engine.isCloudEnabled() && engine.isOnline()) {
         await engine.syncMetaToCloud()
       }
-      notify(
-        true,
-        engine.isCloudEnabled()
-          ? "Profile saved & synced to Turso."
-          : "Local profile saved. Trace will use it dynamically in chat."
-      )
+      notify(true, "Profile saved.")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Failed to save profile.")
     }
@@ -351,7 +413,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         new Blob([new Uint8Array(bytes)], { type: "application/x-sqlite3" }),
         `trace-ledger-${dateStr}.sqlite`
       )
-      notify(true, "Exported .sqlite database file.")
+      notify(true, "Exported .sqlite backup.")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Export failed.")
     }
@@ -365,7 +427,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
         `trace-backup-${dateStr}.json`
       )
-      notify(true, "Exported full JSON backup (API keys & cloud tokens excluded).")
+      notify(true, "Exported JSON backup (secrets excluded).")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "JSON export failed.")
     }
@@ -376,852 +438,805 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.target.value = ""
     if (!file) return
     if (readOnlyOffline) {
-      notify(false, "Offline Read-Only: reconnect to import and sync a backup.")
+      notify(false, "Offline Read-Only: reconnect to import a backup.")
       return
     }
-
     try {
       if (file.name.toLowerCase().endsWith(".json")) {
         const text = await file.text()
         const res = await engine.importFullJsonBackup(text)
         await onDatabaseRestored()
-        notify(
-          true,
-          `Imported Trace JSON backup cleanly (${res.restoredMessages} chat messages restored).`
-        )
+        notify(true, `Imported backup (${res.restoredMessages} chat messages restored).`)
       } else {
         const buf = await file.arrayBuffer()
         await engine.importSqliteBytes(new Uint8Array(buf), file.name)
         await onDatabaseRestored()
-        notify(true, `Imported SQLite database "${file.name}" cleanly.`)
+        notify(true, `Imported "${file.name}".`)
       }
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Import failed.")
     }
   }
 
+  const handleResetDatabase = async () => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect before resetting.")
+      return
+    }
+    try {
+      await engine.factoryResetDatabase()
+      await onDatabaseRestored()
+      setConfirmResetDb(false)
+      notify(true, "Database reset to a clean empty ledger.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to reset database.")
+    }
+  }
+
+  const handleClearAllChats = async () => {
+    try {
+      await onClearChat()
+      setConfirmClearChat(false)
+      notify(true, "All chat messages cleared.")
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to clear chats.")
+    }
+  }
+
+  const initials = getInitials(settings.profile.fullName)
+
+  const subPageTitles: Record<Exclude<SettingsSubPage, "root">, string> = {
+    profile: "Edit Profile",
+    ai: "AI Engine",
+    cloud: "Cloud Sync",
+    currency: "Default Currency",
+    storage: "Storage & Backups",
+    reset: "Clear & Reset",
+  }
+
   return (
-    <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 pb-16">
-      <div className="space-y-1 border-b border-neutral-200 pb-4">
-        <p className="font-departure text-[11px] uppercase tracking-[0.14em] text-[#0052ff]">
-          KEYS STRICTLY ON-DEVICE · ZERO BACKEND SERVER
-        </p>
-        <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
-          Settings &amp; Cloud Sync
-        </h1>
-      </div>
-
-      {readOnlyOffline && (
-        <div className="px-4 py-3 border-s-2 border-amber-600 border-y border-e border-amber-300 bg-amber-50/70 flex items-start gap-2.5 text-xs text-amber-900">
-          <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <span>
-            <strong>Offline Read-Only Mode:</strong> You can still export local backups offline. Cloud-synced edits (profile, currency, imports, resets) unlock automatically once you are back online.
-          </span>
-        </div>
-      )}
-
-      {feedback && (
-        <div
-          className={`px-3.5 py-2.5 border text-xs flex items-center gap-2 ${
-            feedback.ok
-              ? "border-neutral-950 bg-neutral-50 text-neutral-900"
-              : "border-red-500 bg-red-50 text-red-700"
-          }`}
-        >
-          {feedback.ok ? (
-            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* 1. TURSO CLOUD SQLITE SYNC (MULTI-DEVICE + STOLEN PHONE SAFETY)   */}
-      {/* ================================================================= */}
-      <form
-        onSubmit={handleConnectAndSyncTurso}
-        className="border-t-2 border-neutral-950 pt-5 space-y-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Cloud className="w-4 h-4 text-[#0052ff]" />
-            <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
-              TURSO CLOUD SQLITE SYNC
+    <div className="min-h-full w-full bg-[#f4f2fa] safe-pt pb-12">
+      {/* Sub-page iOS Drill-Down Header (matching Figma settings.3) */}
+      {subPage !== "root" && (
+        <header className="sticky top-0 z-20 bg-[#f4f2fa]/95 backdrop-blur-md border-b border-[#e7e4e8]">
+          <div className="max-w-3xl mx-auto px-2 sm:px-6 h-[50px] grid grid-cols-3 items-center">
+            <button
+              type="button"
+              onClick={() => setSubPage("root")}
+              className="inline-flex items-center text-[#0e7ef8] hover:opacity-75 cursor-pointer justify-self-start"
+            >
+              <ChevronLeft className="w-6 h-6 -ms-1" strokeWidth={2.2} />
+              <span className="text-[17px] -ms-0.5">Settings</span>
+            </button>
+            <h2 className="text-[17px] font-semibold tracking-[-0.35px] text-[#333034] text-center truncate">
+              {subPageTitles[subPage]}
             </h2>
+            <div />
           </div>
+        </header>
+      )}
 
-          <span
-            className={`px-2 py-0.5 font-departure text-[10px] uppercase tracking-wider border ${
-              cloudStatus.enabled
-                ? cloudStatus.state === "offline_readonly"
-                  ? "border-amber-500 bg-amber-50 text-amber-800"
-                  : cloudStatus.state === "error"
-                    ? "border-red-400 bg-red-50 text-red-700"
-                    : "border-emerald-600/40 bg-emerald-50 text-emerald-800"
-                : "border-neutral-200 bg-neutral-50 text-neutral-500"
-            }`}
-          >
-            {cloudStatus.enabled
-              ? cloudStatus.state === "offline_readonly"
-                ? "OFFLINE · READ-ONLY"
-                : cloudStatus.state === "syncing"
-                  ? "SYNCING..."
-                  : cloudStatus.state === "error"
-                    ? "SYNC ERROR"
-                    : `${cloudStatus.encrypted ? "E2EE AES-256 · " : ""}SYNCED${
-                        cloudStatus.revision !== null ? ` · REV #${cloudStatus.revision}` : ""
-                      }`
-              : "NOT CONFIGURED (LOCAL ONLY)"}
-          </span>
-        </div>
-
-        <p className="text-xs text-neutral-600 leading-relaxed">
-          Connect a free personal <strong>Turso</strong> cloud SQLite database so your accounts, transactions, AI-created tables, profile, and chat history stay safe even if your phone is lost or broken. While offline, your phone keeps a local <strong>read-only</strong> mirror; all writes sync to Turso once online.
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="turso-url"
-              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-            >
-              Turso Database URL
-            </label>
-            <input
-              id="turso-url"
-              type="text"
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={tursoUrlDraft}
-              onChange={(e) => setTursoUrlDraft(e.target.value)}
-              placeholder="libsql://trace-yourname.turso.io"
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="turso-token"
-              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-            >
-              Turso Auth Token
-            </label>
-            <div className="relative">
-              <input
-                id="turso-token"
-                type={showTursoToken ? "text" : "password"}
-                dir="ltr"
-                autoComplete="off"
-                spellCheck={false}
-                value={tursoTokenDraft}
-                onChange={(e) => setTursoTokenDraft(e.target.value)}
-                placeholder="eyJhbGciOi..."
-                className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowTursoToken((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
-                aria-label={showTursoToken ? "Hide Turso token" : "Show Turso token"}
-              >
-                {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Client-Side Zero-Knowledge E2EE Key */}
-        <div className="p-3.5 border border-neutral-950 bg-neutral-50/70 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="turso-e2ee-key"
-              className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-900 font-bold"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#0052ff]" />
-              <span>Secret Encryption Key (Zero-Knowledge E2EE)</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleGenerateKey}
-                className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
-                title="Generate a strong random vault key"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>GENERATE</span>
-              </button>
-              {tursoKeyDraft.trim() && (
-                <button
-                  type="button"
-                  onClick={handleCopyKey}
-                  className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
-                >
-                  {copiedKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey ? "COPIED" : "COPY"}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="relative">
-            <input
-              id="turso-e2ee-key"
-              type={showTursoKey ? "text" : "password"}
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={tursoKeyDraft}
-              onChange={(e) => setTursoKeyDraft(e.target.value)}
-              placeholder="Enter or generate your secret passphrase (put the exact same key on iPhone & Mac)"
-              className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => setShowTursoKey((v) => !v)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
-              aria-label={showTursoKey ? "Hide encryption key" : "Show encryption key"}
-            >
-              {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-
-          <p className="text-[11px] text-neutral-600 leading-relaxed">
-            When set, Trace uses an append-only <strong>AES-256-GCM encrypted WAL</strong> (<code className="font-departure">_trace_vault_ops</code> + rolling checkpoints in <code className="font-departure">_trace_vault_checkpoints</code>). Each change uploads only a tiny encrypted delta, keeps the last 5 encrypted checkpoints as cloud backups, and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
-            <strong className="text-neutral-900">
-              Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
-            </strong>
-          </p>
-        </div>
-
-        <p className="text-xs text-neutral-500 flex items-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          <span>
-            Token stays exclusively in localStorage on this device and is never included in backups or Git. If your phone is stolen, revoke the token in Turso immediately.
-          </span>
-        </p>
-
-        {tursoResult && (
-          <p
-            className={`text-xs font-departure p-2.5 border ${
-              tursoResult.ok
-                ? "border-emerald-600/40 bg-emerald-50/50 text-emerald-800"
-                : "border-red-400 bg-red-50 text-red-700"
-            }`}
-          >
-            {tursoResult.text}
-          </p>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <GlyphButton
-            type="submit"
-            variant="reversed"
-            disabled={testingTurso || !tursoUrlDraft.trim() || !tursoTokenDraft.trim()}
-            className="h-10 px-5 text-xs"
-          >
-            {testingTurso ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Cloud className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {tursoKeyDraft.trim()
-                ? cloudStatus.encrypted
-                  ? "SAVE & E2EE SYNC"
-                  : "ENABLE E2EE & SCRUB CLOUD"
-                : cloudStatus.enabled
-                  ? "SAVE & SYNC"
-                  : "CONNECT & SYNC"}
-            </span>
-          </GlyphButton>
-
-          {cloudStatus.enabled && (
-            <>
-              <button
-                type="button"
-                disabled={readOnlyOffline || syncingAction !== null}
-                onClick={() => void handleManualCloudAction("auto")}
-                className="inline-flex items-center gap-1.5 h-10 px-3.5 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-[11px] uppercase cursor-pointer disabled:opacity-45"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingAction === "auto" ? "animate-spin" : ""}`} />
-                <span>SYNC NOW</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={readOnlyOffline || syncingAction !== null}
-                onClick={() => void handleManualCloudAction("pull")}
-                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer disabled:opacity-45"
-                title="Replace local cache with Turso cloud state"
-              >
-                <CloudDownload className="w-3.5 h-3.5" />
-                <span>PULL CLOUD</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={readOnlyOffline || syncingAction !== null}
-                onClick={() => void handleManualCloudAction("push")}
-                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer disabled:opacity-45"
-                title="Overwrite Turso cloud with current local database"
-              >
-                <CloudUpload className="w-3.5 h-3.5" />
-                <span>PUSH LOCAL</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDisconnectTurso}
-                className="inline-flex items-center gap-1.5 h-10 px-3 border border-neutral-200 hover:border-red-500 text-neutral-500 hover:text-red-600 font-departure text-[10px] uppercase cursor-pointer"
-              >
-                <CloudOff className="w-3.5 h-3.5" />
-                <span>DISCONNECT</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        {/* Collapsible 1-minute setup guide */}
-        <div className="border-t border-neutral-200 pt-3">
-          <button
-            type="button"
-            onClick={() => setShowTursoGuide((v) => !v)}
-            className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-500 hover:text-neutral-950 cursor-pointer"
-          >
-            {showTursoGuide ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            <span>HOW TO GET YOUR FREE TURSO URL &amp; TOKEN (1 MIN)</span>
-          </button>
-
-          {showTursoGuide && (
-            <ol className="mt-3 p-3.5 border border-neutral-200 bg-neutral-50/70 space-y-2 text-xs text-neutral-700 list-decimal ps-6 leading-relaxed">
-              <li>
-                Create a free account at{" "}
-                <a
-                  href="https://app.turso.tech"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#0052ff] underline font-medium"
-                >
-                  app.turso.tech
-                </a>{" "}
-                (Sign in with GitHub takes 10 seconds).
-              </li>
-              <li>
-                Click <strong>Create Database</strong>, name it <code className="font-departure bg-white px-1 border border-neutral-200">trace</code>, and pick the closest region (e.g. Frankfurt or Madrid).
-              </li>
-              <li>
-                Open your database, click <strong>Create Token</strong> (Read &amp; Write, Never Expires or 1 year), and copy both the <strong>Database URL</strong> (<code className="font-departure bg-white px-1 border border-neutral-200">libsql://...</code>) and the <strong>Auth Token</strong>.
-              </li>
-              <li>
-                Paste both above and tap <strong>CONNECT &amp; SYNC</strong>. Your existing local accounts will upload automatically if the cloud DB is empty!
-              </li>
-            </ol>
-          )}
-        </div>
-      </form>
-
-      {/* ================================================================= */}
-      {/* 2. DEEPSEEK API & DEFAULT CURRENCY                                */}
-      {/* ================================================================= */}
-      <form onSubmit={handleSaveApiSettings} className="border-t-2 border-neutral-950 pt-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-[#0052ff]" />
-          <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
-            DEEPSEEK API &amp; CURRENCY
-          </h2>
-        </div>
-
-        <div className="space-y-2">
-          <label
-            htmlFor="deepseek-api-key"
-            className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-          >
-            DeepSeek API Key
-          </label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <input
-                id="deepseek-api-key"
-                type={showKey ? "text" : "password"}
-                autoComplete="off"
-                spellCheck={false}
-                dir="ltr"
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                placeholder="sk-..."
-                className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm text-neutral-950 outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
-                aria-label={showKey ? "Hide API key" : "Show API key"}
-              >
-                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <GlyphButton
-              variant="standard"
-              onClick={() => void handleTestConnection()}
-              disabled={testingConn || !apiKeyDraft.trim()}
-              className="h-11 px-4 text-xs shrink-0"
-            >
-              {testingConn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "TEST"}
-            </GlyphButton>
-          </div>
-          {/* Client-Side Zero-Knowledge E2EE Key */}
-        <div className="p-3.5 border border-neutral-950 bg-neutral-50/70 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="turso-e2ee-key"
-              className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-900 font-bold"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#0052ff]" />
-              <span>Secret Encryption Key (Zero-Knowledge E2EE)</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleGenerateKey}
-                className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
-                title="Generate a strong random vault key"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>GENERATE</span>
-              </button>
-              {tursoKeyDraft.trim() && (
-                <button
-                  type="button"
-                  onClick={handleCopyKey}
-                  className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white hover:border-[#0052ff] hover:text-[#0052ff] font-departure text-[10px] uppercase cursor-pointer"
-                >
-                  {copiedKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey ? "COPIED" : "COPY"}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="relative">
-            <input
-              id="turso-e2ee-key"
-              type={showTursoKey ? "text" : "password"}
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              value={tursoKeyDraft}
-              onChange={(e) => setTursoKeyDraft(e.target.value)}
-              placeholder="Enter or generate your secret passphrase (put the exact same key on iPhone & Mac)"
-              className="w-full h-11 pl-3.5 pr-10 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs text-neutral-950 outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => setShowTursoKey((v) => !v)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
-              aria-label={showTursoKey ? "Hide encryption key" : "Show encryption key"}
-            >
-              {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-
-          <p className="text-[11px] text-neutral-600 leading-relaxed">
-            When set, Trace uses an append-only <strong>AES-256-GCM encrypted WAL</strong> (<code className="font-departure">_trace_vault_ops</code> + rolling checkpoints in <code className="font-departure">_trace_vault_checkpoints</code>). Each change uploads only a tiny encrypted delta, keeps the last 5 encrypted checkpoints as cloud backups, and automatically <strong>deletes all old plaintext tables</strong> from Turso.{" "}
-            <strong className="text-neutral-900">
-              Save this key in Apple Passwords / iCloud Keychain — nobody (not even Turso) can recover it if lost.
-            </strong>
-          </p>
-        </div>
-
-        <p className="text-xs text-neutral-500 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>
-              Stored exclusively in localStorage on this device and sent only to DeepSeek API. Never exported in backups.
-            </span>
-          </p>
-          {connResult && (
-            <p
-              className={`text-xs font-departure p-2.5 border ${
-                connResult.ok
-                  ? "border-emerald-600/40 bg-emerald-50/50 text-emerald-800"
-                  : "border-red-400 bg-red-50 text-red-700"
+      <div className="max-w-3xl mx-auto sm:px-6 py-4 space-y-6">
+        {/* Global feedback banner */}
+        {feedback && (
+          <div className="px-4 sm:px-0">
+            <div
+              className={`px-4 py-2.5 rounded-[12px] text-[13.5px] flex items-center gap-2 ${
+                feedback.ok
+                  ? "bg-white border border-[#e7e4e8] text-[#333034]"
+                  : "bg-[#f12634]/10 border border-[#f12634]/25 text-[#c81e2b]"
               }`}
             >
-              {connResult.text}
-            </p>
-          )}
-        </div>
-
-        {/* Default Currency (Starts UNSET until set here or confirmed via AI) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="default-currency"
-              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-            >
-              Default Currency (Optional)
-            </label>
-            <span className="font-departure text-[10px] uppercase text-neutral-500">
-              CURRENT: <strong className="text-neutral-950">{settings.defaultCurrency ?? "NOT SET"}</strong>
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              id="default-currency"
-              type="text"
-              dir="ltr"
-              maxLength={8}
-              disabled={readOnlyOffline}
-              value={currencyDraft}
-              onChange={(e) => setCurrencyDraft(e.target.value.toUpperCase())}
-              placeholder="Not set (AI will ask)"
-              className="h-10 w-48 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm uppercase outline-none disabled:bg-neutral-50"
-            />
-            {CURRENCY_PRESETS.map((code) => (
-              <button
-                key={code}
-                type="button"
-                disabled={readOnlyOffline}
-                onClick={() => setCurrencyDraft(code)}
-                className={`h-10 px-2.5 border font-departure text-xs cursor-pointer transition-colors disabled:opacity-45 ${
-                  currencyDraft === code
-                    ? "bg-[#0052ff] border-[#0038b8] text-white"
-                    : "bg-white border-neutral-300 text-neutral-700 hover:border-neutral-950"
-                }`}
-              >
-                {code}
-              </button>
-            ))}
-            {currencyDraft && !readOnlyOffline && (
-              <button
-                type="button"
-                onClick={() => setCurrencyDraft("")}
-                className="h-10 px-2.5 border border-neutral-200 font-departure text-[10px] uppercase text-neutral-500 hover:text-red-600 cursor-pointer"
-              >
-                UNSET
-              </button>
-            )}
-          </div>
-          <p className="text-xs text-neutral-500">
-            When unset, Trace will never guess your currency—it will ask you and offer to save it here after you confirm.
-          </p>
-        </div>
-
-        {/* Advanced API override */}
-        <div className="border-t border-neutral-200 pt-3">
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="inline-flex items-center gap-1.5 font-departure text-[11px] uppercase tracking-wider text-neutral-500 hover:text-neutral-950 cursor-pointer"
-          >
-            {showAdvanced ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            <span>ADVANCED MODEL &amp; ENDPOINT</span>
-          </button>
-
-          {showAdvanced && (
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="block font-departure text-[10px] uppercase text-neutral-600">
-                  Model ID
-                </label>
-                <input
-                  dir="ltr"
-                  value={modelDraft}
-                  onChange={(e) => setModelDraft(e.target.value)}
-                  className="w-full h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block font-departure text-[10px] uppercase text-neutral-600">
-                  API Base URL
-                </label>
-                <input
-                  dir="ltr"
-                  value={baseUrlDraft}
-                  onChange={(e) => setBaseUrlDraft(e.target.value)}
-                  className="w-full h-10 px-3 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-xs outline-none"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div>
-          <GlyphButton type="submit" variant="reversed" className="h-10 px-6 text-xs">
-            SAVE API SETTINGS
-          </GlyphButton>
-        </div>
-      </form>
-
-      {/* ================================================================= */}
-      {/* 3. OPTIONAL USER PROFILE (AUTO-SYNCED WITH AI & CLOUD)            */}
-      {/* ================================================================= */}
-      <form onSubmit={handleSaveProfile} className="border-t-2 border-neutral-950 pt-5 space-y-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <User className="w-4 h-4 text-[#0052ff]" />
-            <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
-              USER PROFILE (OPTIONAL · AI &amp; CLOUD SYNCED)
-            </h2>
-          </div>
-          <p className="text-xs text-neutral-500">
-            All fields are optional. When filled, Trace includes them in dynamic context—and if you mention your name, gender, age, or birthday in chat, Trace updates these fields automatically.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="profile-name"
-              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-            >
-              Full Name
-            </label>
-            <input
-              id="profile-name"
-              type="text"
-              disabled={readOnlyOffline}
-              value={fullNameDraft}
-              onChange={(e) => setFullNameDraft(e.target.value)}
-              placeholder="Optional"
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none disabled:bg-neutral-50"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="profile-gender"
-              className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-            >
-              Gender
-            </label>
-            <select
-              id="profile-gender"
-              disabled={readOnlyOffline}
-              value={genderDraft}
-              onChange={(e) => setGenderDraft(e.target.value)}
-              className="w-full h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] text-sm outline-none disabled:bg-neutral-50"
-            >
-              <option value="">Not set</option>
-              <option value="Male">Male</option>
-              <option value="Female">Female</option>
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1">
-              <label
-                htmlFor="profile-dob"
-                className="block font-departure text-[11px] uppercase tracking-wider text-neutral-700"
-              >
-                Date of Birth
-              </label>
-              {dobDraft && dobDraft.length < 10 ? (
-                <span className="font-departure text-[9px] uppercase px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-700">
-                  {dobDraft.length === 4 ? `YEAR: ${dobDraft}` : `SAVED: ${dobDraft}`}
-                </span>
-              ) : settings.profile.dobIsEstimated && settings.profile.dateOfBirth ? (
-                <span className="font-departure text-[9px] uppercase px-1.5 py-0.5 bg-neutral-100 border border-neutral-200 text-neutral-600">
-                  ESTIMATED
-                </span>
-              ) : null}
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                id="profile-dob"
-                type="date"
-                dir="ltr"
-                disabled={readOnlyOffline}
-                value={/^\d{4}-\d{2}-\d{2}$/.test(dobDraft) ? dobDraft : ""}
-                onChange={(e) => setDobDraft(e.target.value)}
-                className="flex-1 h-11 px-3.5 bg-white border border-neutral-300 focus:border-[#0052ff] font-departure text-sm outline-none disabled:bg-neutral-50"
-              />
-              {dobDraft && !readOnlyOffline && (
-                <button
-                  type="button"
-                  onClick={() => setDobDraft("")}
-                  className="h-11 px-2.5 border border-neutral-200 hover:border-red-500 text-neutral-500 hover:text-red-600 font-departure text-[10px] uppercase cursor-pointer"
-                  title="Clear saved date / birth year"
-                >
-                  CLEAR
-                </button>
+              {feedback.ok ? (
+                <Check className="w-4 h-4 text-[#1b8f3a] shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
               )}
+              <span>{feedback.text}</span>
             </div>
-            {dobDraft && dobDraft.length < 10 && (
-              <p className="text-[10px] text-neutral-500 font-departure">
-                Exact day unknown — saved as {dobDraft} without fabricating month/day. Pick a date above to set exact birthday.
-              </p>
-            )}
           </div>
-        </div>
+        )}
 
-        <div>
-          <GlyphButton
-            type="submit"
-            variant="standard"
-            disabled={readOnlyOffline}
-            className="h-10 px-6 text-xs"
-          >
-            SAVE PROFILE
-          </GlyphButton>
-        </div>
-      </form>
-
-      {/* ================================================================= */}
-      {/* 4. BACKUP, RESTORE & STORAGE SAFETY                               */}
-      {/* ================================================================= */}
-      <section className="border-t-2 border-neutral-950 pt-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-4 h-4 text-[#0052ff]" />
-          <h2 className="font-departure text-xs uppercase tracking-widest text-neutral-700">
-            LOCAL BACKUP, RESTORE &amp; STORAGE
-          </h2>
-        </div>
-
-        <dl className="grid grid-cols-3 divide-x divide-neutral-200 border border-neutral-200 bg-neutral-50/60">
-          <div className="p-3">
-            <dt className="font-departure text-[10px] uppercase text-neutral-500">SQLITE CACHE</dt>
-            <dd className="font-departure text-sm font-bold text-neutral-950 mt-0.5">
-              {formatBytes(storageStats.sqliteBytes)}
-            </dd>
+        {readOnlyOffline && (
+          <div className="px-4 sm:px-0">
+            <div className="px-4 py-3 rounded-[12px] bg-[#fff7bf] text-[#333034] flex items-start gap-2.5 text-[13px]">
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                <strong>Offline Read-Only Mode:</strong> You can still export local backups offline.
+                Cloud-synced edits unlock once you reconnect.
+              </span>
+            </div>
           </div>
-          <div className="p-3">
-            <dt className="font-departure text-[10px] uppercase text-neutral-500">UNDO SNAPSHOTS</dt>
-            <dd className="font-departure text-sm font-bold text-neutral-950 mt-0.5">
-              {storageStats.snapshotCount} / 50
-            </dd>
-          </div>
-          <div className="p-3">
-            <dt className="font-departure text-[10px] uppercase text-neutral-500">LAST CLOUD SYNC</dt>
-            <dd className="font-departure text-xs font-bold text-neutral-950 mt-0.5">
-              {cloudStatus.lastSyncedAt
-                ? new Date(cloudStatus.lastSyncedAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "—"}
-            </dd>
-          </div>
-        </dl>
+        )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <GlyphButton
-            variant="reversed"
-            onClick={handleExportSqlite}
-            className="h-10 px-4 text-xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>EXPORT .SQLITE</span>
-          </GlyphButton>
+        {/* ================================================================= */}
+        {/* ROOT SETTINGS MENU (Pixel-faithful to Figma settings.1)           */}
+        {/* ================================================================= */}
+        {subPage === "root" && (
+          <>
+            <div className="px-4 sm:px-0 pt-2">
+              <h1 className="text-[32px] sm:text-[34px] font-bold tracking-[-0.5px] leading-[1.1] text-[#333034]">
+                Settings
+              </h1>
+            </div>
 
-          <GlyphButton
-            variant="standard"
-            onClick={() => void handleExportJson()}
-            className="h-10 px-4 text-xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>EXPORT .JSON</span>
-          </GlyphButton>
+            {/* Profile Card (top white card just like Alex in Figma settings.1) */}
+            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSubPage("profile")}
+                className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-[#f7f4f8] active:bg-[#f0edf1] transition-colors cursor-pointer"
+              >
+                <div className="w-[56px] h-[56px] rounded-full bg-[#0e7ef8]/12 text-[#0e7ef8] flex items-center justify-center shrink-0 text-[20px] font-semibold">
+                  {initials || <User className="w-7 h-7" />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[21px] font-medium tracking-[-0.4px] text-[#000000] truncate">
+                    {settings.profile.fullName || "Your Profile"}
+                  </p>
+                  <p className="text-[15px] text-[#838189] truncate">
+                    {[
+                      settings.defaultCurrency ? `Currency: ${settings.defaultCurrency}` : "Currency unset",
+                      settings.profile.gender,
+                      settings.profile.dateOfBirth,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                <ChevronRight className="w-5 h-5 text-[#c6c3c7] shrink-0" />
+              </button>
+            </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".sqlite,.sqlite3,.db,.json"
-            onChange={(e) => void handleImportFile(e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={readOnlyOffline}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 h-10 px-4 border border-neutral-950 bg-white hover:bg-neutral-950 hover:text-white font-departure text-xs uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>IMPORT BACKUP</span>
-          </button>
-        </div>
+            {/* Group 1: AI Engine & Cloud Sync */}
+            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+              <SettingsRow
+                icon={<KeyRound className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#0e7ef8]"
+                title="AI Engine & API Key"
+                value={settings.apiKey ? "Ready" : undefined}
+                badge={!settings.apiKey ? 1 : null}
+                onClick={() => setSubPage("ai")}
+              />
+              <SettingsRow
+                icon={
+                  cloudStatus.encrypted ? (
+                    <ShieldCheck className="w-[17px] h-[17px]" />
+                  ) : (
+                    <Cloud className="w-[17px] h-[17px]" />
+                  )
+                }
+                tileBg="bg-[#00c7be]"
+                title="Cloud Sync & Encryption"
+                value={
+                  cloudStatus.enabled
+                    ? cloudStatus.encrypted
+                      ? "Encrypted"
+                      : "Connected"
+                    : "Off"
+                }
+                hasTopDivider
+                onClick={() => setSubPage("cloud")}
+              />
+            </div>
 
-        {/* Danger Zone */}
-        {!readOnlyOffline && (
-          <div className="pt-4 border-t border-neutral-200 space-y-3">
-            <p className="font-departure text-[10px] uppercase tracking-widest text-red-600">
-              RESET CONTROLS
+            {/* Group 2: Currency & Backups */}
+            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+              <SettingsRow
+                icon={<Coins className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#40dc5d]"
+                title="Default Currency"
+                value={settings.defaultCurrency ?? "Ask me"}
+                onClick={() => setSubPage("currency")}
+              />
+              <SettingsRow
+                icon={<HardDrive className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#ff9500]"
+                title="Storage & Backups"
+                value={formatBytes(storageStats.sqliteBytes)}
+                hasTopDivider
+                onClick={() => setSubPage("storage")}
+              />
+            </div>
+
+            {/* Group 3: Clear & Reset */}
+            <div className="bg-white border-y sm:border border-[#e7e4e8] sm:rounded-[12px] overflow-hidden">
+              <SettingsRow
+                icon={<Trash2 className="w-[17px] h-[17px]" />}
+                tileBg="bg-[#f12634]"
+                title="Clear Chats & Reset Data"
+                onClick={() => setSubPage("reset")}
+              />
+            </div>
+
+            <p className="px-4 sm:px-1 text-[12.5px] text-[#838189] text-center">
+              Trace runs 100% client-side with zero backend server. API keys and encryption keys
+              never leave your device.
             </p>
-            <div className="flex flex-wrap items-center gap-3">
-              {confirmClearChat ? (
-                <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-500 bg-red-50 text-xs">
-                  <span className="font-departure text-red-700">CLEAR ALL CHAT?</span>
+          </>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: PROFILE                                                 */}
+        {/* ================================================================= */}
+        {subPage === "profile" && (
+          <form onSubmit={handleSaveProfile} className="px-4 sm:px-0 space-y-5">
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">Full Name</label>
+                <input
+                  value={fullNameDraft}
+                  onChange={(e) => setFullNameDraft(e.target.value)}
+                  disabled={readOnlyOffline}
+                  placeholder="Optional"
+                  className={iosInputClass}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">Gender</label>
+                <select
+                  value={genderDraft}
+                  onChange={(e) => setGenderDraft(e.target.value)}
+                  disabled={readOnlyOffline}
+                  className={iosInputClass}
+                >
+                  <option value="">Not set</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">
+                  Date of Birth{" "}
+                  {settings.profile.dobIsEstimated && settings.profile.dateOfBirth && (
+                    <span className="text-[#0e7ef8]">(birth year only)</span>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  value={dobDraft}
+                  onChange={(e) => setDobDraft(e.target.value)}
+                  disabled={readOnlyOffline}
+                  placeholder="YYYY, YYYY-MM, or YYYY-MM-DD"
+                  className={iosInputClass}
+                />
+                <p className="text-[12px] text-[#838189]">
+                  If you mention your name, gender, birthday, or age in chat, Accountant updates
+                  this automatically.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={readOnlyOffline}
+              className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[16px] font-semibold cursor-pointer transition-colors"
+            >
+              Save Profile
+            </button>
+          </form>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: AI ENGINE & DEEPSEEK KEY                                */}
+        {/* ================================================================= */}
+        {subPage === "ai" && (
+          <form onSubmit={handleSaveApiSettings} className="px-4 sm:px-0 space-y-5">
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">
+                  DeepSeek API Key
+                </label>
+                <div className="relative">
+                  <input
+                    type={showKey ? "text" : "password"}
+                    value={apiKeyDraft}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                    placeholder="sk-..."
+                    autoComplete="off"
+                    className={`${iosInputClass} pr-11 font-mono text-[14px]`}
+                  />
                   <button
                     type="button"
-                    onClick={async () => {
-                      await onClearChat()
-                      setConfirmClearChat(false)
-                      notify(true, "Chat history cleared.")
-                    }}
-                    className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                    onClick={() => setShowKey((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] hover:text-[#333034] cursor-pointer"
+                    aria-label={showKey ? "Hide API key" : "Show API key"}
                   >
-                    CONFIRM
+                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[12px] text-[#838189]">
+                  Stored only on this device. Sent directly to DeepSeek and never included in
+                  exports or cloud sync.
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[13.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                >
+                  {showAdvanced ? (
+                    <ChevronDown className="w-4 h-4" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4" />
+                  )}
+                  <span>Advanced endpoint &amp; model</span>
+                </button>
+
+                {showAdvanced && (
+                  <div className="mt-3 space-y-3 pt-3 border-t border-[#e7e4e8]">
+                    <div className="space-y-1">
+                      <label className="block text-[12.5px] text-[#838189]">Model ID</label>
+                      <input
+                        value={modelDraft}
+                        onChange={(e) => setModelDraft(e.target.value)}
+                        className={`${iosInputClass} font-mono text-[14px]`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[12.5px] text-[#838189]">API Base URL</label>
+                      <input
+                        value={baseUrlDraft}
+                        onChange={(e) => setBaseUrlDraft(e.target.value)}
+                        className={`${iosInputClass} font-mono text-[14px]`}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {connResult && (
+                <div
+                  className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
+                    connResult.ok
+                      ? "bg-[#e4ffd5]/70 text-[#1b5e20]"
+                      : "bg-[#f12634]/10 text-[#c81e2b]"
+                  }`}
+                >
+                  {connResult.ok ? (
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{connResult.text}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={testingConn || !apiKeyDraft.trim()}
+                onClick={() => void handleTestConnection()}
+                className="h-11 rounded-[12px] bg-white border border-[#e7e4e8] hover:border-[#0e7ef8] text-[#0e7ef8] text-[15px] font-semibold disabled:opacity-45 cursor-pointer transition-colors"
+              >
+                {testingConn ? "Testing..." : "Test Connection"}
+              </button>
+              <button
+                type="submit"
+                className="h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+              >
+                Save Key
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: DEFAULT CURRENCY (matching Figma settings.3 list style) */}
+        {/* ================================================================= */}
+        {subPage === "currency" && (
+          <div className="px-4 sm:px-0 space-y-5">
+            <div className="space-y-2">
+              <p className="px-1 text-[13px] font-medium uppercase tracking-wide text-[#838189]">
+                Quick Select
+              </p>
+              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+                {[null, ...CURRENCY_PRESETS].map((cur, idx) => {
+                  const selected = (settings.defaultCurrency ?? null) === cur
+                  return (
+                    <button
+                      key={cur ?? "unset"}
+                      type="button"
+                      disabled={readOnlyOffline}
+                      onClick={() => void handleSaveCurrency(cur)}
+                      className={`w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-50 ${
+                        idx > 0 ? "border-t border-[#e7e4e8]" : ""
+                      }`}
+                    >
+                      <span className="text-[16px] text-[#333034]">
+                        {cur ?? "Unset (ask me every time)"}
+                      </span>
+                      {selected && <Check className="w-5 h-5 text-[#0e7ef8]" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                void handleSaveCurrency(currencyDraft)
+              }}
+              className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3"
+            >
+              <label className="block text-[13px] font-medium text-[#838189]">
+                Custom 3-Letter Currency Code
+              </label>
+              <div className="flex gap-2">
+                <input
+                  value={currencyDraft}
+                  onChange={(e) => setCurrencyDraft(e.target.value.toUpperCase())}
+                  disabled={readOnlyOffline}
+                  placeholder="e.g. MAD, CAD, CHF"
+                  className={`${iosInputClass} flex-1 uppercase`}
+                />
+                <button
+                  type="submit"
+                  disabled={readOnlyOffline}
+                  className="px-5 rounded-[10px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[15px] font-semibold cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: CLOUD SYNC & ENCRYPTION                                 */}
+        {/* ================================================================= */}
+        {subPage === "cloud" && (
+          <div className="px-4 sm:px-0 space-y-5">
+            <form
+              onSubmit={handleConnectAndSyncTurso}
+              className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {cloudStatus.encrypted ? (
+                    <ShieldCheck className="w-5 h-5 text-[#1b8f3a]" />
+                  ) : (
+                    <Cloud className="w-5 h-5 text-[#0e7ef8]" />
+                  )}
+                  <span className="text-[16px] font-semibold text-[#333034]">
+                    {cloudStatus.enabled
+                      ? cloudStatus.encrypted
+                        ? "End-to-End Encrypted"
+                        : "Connected to Turso"
+                      : "Not Connected"}
+                  </span>
+                </div>
+                {settings.tursoLastSyncedAt && (
+                  <span className="text-[12px] text-[#838189]">
+                    Synced {new Date(settings.tursoLastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">
+                  Turso Database URL
+                </label>
+                <input
+                  value={tursoUrlDraft}
+                  onChange={(e) => setTursoUrlDraft(e.target.value)}
+                  placeholder="libsql://your-db-name.turso.io"
+                  className={`${iosInputClass} font-mono text-[13.5px]`}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#838189]">
+                  Turso Auth Token
+                </label>
+                <div className="relative">
+                  <input
+                    type={showTursoToken ? "text" : "password"}
+                    value={tursoTokenDraft}
+                    onChange={(e) => setTursoTokenDraft(e.target.value)}
+                    placeholder="eyJhbGci..."
+                    className={`${iosInputClass} pr-11 font-mono text-[13.5px]`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTursoToken((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] cursor-pointer"
+                  >
+                    {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[13px] font-medium text-[#838189]">
+                    Personal Encryption Key (AES-256)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleGenerateKey}
+                      className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Generate</span>
+                    </button>
+                    {tursoKeyDraft.trim() && (
+                      <button
+                        type="button"
+                        onClick={handleCopyKey}
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0e7ef8] cursor-pointer"
+                      >
+                        {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedKey ? "Copied" : "Copy"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showTursoKey ? "text" : "password"}
+                    value={tursoKeyDraft}
+                    onChange={(e) => setTursoKeyDraft(e.target.value)}
+                    placeholder="Same secret passphrase on iPhone & Mac"
+                    className={`${iosInputClass} pr-11 font-mono text-[13.5px]`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTursoKey((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#838189] cursor-pointer"
+                  >
+                    {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[12px] text-[#838189]">
+                  Encrypts every change on your device before sending to Turso. Use the exact same
+                  key on all your devices.
+                </p>
+              </div>
+
+              {tursoResult && (
+                <div
+                  className={`p-3 rounded-[10px] text-[13px] flex items-start gap-2 ${
+                    tursoResult.ok
+                      ? "bg-[#e4ffd5]/70 text-[#1b5e20]"
+                      : "bg-[#f12634]/10 text-[#c81e2b]"
+                  }`}
+                >
+                  {tursoResult.ok ? (
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{tursoResult.text}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={testingTurso || readOnlyOffline}
+                className="w-full h-11 rounded-[12px] bg-[#0e7ef8] hover:bg-[#0067da] disabled:bg-[#c6c3c7] text-white text-[15px] font-semibold cursor-pointer transition-colors"
+              >
+                {testingTurso ? "Connecting & Syncing..." : "Save & Sync Now"}
+              </button>
+            </form>
+
+            {cloudStatus.enabled && (
+              <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+                <button
+                  type="button"
+                  disabled={readOnlyOffline || syncingAction !== null}
+                  onClick={() => void handleManualCloudAction("auto")}
+                  className="w-full px-4 py-3 flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncingAction === "auto" ? "animate-spin" : ""}`} />
+                  <span>Sync Now</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnlyOffline || syncingAction !== null}
+                  onClick={() => void handleManualCloudAction("pull")}
+                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                >
+                  <CloudDownload className="w-4 h-4 text-[#0e7ef8]" />
+                  <span>Force Pull from Cloud</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnlyOffline || syncingAction !== null}
+                  onClick={() => void handleManualCloudAction("push")}
+                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+                >
+                  <CloudUpload className="w-4 h-4 text-[#0e7ef8]" />
+                  <span>Force Push Local to Cloud</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectTurso}
+                  className="w-full px-4 py-3 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#f12634] hover:bg-[#f7f4f8] cursor-pointer"
+                >
+                  <span>Disconnect Cloud Sync</span>
+                </button>
+              </div>
+            )}
+
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4">
+              <button
+                type="button"
+                onClick={() => setShowTursoGuide((v) => !v)}
+                className="w-full flex items-center justify-between text-[15px] font-medium text-[#333034] cursor-pointer"
+              >
+                <span>How to set up free Turso sync</span>
+                {showTursoGuide ? (
+                  <ChevronDown className="w-4 h-4 text-[#838189]" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[#838189]" />
+                )}
+              </button>
+              {showTursoGuide && (
+                <ol className="mt-3 space-y-1.5 text-[13.5px] text-[#838189] list-decimal ps-5">
+                  <li>Create a free database at turso.tech.</li>
+                  <li>Copy your Database URL and generate a Read &amp; Write Auth Token.</li>
+                  <li>Generate a Personal Encryption Key and save it in iCloud Keychain / Apple Notes.</li>
+                  <li>Paste the exact same URL, Token, and Encryption Key on both iPhone and Mac.</li>
+                </ol>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: STORAGE & BACKUPS                                       */}
+        {/* ================================================================= */}
+        {subPage === "storage" && (
+          <div className="px-4 sm:px-0 space-y-5">
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] divide-y divide-[#e7e4e8]">
+              <div className="px-4 py-3 flex items-center justify-between text-[15px]">
+                <span className="text-[#838189]">Local database size</span>
+                <span className="font-medium text-[#333034] tabular-nums">
+                  {formatBytes(storageStats.sqliteBytes)}
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between text-[15px]">
+                <span className="text-[#838189]">Undo snapshots saved</span>
+                <span className="font-medium text-[#333034] tabular-nums">
+                  {storageStats.snapshotCount} / 50
+                </span>
+              </div>
+              {storageStats.usageBytes !== null && (
+                <div className="px-4 py-3 flex items-center justify-between text-[15px]">
+                  <span className="text-[#838189]">Browser storage used</span>
+                  <span className="font-medium text-[#333034] tabular-nums">
+                    {formatBytes(storageStats.usageBytes)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] overflow-hidden">
+              <button
+                type="button"
+                onClick={handleExportSqlite}
+                className="w-full px-4 py-3.5 flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export SQLite File (.sqlite)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportJson()}
+                className="w-full px-4 py-3.5 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#0e7ef8] hover:bg-[#f7f4f8] cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export Full Backup (.json)</span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnlyOffline}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full px-4 py-3.5 border-t border-[#e7e4e8] flex items-center gap-3 text-[16px] text-[#333034] hover:bg-[#f7f4f8] cursor-pointer disabled:opacity-45"
+              >
+                <Upload className="w-4 h-4 text-[#0e7ef8]" />
+                <span>Import Backup (.json or .sqlite)</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,.sqlite,.db,.sqlite3"
+                onChange={(e) => void handleImportFile(e)}
+                className="hidden"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-PAGE: CLEAR & RESET                                           */}
+        {/* ================================================================= */}
+        {subPage === "reset" && (
+          <div className="px-4 sm:px-0 space-y-4">
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
+              <div>
+                <p className="text-[16px] font-semibold text-[#333034]">Clear All Chat Messages</p>
+                <p className="text-[13.5px] text-[#838189] mt-0.5">
+                  Clears chat history across all 4 chats. Your accounts, transactions, and debts
+                  stay untouched.
+                </p>
+              </div>
+              {confirmClearChat ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleClearAllChats()}
+                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold cursor-pointer"
+                  >
+                    Confirm Clear All Chats
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearChat(false)}
-                    className="font-departure text-neutral-600 hover:underline cursor-pointer"
+                    className="px-4 py-2 rounded-full text-[14px] text-[#838189] cursor-pointer"
                   >
-                    CANCEL
+                    Cancel
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
+                  disabled={readOnlyOffline}
                   onClick={() => setConfirmClearChat(true)}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 border border-neutral-300 hover:border-red-500 text-neutral-600 hover:text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
+                  className="text-[15px] font-medium text-[#f12634] cursor-pointer disabled:opacity-45"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>CLEAR CHAT HISTORY</span>
+                  Clear All Chat History
                 </button>
               )}
+            </div>
 
+            <div className="rounded-[12px] bg-white border border-[#e7e4e8] p-4 space-y-3">
+              <div>
+                <p className="text-[16px] font-semibold text-[#333034]">Reset Financial Database</p>
+                <p className="text-[13.5px] text-[#838189] mt-0.5">
+                  Wipes all accounts, transactions, debts, custom tables, and Undo history. Export
+                  a backup first if you might need your records.
+                </p>
+              </div>
               {confirmResetDb ? (
-                <div className="inline-flex items-center gap-2 px-3 h-9 border border-red-600 bg-red-50 text-xs">
-                  <span className="font-departure text-red-700">
-                    {cloudStatus.enabled ? "WIPE LOCAL & CLOUD DB?" : "WIPE LOCAL SQLITE DB?"}
-                  </span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={async () => {
-                      await engine.factoryResetDatabase()
-                      await onDatabaseRestored()
-                      setConfirmResetDb(false)
-                      notify(true, "Database reset to clean initial schema.")
-                    }}
-                    className="font-departure font-bold text-red-700 hover:underline cursor-pointer"
+                    onClick={() => void handleResetDatabase()}
+                    className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold cursor-pointer"
                   >
-                    WIPE NOW
+                    Yes, Wipe Database
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetDb(false)}
-                    className="font-departure text-neutral-600 hover:underline cursor-pointer"
+                    className="px-4 py-2 rounded-full text-[14px] text-[#838189] cursor-pointer"
                   >
-                    CANCEL
+                    Cancel
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
+                  disabled={readOnlyOffline}
                   onClick={() => setConfirmResetDb(true)}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 border border-red-200 hover:border-red-600 text-red-600 font-departure text-[11px] uppercase cursor-pointer transition-colors"
+                  className="text-[15px] font-medium text-[#f12634] cursor-pointer disabled:opacity-45"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>FACTORY RESET DATABASE</span>
+                  Reset Database to Empty
                 </button>
               )}
             </div>
           </div>
         )}
-      </section>
+      </div>
     </div>
   )
 }

@@ -1,21 +1,8 @@
-/* Trace — Swiss-Modernist Editorial Light Mode Design System
- * Faithfully derived from raouad-allabouch portfolio theme
+/* Trace — WhatsApp iOS & Desktop Design System
+ * Faithfully derived from the WhatsApp UI Kit Figma design tokens
  */
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
-@import "@fontsource-variable/mona-sans";
-
-@font-face {
-  font-family: "DepartureMono";
-  src: url("./assets/fonts/DepartureMono-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-.font-departure {
-  font-family: "DepartureMono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
 
 .font-cairo {
   font-family: "Cairo", "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
@@ -23,66 +10,52 @@
 
 @theme inline {
   --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Mona Sans Variable", "Mona Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-departure: "DepartureMono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
+  --color-background: #ffffff;
+  --color-foreground: #333034;
+  --color-border: #e7e4e8;
 }
 
 :root {
-  --background: 0 0% 100%;
-  --foreground: 240 10% 4%;
-  --card: 0 0% 100%;
-  --card-foreground: 240 10% 4%;
-  --primary: 240 6% 10%;
-  --primary-foreground: 0 0% 98%;
-  --secondary: 240 5% 96%;
-  --secondary-foreground: 240 6% 10%;
-  --muted: 240 5% 96%;
-  --muted-foreground: 240 4% 46%;
-  --accent: 240 5% 96%;
-  --accent-foreground: 240 6% 10%;
-  --destructive: 0 84% 60%;
-  --border: 240 6% 90%;
-  --input: 240 6% 90%;
-  --ring: 240 6% 10%;
-  --radius: 0rem;
-
-  /* Signature Architectural Cobalt Blue Palette */
-  --btn-stroke: #0038b8;
-  --glyph-target-bg: #0052ff;
-  --glyph-color-1: #0040d0;
-  --glyph-color-2: #2563eb;
-  --glyph-color-3: #3b82f6;
-  --glyph-color-4: #70aaff;
-  --glyph-color-5: #c2dcff;
+  --wa-blue: #0e7ef8;
+  --wa-blue-hover: #0067da;
+  --wa-wallpaper: #efeae2;
+  --wa-bubble-out: #e4ffd5;
+  --wa-bubble-in: #ffffff;
+  --wa-banner-yellow: #fff7bf;
+  --wa-chrome: #f4f2fa;
+  --wa-tabbar: #f7f4f8;
+  --wa-search: #f0edf1;
+  --wa-ink: #333034;
+  --wa-muted: #838189;
+  --wa-divider: #e7e4e8;
+  --wa-bar-border: #c6c3c7;
+  --wa-green: #40dc5d;
+  --wa-red: #f12634;
 }
 
 @layer base {
   * {
-    @apply border-border;
+    border-color: var(--wa-divider);
+    -webkit-tap-highlight-color: transparent;
   }
 
   html,
   body {
-    @apply bg-background text-foreground antialiased font-sans selection:bg-[#0052ff] selection:text-white;
+    background-color: #ffffff;
+    color: var(--wa-ink);
+    font-family: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     min-height: 100dvh;
     overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: rgba(14, 126, 248, 0.2);
+    color: #333034;
   }
 }
 
@@ -91,154 +64,34 @@
 }
 
 .safe-pb {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-pb-tab {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
 }
 
 .safe-pt {
   padding-top: env(safe-area-inset-top);
 }
 
-/* ==========================================================================
-   Glyph CTA Stepped Wipe Animation (Ported from raouad-allabouch)
-   ========================================================================== */
-
-.glyph-cta {
-  isolation: isolate;
-  position: relative;
-  overflow: hidden;
-  box-shadow: none !important;
-  border: 1px solid var(--btn-stroke) !important;
-  background-color: #ffffff;
+/* Warm WhatsApp conversation canvas (#EFEAE2) with ultra-subtle texture */
+.wa-wallpaper {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(131, 129, 137, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
-.glyph-cta:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+/* Exact Figma bubble drop shadow: 0px 1px 1px #00000029 */
+.wa-bubble-shadow {
+  filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, 0.16));
 }
 
-.glyph-cta-fill {
-  z-index: 0;
-  pointer-events: none;
-  position: absolute;
-  inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  display: block;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-.glyph-cta-rect {
-  transform-box: fill-box;
-  transition-property: transform, fill;
-  transition-duration: 0.19s, 0.15s;
-  transition-timing-function: steps(4, end), ease-out;
-}
-
-.glyph-cta-rect:nth-child(2n) {
-  transform-origin: top;
-}
-
-.glyph-cta-rect:nth-child(2n + 1) {
-  transform-origin: bottom;
-}
-
-.glyph-cta-label {
-  z-index: 1;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  transition: color 0.15s ease;
-}
-
-/* Reversed Mode: Solid blue resting -> collapses to reveal white on desktop hover */
-.glyph-cta-reversed {
-  background-color: #ffffff;
-  border: 1px solid var(--btn-stroke) !important;
-}
-
-.glyph-cta-reversed .glyph-cta-rect {
-  transform: scaleY(1);
-  fill: var(--glyph-target-bg);
-  transition-delay: var(--glyph-delay, 0ms), calc(var(--glyph-delay, 0ms) + 0.18s);
-}
-
-.glyph-cta-reversed .glyph-cta-label {
-  color: #ffffff !important;
-}
-
-/* Standard Mode: White resting -> fills blue on desktop hover */
-.glyph-cta-standard {
-  background-color: #ffffff;
-  border: 1px solid var(--btn-stroke) !important;
-}
-
-.glyph-cta-standard .glyph-cta-rect {
-  transform: scaleY(0);
-  transition-delay: var(--glyph-delay, 0ms), var(--glyph-delay, 0ms);
-}
-
-.glyph-cta-standard .glyph-cta-rect:nth-child(5n + 1) { fill: var(--glyph-color-1); }
-.glyph-cta-standard .glyph-cta-rect:nth-child(5n + 2) { fill: var(--glyph-color-2); }
-.glyph-cta-standard .glyph-cta-rect:nth-child(5n + 3) { fill: var(--glyph-color-3); }
-.glyph-cta-standard .glyph-cta-rect:nth-child(5n + 4) { fill: var(--glyph-color-4); }
-.glyph-cta-standard .glyph-cta-rect:nth-child(5n)     { fill: var(--glyph-color-5); }
-
-.glyph-cta-standard .glyph-cta-label {
-  color: var(--btn-stroke) !important;
-}
-
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect {
-    transform: scaleY(0);
-    transition-delay: var(--glyph-delay, 0ms), var(--glyph-delay, 0ms);
-  }
-
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect:nth-child(5n + 1) { fill: var(--glyph-color-1); }
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect:nth-child(5n + 2) { fill: var(--glyph-color-2); }
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect:nth-child(5n + 3) { fill: var(--glyph-color-3); }
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect:nth-child(5n + 4) { fill: var(--glyph-color-4); }
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-rect:nth-child(5n)     { fill: var(--glyph-color-5); }
-
-  .glyph-cta-reversed:not(:disabled):hover .glyph-cta-label {
-    color: var(--btn-stroke) !important;
-  }
-
-  .glyph-cta-standard:not(:disabled):hover .glyph-cta-rect {
-    transform: scaleY(1);
-    fill: var(--glyph-target-bg);
-    transition-delay: var(--glyph-delay, 0ms), calc(var(--glyph-delay, 0ms) + 0.18s);
-  }
-
-  .glyph-cta-standard:not(:disabled):hover .glyph-cta-label {
-    color: #ffffff !important;
-  }
-}
-
-@media (max-width: 767px), (hover: none), (pointer: coarse) {
-  .glyph-cta-rect {
-    transition: none !important;
-  }
-
-  .glyph-cta-reversed .glyph-cta-rect {
-    transform: scaleY(1) !important;
-  }
-
-  .glyph-cta-reversed .glyph-cta-label {
-    color: #ffffff !important;
-  }
-
-  .glyph-cta-standard .glyph-cta-rect {
-    transform: scaleY(0) !important;
-  }
-
-  .glyph-cta-standard .glyph-cta-label {
-    color: var(--btn-stroke) !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .glyph-cta-rect {
-    transition: none;
-  }
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
