@@ -370,6 +370,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
       {/* Warm WhatsApp Wallpaper Tape Stream — full-width WhatsApp Desktop framing */}
       <div
         ref={scrollContainerRef}
+        data-chat-scroll="true"
         className={`flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 ${
           keypadOpen ? "pb-[370px] md:pb-4" : "pb-[125px] md:pb-4"
         }`}
@@ -714,4 +715,4 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
   )
 }
 
-export default CalculatorView
+export default React.memo(CalculatorView)

@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" fill="#ffffff"/>
-  <rect x="2" y="2" width="60" height="60" stroke="#0f0f11" stroke-width="4"/>
-  <!-- Architectural T ledger mark -->
-  <rect x="12" y="13" width="40" height="8" fill="#0f0f11"/>
-  <rect x="28" y="21" width="8" height="30" fill="#0f0f11"/>
-  <!-- Signature 5-step Cobalt Blue accent bar (bottom-right ledger trace) -->
-  <rect x="40" y="27" width="12" height="4" fill="#0052ff"/>
-  <rect x="40" y="33" width="12" height="4" fill="#2563eb"/>
-  <rect x="40" y="39" width="12" height="4" fill="#3b82f6"/>
-  <rect x="40" y="45" width="12" height="6" fill="#70aaff"/>
-  <!-- Ledger left hairline accent -->
-  <rect x="12" y="27" width="12" height="3" fill="#0052ff"/>
-  <rect x="12" y="34" width="8" height="3" fill="#e4e4e7"/>
-  <rect x="12" y="41" width="10" height="3" fill="#e4e4e7"/>
-  <rect x="12" y="48" width="12" height="3" fill="#e4e4e7"/>
+  <defs>
+    <linearGradient id="traceBg" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E7EF8"/>
+      <stop offset="100%" stop-color="#005FD1"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#traceBg)"/>
+  <!-- White rounded speech bubble -->
+  <path d="M21 15h22c5.5 0 10 4.5 10 10v11c0 5.5-4.5 10-10 10H27.5l-7.2 5.4c-.9.7-2.2-.1-1.9-1.2l1.4-4.5C15.8 44.5 11 40.7 11 36V25c0-5.5 4.5-10 10-10z" fill="#FFFFFF"/>
+  <!-- Carved T curving into 3 trace dots -->
+  <path d="M21.5 24.5h12.5" stroke="#066EE6" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M27.7 24.5v10.2c0 3 2.1 4.6 4.7 3.7" stroke="#066EE6" stroke-width="3.6" stroke-linecap="round"/>
+  <circle cx="37.2" cy="35.3" r="1.95" fill="#066EE6"/>
+  <circle cx="40.9" cy="31.5" r="1.95" fill="#066EE6"/>
+  <circle cx="44.5" cy="27.6" r="1.95" fill="#066EE6"/>
 </svg>

@@ -1546,4 +1546,4 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   )
 }
 
-export default DatabaseView
+export default React.memo(DatabaseView)

@@ -685,6 +685,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Warm WhatsApp Wallpaper Message Canvas — full-width WhatsApp Desktop framing */}
       <div
         ref={scrollContainerRef}
+        data-chat-scroll="true"
         className="flex-1 md:overflow-y-auto wa-wallpaper ios-header-offset px-3 sm:px-6 lg:px-10 pb-[88px] md:pb-4"
       >
         <div className="w-full pt-3 md:pt-4 space-y-2.5">
@@ -945,4 +946,4 @@ export const ChatView: React.FC<ChatViewProps> = ({
   )
 }
 
-export default ChatView
+export default React.memo(ChatView)

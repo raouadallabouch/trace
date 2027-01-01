@@ -602,4 +602,4 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   )
 }
 
-export default ChannelSidebar
+export default React.memo(ChannelSidebar)

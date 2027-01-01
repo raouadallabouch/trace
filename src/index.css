@@ -195,6 +195,13 @@ html.dark .wa-bubble-shadow {
   }
 }
 
+.gpu-layer {
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  contain: layout style paint;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
