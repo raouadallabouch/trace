@@ -76,7 +76,7 @@ type SettingsSubPage =
   | "storage"
   | "reset"
 
-const MEMORY_CATEGORIES = ["Work", "Study", "Income", "Living", "Goal", "Preference"] as const
+const MEMORY_CATEGORIES = ["Work", "Study", "Living", "Household", "Goal", "Preference"] as const
 
 const CURRENCY_PRESETS = ["MAD", "USD", "EUR", "GBP", "SAR", "AED"]
 
@@ -1480,8 +1480,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       onClick={() => void toggleSecretVisibility(showKey, setShowKey)}
                       className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
-                      aria-label={showKey ? "Hide API key" : `Show API key (${bioLabel})`}
-                      title={showKey ? "Hide" : `Show (${bioLabel})`}
+                      aria-label={showKey ? "Hide API key" : "Show API key"}
+                      title={showKey ? "Hide" : "Show"}
                     >
                       {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -1494,8 +1494,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
                           : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
                       }`}
-                      aria-label={`Copy API key (${bioLabel})`}
-                      title={readyCopySlot === "api" ? "Tap to copy now" : `Copy (${bioLabel})`}
+                      aria-label="Copy API key"
+                      title={readyCopySlot === "api" ? "Tap to copy now" : "Copy"}
                     >
                       {copiedSecret === "api" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
@@ -1508,7 +1508,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
                 <p className="text-[12px] text-[var(--wa-muted)]">
-                  Stored only on this device. Viewing, copying, or saving requires {bioLabel}.
+                  Stored only on this device.
                 </p>
               </div>
 
@@ -1661,7 +1661,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       dir="auto"
                       value={newMemContent}
                       onChange={(e) => setNewMemContent(e.target.value)}
-                      placeholder="Concise context note (e.g. university, job, recurring financial setup)..."
+                      placeholder="One durable personal fact (work, study, living situation, preference)..."
                       className="w-full px-3 py-2.5 rounded-[10px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] text-[15px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-none"
                     />
                     <button
@@ -1669,8 +1669,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       disabled={!newMemContent.trim()}
                       className="w-full min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#5856d6] hover:opacity-90 disabled:opacity-45 text-white text-[15px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity"
                     >
-                      <Fingerprint className="w-4 h-4" />
-                      <span>Save Memory ({bioLabel})</span>
+                      <span>Save Memory</span>
                     </button>
                   </form>
                 )}
@@ -1735,7 +1734,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   onClick={() => void handleSaveMemoryEdit(item)}
                                   className="px-4 py-1.5 rounded-full bg-[var(--wa-blue)] text-white text-[13.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 >
-                                  <Fingerprint className="w-3.5 h-3.5" />
                                   <span>Save</span>
                                 </button>
                               </div>
@@ -1829,8 +1827,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     disabled={readOnlyOffline}
                     className="w-full min-h-[48px] px-4 py-2.5 rounded-[12px] bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] text-white text-[15.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <Fingerprint className="w-4 h-4" />
-                    <span>Save Instructions ({bioLabel})</span>
+                    <span>Save Instructions</span>
                   </button>
                 </form>
 
@@ -1981,8 +1978,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       onClick={() => void toggleSecretVisibility(showTursoUrl, setShowTursoUrl)}
                       className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
-                      aria-label={showTursoUrl ? "Hide database URL" : `Show database URL (${bioLabel})`}
-                      title={showTursoUrl ? "Hide" : `Show (${bioLabel})`}
+                      aria-label={showTursoUrl ? "Hide database URL" : "Show database URL"}
+                      title={showTursoUrl ? "Hide" : "Show"}
                     >
                       {showTursoUrl ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -1995,8 +1992,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
                           : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
                       }`}
-                      aria-label={`Copy database URL (${bioLabel})`}
-                      title={readyCopySlot === "url" ? "Tap to copy now" : `Copy (${bioLabel})`}
+                      aria-label="Copy database URL"
+                      title={readyCopySlot === "url" ? "Tap to copy now" : "Copy"}
                     >
                       {copiedSecret === "url" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
@@ -2028,8 +2025,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       onClick={() => void toggleSecretVisibility(showTursoToken, setShowTursoToken)}
                       className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
-                      aria-label={showTursoToken ? "Hide auth token" : `Show auth token (${bioLabel})`}
-                      title={showTursoToken ? "Hide" : `Show (${bioLabel})`}
+                      aria-label={showTursoToken ? "Hide auth token" : "Show auth token"}
+                      title={showTursoToken ? "Hide" : "Show"}
                     >
                       {showTursoToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -2042,8 +2039,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
                           : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
                       }`}
-                      aria-label={`Copy auth token (${bioLabel})`}
-                      title={readyCopySlot === "token" ? "Tap to copy now" : `Copy (${bioLabel})`}
+                      aria-label="Copy auth token"
+                      title={readyCopySlot === "token" ? "Tap to copy now" : "Copy"}
                     >
                       {copiedSecret === "token" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
@@ -2085,8 +2082,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       onClick={() => void toggleSecretVisibility(showTursoKey, setShowTursoKey)}
                       className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--wa-muted)] hover:text-[var(--wa-ink)] hover:bg-[var(--wa-surface-active)] cursor-pointer transition-colors"
-                      aria-label={showTursoKey ? "Hide encryption key" : `Show encryption key (${bioLabel})`}
-                      title={showTursoKey ? "Hide" : `Show (${bioLabel})`}
+                      aria-label={showTursoKey ? "Hide encryption key" : "Show encryption key"}
+                      title={showTursoKey ? "Hide" : "Show"}
                     >
                       {showTursoKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -2099,8 +2096,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? "px-2 bg-[var(--wa-blue)] text-white text-[11.5px] font-semibold"
                           : "w-8 text-[var(--wa-muted)] hover:text-[var(--wa-blue)] hover:bg-[var(--wa-surface-active)]"
                       }`}
-                      aria-label={`Copy encryption key (${bioLabel})`}
-                      title={readyCopySlot === "key" ? "Tap to copy now" : `Copy (${bioLabel})`}
+                      aria-label="Copy encryption key"
+                      title={readyCopySlot === "key" ? "Tap to copy now" : "Copy"}
                     >
                       {copiedSecret === "key" ? (
                         <Check className="w-4 h-4 text-[var(--wa-green-text)]" />
@@ -2113,8 +2110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
                 <p className="text-[12px] text-[var(--wa-muted)]">
-                  Encrypts every change on your device before sending to Turso. Viewing or copying
-                  any credential requires {bioLabel}.
+                  Encrypts every change on your device before sending to Turso.
                 </p>
               </div>
 
@@ -2293,8 +2289,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() => void handleClearAllChats()}
                     className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Fingerprint className="w-4 h-4" />
-                    <span>Confirm Clear ({bioLabel})</span>
+                    <span>Confirm Clear</span>
                   </button>
                   <button
                     type="button"
@@ -2331,8 +2326,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() => void handleResetDatabase()}
                     className="px-4 py-2 rounded-full bg-[#f12634] text-white text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Fingerprint className="w-4 h-4" />
-                    <span>Confirm Wipe ({bioLabel})</span>
+                    <span>Confirm Wipe</span>
                   </button>
                   <button
                     type="button"

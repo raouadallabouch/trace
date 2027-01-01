@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Fingerprint,
   Loader2,
   Lock,
   RotateCcw,
@@ -26,7 +25,6 @@ import { runAccountantTurn } from "@/ai/deepseekClient"
 import type { ProposedWriteAction } from "@/ai/tools"
 import {
   getDeviceBiometricLabel,
-  loadStoredPasskey,
   verifyActionPasskey,
 } from "@/lib/biometrics"
 import { detectDirection, formatMoney, hasArabic } from "@/lib/rtl"
@@ -389,7 +387,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const inputHasArabic = hasArabic(input)
   const bioLabel = getDeviceBiometricLabel()
-  const hasEnrolledPasskey = Boolean(loadStoredPasskey())
 
   const getDistanceFromBottom = (): number => {
     if (typeof window === "undefined") return 0
@@ -990,7 +987,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </div>
                       ) : (
                         <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-blue)]/15 text-[var(--wa-blue)] flex items-center justify-center shrink-0">
-                          <Fingerprint className="w-4 h-4" />
+                          <Check className="w-4 h-4" />
                         </div>
                       )}
                       <div className="min-w-0">
@@ -1006,7 +1003,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 : "Approve Change"}
                         </p>
                         <p className="text-[12px] text-[var(--wa-muted)] leading-tight mt-0.5">
-                          Verify with {bioLabel} before Trace applies this
+                          Review before Trace applies this
                         </p>
                       </div>
                     </div>
@@ -1144,17 +1141,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             : "bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)]"
                         }`}
                       >
-                        {approvalBusy ? (
+                        {approvalBusy && (
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                        ) : (
-                          <Fingerprint className="w-4 h-4 shrink-0" />
                         )}
                         <span>
-                          {approvalBusy
-                            ? `Checking ${bioLabel}...`
-                            : hasEnrolledPasskey
-                              ? `Approve (${bioLabel})`
-                              : `Set up & Approve (${bioLabel})`}
+                          {approvalBusy ? "Confirming..." : "Approve"}
                         </span>
                       </button>
 
