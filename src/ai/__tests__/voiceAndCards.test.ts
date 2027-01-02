@@ -4,6 +4,7 @@ import { MemoryPersistence } from "@/db/persistence"
 import { TraceSqliteEngine } from "@/db/sqliteEngine"
 import {
   buildGeminiTranscriptionConfig,
+  detectAudioMimeTypeFromBytes,
   extractGeminiTranscriptText,
   formatVoicePromptForAi,
   GEMINI_TRANSCRIBE_MODEL,
@@ -54,7 +55,7 @@ describe("Gemini Transcribe 1 voice client & Rich Chat Cards", () => {
       customVocabulary: ["L'Bankalik", "1337", "Attijari"],
     })
     expect(smartCfg).toEqual({
-      language: "ar-MA",
+      language_codes: ["ar-MA"],
       mode: { type: "smart" },
       custom_vocabulary: ["L'Bankalik", "1337", "Attijari"],
     })
@@ -68,13 +69,134 @@ describe("Gemini Transcribe 1 voice client & Rich Chat Cards", () => {
       customVocabulary: ["ShouldBeOmitted"],
     })
     expect(alignedCfg).toEqual({
-      language: "en-US",
+      language_codes: ["en-US"],
       mode: {
         type: "verbatim",
         timestamp_granularities: ["word"],
         diarization_mode: "speaker",
       },
     })
+  })
+
+  it("sniffs real audio container magic bytes and parses all Interactions API transcript shapes", async () => {
+    // ISO BMFF MP4 ("....ftyp") even if Safari reports "video/mp4" or ""
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32])
+    expect(detectAudioMimeTypeFromBytes(mp4Bytes)).toBe("audio/mp4")
+    expect(normalizeAudioMimeType("video/mp4", mp4Bytes)).toBe("audio/mp4")
+    expect(normalizeAudioMimeType("", mp4Bytes)).toBe("audio/mp4")
+    expect(normalizeAudioMimeType("video/mp4")).toBe("audio/mp4")
+
+    // EBML WebM header
+    const webmBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42])
+    expect(detectAudioMimeTypeFromBytes(webmBytes)).toBe("audio/webm")
+    expect(normalizeAudioMimeType("application/octet-stream", webmBytes)).toBe("audio/webm")
+
+    // OggS / RIFF WAVE / FLAC / MP3
+    expect(detectAudioMimeTypeFromBytes(new Uint8Array([0x4f, 0x67, 0x67, 0x53]))).toBe("audio/ogg")
+    expect(
+      detectAudioMimeTypeFromBytes(
+        new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
+      )
+    ).toBe("audio/wav")
+    expect(detectAudioMimeTypeFromBytes(new Uint8Array([0x66, 0x4c, 0x61, 0x43]))).toBe("audio/flac")
+    expect(detectAudioMimeTypeFromBytes(new Uint8Array([0x49, 0x44, 0x33, 0x04]))).toBe("audio/mpeg")
+
+    // Parser skips thought/user_input steps and reads transcription/model_output steps
+    expect(
+      extractGeminiTranscriptText({
+        steps: [
+          { type: "thought", content: [{ type: "thought", text: "internal reasoning" }] },
+          { type: "user_input", content: [{ type: "audio", data: "..." }] },
+          { type: "transcription", content: [{ type: "transcript", transcript: "Paid 25 dirhams." }] },
+        ],
+      })
+    ).toBe("Paid 25 dirhams.")
+
+    // Reconstructs from word_info annotations if content.text is absent
+    expect(
+      extractGeminiTranscriptText({
+        steps: [
+          {
+            type: "model_output",
+            content: [
+              {
+                annotations: [
+                  { type: "word_info", text: "Spent" },
+                  { type: "word_info", text: "15" },
+                  { type: "word_info", text: "MAD" },
+                  { type: "word_info", text: "." },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+    ).toBe("Spent 15 MAD.")
+
+    // Handles wrapped envelopes and candidates fallback
+    expect(
+      extractGeminiTranscriptText({
+        interaction: {
+          outputs: [{ content: [{ type: "text", text: "Wrapped transcript." }] }],
+        },
+      })
+    ).toBe("Wrapped transcript.")
+    expect(
+      extractGeminiTranscriptText({
+        candidates: [{ content: { parts: [{ text: "Candidate transcript." }] } }],
+      })
+    ).toBe("Candidate transcript.")
+
+    // Polls async in_progress interaction until completed
+    let callCount = 0
+    const pollingFetch: typeof fetch = async (url, init) => {
+      callCount++
+      if (callCount === 1) {
+        expect(init?.method).toBe("POST")
+        return new Response(
+          JSON.stringify({ id: "int_abc123", status: "in_progress" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      expect(String(url)).toContain("/interactions/int_abc123")
+      expect(init?.method).toBe("GET")
+      return new Response(
+        JSON.stringify({
+          id: "int_abc123",
+          status: "completed",
+          steps: [{ type: "model_output", content: [{ type: "text", text: "Polled result." }] }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
+    const polled = await transcribeVoiceAudio({
+      audioBytes: mp4Bytes,
+      mimeType: "video/mp4",
+      settings: { ...createDefaultVoiceTranscriptionSettings(), apiKey: "AIza-poll-key" },
+      fetchImpl: pollingFetch,
+    })
+    expect(callCount).toBe(2)
+    expect(polled.transcript).toBe("Polled result.")
+
+    // Throws explicit error when interaction returns status: "failed" instead of faking empty speech
+    const failedFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: "int_fail",
+          status: "failed",
+          error: { message: "Unsupported audio codec" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    await expect(
+      transcribeVoiceAudio({
+        audioBytes: mp4Bytes,
+        mimeType: "audio/mp4",
+        settings: { ...createDefaultVoiceTranscriptionSettings(), apiKey: "AIza-fail-key" },
+        fetchImpl: failedFetch,
+      })
+    ).rejects.toThrow("Unsupported audio codec")
   })
 
   it("sends inline base64 audio to /v1beta/interactions with x-goog-api-key and parses steps[].content[].text", async () => {

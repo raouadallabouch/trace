@@ -96,8 +96,10 @@ export class VoiceAudioRecorder {
     this.stream = stream
 
     const mime = pickBestAudioMimeType()
+    const isMp4 = mime.startsWith("audio/mp4")
     const options: MediaRecorderOptions = {
-      audioBitsPerSecond: 24000, // WhatsApp voice note bitrate (~3 KB/sec)
+      // 32 kbps for AAC/MP4 (clean on Apple hardware encoder), 24 kbps for Opus/WebM
+      audioBitsPerSecond: isMp4 ? 32000 : 24000,
       ...(mime ? { mimeType: mime } : {}),
     }
 
@@ -108,7 +110,8 @@ export class VoiceAudioRecorder {
       recorder = new MediaRecorder(stream)
     }
     this.recorder = recorder
-    this.activeMimeType = recorder.mimeType || mime || "audio/webm"
+    const rawRecMime = recorder.mimeType || mime || "audio/webm"
+    this.activeMimeType = rawRecMime.replace(/^video\//i, "audio/")
 
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
@@ -262,7 +265,8 @@ export class VoiceAudioRecorder {
       }
     })
 
-    const mimeType = blob.type || this.activeMimeType || "audio/webm"
+    const rawFinalMime = blob.type || this.activeMimeType || "audio/webm"
+    const mimeType = rawFinalMime.replace(/^video\//i, "audio/")
     const arrayBuffer = await blob.arrayBuffer()
     const bytes = new Uint8Array(arrayBuffer)
     const waveform = downsampleWaveform(this.rawPeaks, TARGET_BAR_COUNT)

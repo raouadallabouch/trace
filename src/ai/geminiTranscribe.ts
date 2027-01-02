@@ -36,20 +36,113 @@ export const VOICE_LANGUAGE_OPTIONS: ReadonlyArray<{ code: string; label: string
   { code: "ko-KR", label: "Korean" },
 ]
 
-export function normalizeAudioMimeType(rawMime: string): string {
-  const base = (rawMime || "audio/webm").split(";")[0].trim().toLowerCase()
+export function detectAudioMimeTypeFromBytes(bytes?: Uint8Array): string | null {
+  if (!bytes || bytes.byteLength < 4) return null
+
+  // EBML header -> WebM / Matroska (0x1A 0x45 0xDF 0xA3)
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return "audio/webm"
+  }
+
+  // ISO Base Media File Format -> MP4 / M4A ("ftyp" at offset 4)
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return "audio/mp4"
+  }
+
+  // Ogg container ("OggS")
+  if (
+    bytes[0] === 0x4f &&
+    bytes[1] === 0x67 &&
+    bytes[2] === 0x67 &&
+    bytes[3] === 0x53
+  ) {
+    return "audio/ogg"
+  }
+
+  // RIFF WAVE ("RIFF....WAVE")
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45
+  ) {
+    return "audio/wav"
+  }
+
+  // FLAC ("fLaC")
+  if (
+    bytes[0] === 0x66 &&
+    bytes[1] === 0x4c &&
+    bytes[2] === 0x61 &&
+    bytes[3] === 0x43
+  ) {
+    return "audio/flac"
+  }
+
+  // MP3 ("ID3" tag or MPEG sync frame 0xFF 0xFB / 0xFF 0xF3 / 0xFF 0xF2)
+  if (
+    (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+    (bytes[0] === 0xff && (bytes[1] === 0xfb || bytes[1] === 0xf3 || bytes[1] === 0xf2))
+  ) {
+    return "audio/mpeg"
+  }
+
+  // Raw ADTS AAC (0xFF 0xF1 or 0xFF 0xF9)
+  if (bytes[0] === 0xff && (bytes[1] === 0xf1 || bytes[1] === 0xf9)) {
+    return "audio/aac"
+  }
+
+  return null
+}
+
+export function normalizeAudioMimeType(rawMime: string, audioBytes?: Uint8Array): string {
+  // Trust actual container magic bytes first (prevents Safari video/mp4 or empty MIME mismatches)
+  const sniffed = detectAudioMimeTypeFromBytes(audioBytes)
+  if (sniffed) return sniffed
+
+  const base = (rawMime || "").split(";")[0].trim().toLowerCase()
   if (
     base === "audio/mp4" ||
-    base === "audio/mpeg" ||
-    base === "audio/mp3" ||
-    base === "audio/wav" ||
-    base === "audio/webm" ||
-    base === "audio/ogg" ||
-    base === "audio/aac" ||
-    base === "audio/flac" ||
-    base === "audio/x-m4a"
+    base === "audio/x-m4a" ||
+    base === "audio/m4a" ||
+    base === "audio/mp4a-latm" ||
+    base === "video/mp4"
   ) {
-    return base === "audio/x-m4a" ? "audio/mp4" : base
+    return "audio/mp4"
+  }
+  if (base === "audio/webm" || base === "video/webm") {
+    return "audio/webm"
+  }
+  if (base === "audio/mpeg" || base === "audio/mp3") {
+    return "audio/mpeg"
+  }
+  if (base === "audio/wav" || base === "audio/x-wav" || base === "audio/wave") {
+    return "audio/wav"
+  }
+  if (base === "audio/ogg" || base === "video/ogg") {
+    return "audio/ogg"
+  }
+  if (base === "audio/aac" || base === "audio/x-aac") {
+    return "audio/aac"
+  }
+  if (base === "audio/flac" || base === "audio/x-flac") {
+    return "audio/flac"
   }
   return "audio/webm"
 }
@@ -79,7 +172,7 @@ export function buildGeminiTranscriptionConfig(
   const config: Record<string, unknown> = {}
 
   if (settings.language && settings.language !== "auto") {
-    config.language = settings.language
+    config.language_codes = [settings.language]
   }
 
   const hasCustomVocab = Array.isArray(settings.customVocabulary) && settings.customVocabulary.length > 0
@@ -108,62 +201,217 @@ export function buildGeminiTranscriptionConfig(
   return config
 }
 
+const IGNORED_STEP_OR_CONTENT_TYPES = new Set([
+  "thought",
+  "reasoning",
+  "thinking",
+  "tool_call",
+  "function_call",
+  "tool_result",
+  "function_result",
+  "user_input",
+  "input",
+  "audio",
+  "image",
+  "file",
+])
+
+function isIgnoredBlockType(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  return IGNORED_STEP_OR_CONTENT_TYPES.has(value.trim().toLowerCase())
+}
+
+function joinWordAnnotations(items: unknown[]): string {
+  const words: string[] = []
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const raw =
+      typeof rec.text === "string"
+        ? rec.text
+        : typeof rec.word === "string"
+          ? rec.word
+          : typeof rec.transcript === "string"
+            ? rec.transcript
+            : ""
+    const trimmed = raw.trim()
+    if (trimmed) words.push(trimmed)
+  }
+  return words.join(" ").replace(/\s+([.,!?;:،؟])/g, "$1").trim()
+}
+
+function extractTextFromContentNode(node: unknown, depth = 0): string[] {
+  if (depth > 8 || node == null) return []
+  if (typeof node === "string") {
+    const trimmed = node.trim()
+    return trimmed ? [trimmed] : []
+  }
+  if (Array.isArray(node)) {
+    const out: string[] = []
+    for (const item of node) {
+      out.push(...extractTextFromContentNode(item, depth + 1))
+    }
+    return out
+  }
+  if (typeof node !== "object") return []
+
+  const rec = node as Record<string, unknown>
+  if (isIgnoredBlockType(rec.type) || isIgnoredBlockType(rec.role) || rec.thought === true) {
+    return []
+  }
+
+  const directKeys = ["output_text", "transcript", "text", "value"] as const
+  for (const key of directKeys) {
+    if (typeof rec[key] === "string" && rec[key].trim()) {
+      return [rec[key].trim()]
+    }
+  }
+
+  const nested: string[] = []
+  if (rec.content !== undefined) {
+    nested.push(...extractTextFromContentNode(rec.content, depth + 1))
+  }
+  if (rec.parts !== undefined) {
+    nested.push(...extractTextFromContentNode(rec.parts, depth + 1))
+  }
+  if (rec.segments !== undefined) {
+    nested.push(...extractTextFromContentNode(rec.segments, depth + 1))
+  }
+  if (nested.length > 0) return nested
+
+  // Fallback: reconstruct transcript from word-level annotations / words arrays
+  if (Array.isArray(rec.annotations)) {
+    const joined = joinWordAnnotations(rec.annotations)
+    if (joined) return [joined]
+  }
+  if (Array.isArray(rec.words)) {
+    const joined = joinWordAnnotations(rec.words)
+    if (joined) return [joined]
+  }
+
+  return []
+}
+
 /**
- * Extracts clean transcript text from `POST /v1beta/interactions` responses,
- * supporting both the current `steps[].content[].text` schema and fallback shapes.
+ * Extracts clean transcript text from `POST /v1beta/interactions` responses across
+ * `output_text`, `steps[]`, `outputs[]`, `candidates[]`, word annotations, and
+ * wrapper envelopes (`interaction` / `result` / `response`).
  */
 export function extractGeminiTranscriptText(payload: unknown): string {
+  if (typeof payload === "string") return payload.trim()
   if (!payload || typeof payload !== "object") return ""
   const rec = payload as Record<string, unknown>
 
-  if (typeof rec.output_text === "string" && rec.output_text.trim()) {
-    return rec.output_text.trim()
+  // Unwrap envelope if nested
+  for (const envelopeKey of ["interaction", "result", "response", "data"] as const) {
+    if (rec[envelopeKey] && typeof rec[envelopeKey] === "object") {
+      const unwrapped = extractGeminiTranscriptText(rec[envelopeKey])
+      if (unwrapped) return unwrapped
+    }
   }
 
-  const chunks: string[] = []
+  // 1. Direct root string fields
+  for (const key of ["output_text", "transcript", "text"] as const) {
+    if (typeof rec[key] === "string" && rec[key].trim()) {
+      return rec[key].trim()
+    }
+  }
 
-  // Current 2026+ Interactions API schema: steps[] -> model_output -> content[] -> text
+  // 2. Current Interactions API `steps[]` array (skips thought/tool/user_input steps)
   if (Array.isArray(rec.steps)) {
+    const stepChunks: string[] = []
     for (const step of rec.steps) {
-      if (!step || typeof step !== "object") continue
-      const s = step as Record<string, unknown>
-      if (s.type && s.type !== "model_output" && s.type !== "output") continue
-      if (Array.isArray(s.content)) {
-        for (const item of s.content) {
-          if (item && typeof item === "object") {
-            const c = item as Record<string, unknown>
-            if (typeof c.text === "string" && c.text.trim()) {
-              chunks.push(c.text.trim())
-            }
-          }
-        }
-      } else if (typeof s.text === "string" && s.text.trim()) {
-        chunks.push(s.text.trim())
-      }
+      stepChunks.push(...extractTextFromContentNode(step))
+    }
+    if (stepChunks.length > 0) {
+      return stepChunks.join("\n").trim()
     }
   }
 
-  // Legacy / alternate outputs[] shape fallback
-  if (chunks.length === 0 && Array.isArray(rec.outputs)) {
+  // 3. Legacy / alternate `outputs[]` array
+  if (Array.isArray(rec.outputs)) {
+    const outChunks: string[] = []
     for (const out of rec.outputs) {
-      if (!out || typeof out !== "object") continue
-      const o = out as Record<string, unknown>
-      if (typeof o.text === "string" && o.text.trim()) {
-        chunks.push(o.text.trim())
-      } else if (Array.isArray(o.content)) {
-        for (const item of o.content) {
-          if (item && typeof item === "object") {
-            const c = item as Record<string, unknown>
-            if (typeof c.text === "string" && c.text.trim()) {
-              chunks.push(c.text.trim())
-            }
-          }
-        }
-      }
+      outChunks.push(...extractTextFromContentNode(out))
+    }
+    if (outChunks.length > 0) {
+      return outChunks.join("\n").trim()
     }
   }
 
-  return chunks.join("\n").trim()
+  // 4. `candidates[]` / `content` fallback
+  if (Array.isArray(rec.candidates)) {
+    const candChunks: string[] = []
+    for (const cand of rec.candidates) {
+      candChunks.push(...extractTextFromContentNode(cand))
+    }
+    if (candChunks.length > 0) {
+      return candChunks.join("\n").trim()
+    }
+  }
+
+  if (rec.content !== undefined) {
+    const contentChunks = extractTextFromContentNode(rec.content)
+    if (contentChunks.length > 0) {
+      return contentChunks.join("\n").trim()
+    }
+  }
+
+  return ""
+}
+
+function extractInteractionFailureMessage(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null
+  const rec = payload as Record<string, unknown>
+
+  const errObj = rec.error
+  if (errObj && typeof errObj === "object") {
+    const msg = (errObj as Record<string, unknown>).message
+    if (typeof msg === "string" && msg.trim()) {
+      return msg.trim().slice(0, 160)
+    }
+    return "Transcription failed on Google's servers. Try sending again."
+  }
+
+  if (typeof rec.status === "string") {
+    const status = rec.status.trim().toLowerCase()
+    if (status === "failed" || status === "cancelled" || status === "canceled" || status === "error") {
+      return "Transcription failed on Google's servers. Try sending again."
+    }
+  }
+
+  return null
+}
+
+function isPendingInteraction(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null
+  const rec = payload as Record<string, unknown>
+  const status = typeof rec.status === "string" ? rec.status.trim().toLowerCase() : ""
+  const id = typeof rec.id === "string" ? rec.id.trim() : ""
+  if (
+    id &&
+    (status === "in_progress" || status === "queued" || status === "pending" || status === "running")
+  ) {
+    return id
+  }
+  return null
+}
+
+async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError")
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException("Aborted", "AbortError"))
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 function classifyGeminiError(status: number, bodyText: string): string {
@@ -200,7 +448,7 @@ export async function transcribeVoiceAudio(
   }
 
   const fetchImpl = input.fetchImpl ?? fetch
-  const mimeType = normalizeAudioMimeType(input.mimeType)
+  const mimeType = normalizeAudioMimeType(input.mimeType, input.audioBytes)
   const base64Audio = uint8ToBase64(input.audioBytes)
   const transcriptionConfig = buildGeminiTranscriptionConfig(input.settings)
 
@@ -232,7 +480,61 @@ export async function transcribeVoiceAudio(
     throw new Error(classifyGeminiError(res.status, errText))
   }
 
-  const json = (await res.json()) as unknown
+  let json: unknown
+  try {
+    json = await res.json()
+  } catch {
+    throw new Error("Received an unreadable response from Google transcription.")
+  }
+
+  // Poll if the beta Interactions API returns an async in_progress handle
+  const maxPolls = 12
+  for (let attempt = 0; attempt < maxPolls; attempt++) {
+    const failureMsg = extractInteractionFailureMessage(json)
+    if (failureMsg) {
+      throw new Error(failureMsg)
+    }
+
+    const existingText = extractGeminiTranscriptText(json)
+    if (existingText) {
+      return {
+        transcript: existingText,
+        rawDurationMs: Date.now() - startedAt,
+      }
+    }
+
+    const pendingId = isPendingInteraction(json)
+    if (!pendingId) break
+
+    const delayMs = input.fetchImpl ? 10 : Math.min(1200, 350 + attempt * 150)
+    await waitWithAbort(delayMs, input.signal)
+
+    const pollRes = await fetchImpl(
+      `${GEMINI_API_BASE_URL}/interactions/${encodeURIComponent(pendingId)}`,
+      {
+        method: "GET",
+        headers: {
+          "x-goog-api-key": apiKey,
+        },
+        signal: input.signal,
+      }
+    )
+    if (!pollRes.ok) {
+      const errText = await pollRes.text().catch(() => "")
+      throw new Error(classifyGeminiError(pollRes.status, errText))
+    }
+    try {
+      json = await pollRes.json()
+    } catch {
+      throw new Error("Received an unreadable response while checking transcription status.")
+    }
+  }
+
+  const finalFailure = extractInteractionFailureMessage(json)
+  if (finalFailure) {
+    throw new Error(finalFailure)
+  }
+
   const transcript = extractGeminiTranscriptText(json)
   return {
     transcript,
