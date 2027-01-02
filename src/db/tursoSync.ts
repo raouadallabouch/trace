@@ -3,6 +3,7 @@ import { decryptVaultPayload, encryptVaultPayload } from "@/lib/crypto"
 import type {
   AiMemoryItem,
   ChatMessage,
+  SystemPromptOverrides,
   TokenUsage,
   UserProfile,
   VoiceTranscriptionSettings,
@@ -57,6 +58,7 @@ export interface EncryptedCheckpointBundle {
   profile: UserProfile
   defaultCurrency: string | null
   customInstructions?: string
+  systemPromptOverrides?: SystemPromptOverrides
   aiMemories?: AiMemoryItem[]
   tokenUsageTotals?: TokenUsage
   voicePrefs?: SyncedVoicePrefs
@@ -76,6 +78,7 @@ export type EncryptedWalOp =
       profile: UserProfile
       defaultCurrency: string | null
       customInstructions?: string
+      systemPromptOverrides?: SystemPromptOverrides
       aiMemories?: AiMemoryItem[]
       tokenUsageTotals?: TokenUsage
       voicePrefs?: SyncedVoicePrefs

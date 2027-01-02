@@ -24,6 +24,7 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -40,7 +41,12 @@ import {
   testGeminiTranscribeConnection,
   VOICE_LANGUAGE_OPTIONS,
 } from "@/ai/geminiTranscribe"
-import { getBuiltInSystemRulesOverview } from "@/ai/systemPrompt"
+import {
+  DEFAULT_SYSTEM_PROMPT_SECTIONS,
+  getEffectiveSystemPromptSection,
+  isSystemPromptSectionCustomized,
+  SYSTEM_PROMPT_SECTION_META,
+} from "@/ai/systemPrompt"
 import {
   disableLaunchLockOnly,
   enrollBiometricLock,
@@ -59,7 +65,13 @@ import {
 } from "@/lib/storage"
 import { applyThemeMode } from "@/lib/theme"
 import { normalizeCurrencyCode } from "@/lib/rtl"
-import type { AiMemoryItem, AppSettings, GenderOption, ThemeMode } from "@/types"
+import type {
+  AiMemoryItem,
+  AppSettings,
+  GenderOption,
+  SystemPromptSectionKey,
+  ThemeMode,
+} from "@/types"
 
 interface SettingsViewProps {
   engine: TraceSqliteEngine
@@ -374,6 +386,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editMemContent, setEditMemContent] = useState("")
   const [editMemCategory, setEditMemCategory] = useState("")
   const [showBuiltInRules, setShowBuiltInRules] = useState(false)
+  const [activeCoreRuleTab, setActiveCoreRuleTab] = useState<SystemPromptSectionKey>("shared")
+  const [coreRuleDrafts, setCoreRuleDrafts] = useState<Record<SystemPromptSectionKey, string>>(() => ({
+    shared: getEffectiveSystemPromptSection("shared", settings.systemPromptOverrides),
+    accountant: getEffectiveSystemPromptSection("accountant", settings.systemPromptOverrides),
+    analyst: getEffectiveSystemPromptSection("analyst", settings.systemPromptOverrides),
+    advisor: getEffectiveSystemPromptSection("advisor", settings.systemPromptOverrides),
+  }))
 
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<{ ok: boolean; text: string } | null>(null)
@@ -400,6 +419,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setGenderDraft(settings.profile.gender ?? "")
     setDobDraft(settings.profile.dateOfBirth ?? "")
     setCustomInstructionsDraft(settings.customInstructions ?? "")
+    setCoreRuleDrafts({
+      shared: getEffectiveSystemPromptSection("shared", settings.systemPromptOverrides),
+      accountant: getEffectiveSystemPromptSection("accountant", settings.systemPromptOverrides),
+      analyst: getEffectiveSystemPromptSection("analyst", settings.systemPromptOverrides),
+      advisor: getEffectiveSystemPromptSection("advisor", settings.systemPromptOverrides),
+    })
   }, [settings])
 
   useEffect(() => {
@@ -973,6 +998,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       notify(true, "Custom instructions saved.")
     } catch (err) {
       notify(false, err instanceof Error ? err.message : "Failed to save instructions.")
+    }
+  }
+
+  const handleSaveCoreRuleSection = async (key: SystemPromptSectionKey) => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to edit core rules.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      const trimmed = (coreRuleDrafts[key] ?? "").trim()
+      const defaultText = DEFAULT_SYSTEM_PROMPT_SECTIONS[key].trim()
+      const nextValue = !trimmed || trimmed === defaultText ? null : trimmed
+      updateSettings({
+        systemPromptOverrides: {
+          [key]: nextValue,
+        },
+      })
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      const label = SYSTEM_PROMPT_SECTION_META.find((m) => m.key === key)?.label ?? "Core"
+      notify(
+        true,
+        nextValue ? `${label} core rules saved.` : `${label} core rules restored to built-in default.`
+      )
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to save core rules.")
+    }
+  }
+
+  const handleResetCoreRuleSection = async (key: SystemPromptSectionKey) => {
+    if (readOnlyOffline) {
+      notify(false, "Offline Read-Only: reconnect to reset core rules.")
+      return
+    }
+    if (!(await confirmManualBiometric())) return
+    try {
+      updateSettings({
+        systemPromptOverrides: {
+          [key]: null,
+        },
+      })
+      setCoreRuleDrafts((prev) => ({
+        ...prev,
+        [key]: DEFAULT_SYSTEM_PROMPT_SECTIONS[key],
+      }))
+      if (engine.isCloudEnabled() && engine.isOnline()) {
+        await engine.syncMetaToCloud()
+      }
+      const label = SYSTEM_PROMPT_SECTION_META.find((m) => m.key === key)?.label ?? "Core"
+      notify(true, `${label} rules reset to built-in default.`)
+    } catch (err) {
+      notify(false, err instanceof Error ? err.message : "Failed to reset core rules.")
     }
   }
 
@@ -2329,37 +2408,147 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </form>
 
-                {/* Built-in System Rules Dynamic Reference */}
-                <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowBuiltInRules((v) => !v)}
-                    className="w-full px-4 py-3.5 flex items-center justify-between text-left text-[15px] font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors"
-                  >
-                    <span>Built-in Core System Rules</span>
-                    {showBuiltInRules ? (
-                      <ChevronDown className="w-4 h-4 text-[var(--wa-muted)]" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4 text-[var(--wa-muted)]" />
-                    )}
-                  </button>
-                  {showBuiltInRules && (
-                    <div className="px-4 pb-4 pt-1 border-t border-[var(--wa-divider)] space-y-3.5">
-                      {getBuiltInSystemRulesOverview().map((sec) => (
-                        <div key={sec.title} className="space-y-1.5">
-                          <p className="text-[12.5px] font-semibold uppercase tracking-wide text-[var(--wa-blue)]">
-                            {sec.title}
-                          </p>
-                          <ul className="space-y-1 text-[13.5px] text-[var(--wa-muted)] list-disc ps-5 leading-snug">
-                            {sec.bullets.map((b) => (
-                              <li key={b}>{b}</li>
-                            ))}
-                          </ul>
+                {/* Built-in Core System Rules (Live Single-Source-of-Truth Editor) */}
+                {(() => {
+                  const editedCount = SYSTEM_PROMPT_SECTION_META.filter((m) =>
+                    isSystemPromptSectionCustomized(m.key, settings.systemPromptOverrides)
+                  ).length
+                  const activeMeta =
+                    SYSTEM_PROMPT_SECTION_META.find((m) => m.key === activeCoreRuleTab) ??
+                    SYSTEM_PROMPT_SECTION_META[0]
+                  const activeDraft = coreRuleDrafts[activeCoreRuleTab] ?? ""
+                  const savedEffective = getEffectiveSystemPromptSection(
+                    activeCoreRuleTab,
+                    settings.systemPromptOverrides
+                  )
+                  const isDirty = activeDraft.trim() !== savedEffective.trim()
+                  const isCustomized = isSystemPromptSectionCustomized(
+                    activeCoreRuleTab,
+                    settings.systemPromptOverrides
+                  )
+                  const differsFromDefault =
+                    activeDraft.trim() !== DEFAULT_SYSTEM_PROMPT_SECTIONS[activeCoreRuleTab].trim()
+
+                  return (
+                    <div className="rounded-[12px] bg-[var(--wa-surface)] border border-[var(--wa-divider)] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setShowBuiltInRules((v) => !v)}
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left text-[15px] font-medium text-[var(--wa-ink)] hover:bg-[var(--wa-surface-hover)] cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="truncate">Built-in Core System Rules</span>
+                          {editedCount > 0 && (
+                            <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--wa-blue-soft)] text-[var(--wa-blue)]">
+                              {editedCount} edited
+                            </span>
+                          )}
                         </div>
-                      ))}
+                        {showBuiltInRules ? (
+                          <ChevronDown className="w-4 h-4 shrink-0 text-[var(--wa-muted)]" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 shrink-0 text-[var(--wa-muted)]" />
+                        )}
+                      </button>
+
+                      {showBuiltInRules && (
+                        <div className="px-4 pb-4 pt-3 border-t border-[var(--wa-divider)] space-y-3">
+                          <p className="text-[13px] text-[var(--wa-muted)] leading-snug">
+                            Live instructions sent directly to the AI. Unedited sections automatically stay in sync with app updates.
+                          </p>
+
+                          {/* 4-channel core prompt selector */}
+                          <div className="grid grid-cols-4 p-0.5 rounded-[10px] bg-[var(--wa-search)] border border-[var(--wa-divider)]">
+                            {SYSTEM_PROMPT_SECTION_META.map((sec) => {
+                              const active = activeCoreRuleTab === sec.key
+                              const edited = isSystemPromptSectionCustomized(
+                                sec.key,
+                                settings.systemPromptOverrides
+                              )
+                              return (
+                                <button
+                                  key={sec.key}
+                                  type="button"
+                                  onClick={() => setActiveCoreRuleTab(sec.key)}
+                                  className={`py-1.5 px-1 rounded-[8px] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                    active
+                                      ? "bg-[var(--wa-surface)] text-[var(--wa-ink)] shadow-xs"
+                                      : "text-[var(--wa-muted)] hover:text-[var(--wa-ink)]"
+                                  }`}
+                                >
+                                  <span className="truncate">{sec.label}</span>
+                                  {edited && (
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full bg-[var(--wa-blue)] shrink-0"
+                                      aria-label="Edited"
+                                    />
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[12.5px] text-[var(--wa-muted)] leading-snug">
+                              {activeMeta.description}
+                            </p>
+                            <span className="shrink-0 text-[11.5px] text-[var(--wa-muted)] tabular-nums">
+                              {activeDraft.length} / 8000
+                            </span>
+                          </div>
+
+                          <textarea
+                            rows={11}
+                            dir="auto"
+                            maxLength={8000}
+                            disabled={readOnlyOffline}
+                            value={activeDraft}
+                            onChange={(e) =>
+                              setCoreRuleDrafts((prev) => ({
+                                ...prev,
+                                [activeCoreRuleTab]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-[10px] bg-[var(--wa-search)] focus:bg-[var(--wa-surface)] border border-transparent focus:border-[var(--wa-blue)] text-[13.5px] text-[var(--wa-ink)] placeholder:text-[var(--wa-muted)] outline-none resize-y leading-relaxed"
+                          />
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={readOnlyOffline || !isDirty}
+                              onClick={() => void handleSaveCoreRuleSection(activeCoreRuleTab)}
+                              className="flex-1 min-h-[44px] px-4 py-2 rounded-[11px] bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)] disabled:bg-[var(--wa-bar-border)] disabled:text-[var(--wa-muted)] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <span>Save {activeMeta.label} Rules</span>
+                            </button>
+                            {(isCustomized || differsFromDefault) && (
+                              <button
+                                type="button"
+                                disabled={readOnlyOffline}
+                                onClick={() => {
+                                  if (isCustomized) {
+                                    void handleResetCoreRuleSection(activeCoreRuleTab)
+                                  } else {
+                                    setCoreRuleDrafts((prev) => ({
+                                      ...prev,
+                                      [activeCoreRuleTab]:
+                                        DEFAULT_SYSTEM_PROMPT_SECTIONS[activeCoreRuleTab],
+                                    }))
+                                  }
+                                }}
+                                title="Reset to built-in default"
+                                className="min-h-[44px] px-3.5 py-2 rounded-[11px] bg-[var(--wa-search)] hover:bg-[var(--wa-surface-hover)] disabled:opacity-50 border border-[var(--wa-divider)] text-[var(--wa-ink)] text-[14px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Reset</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  )
+                })()}
               </div>
             )}
           </div>

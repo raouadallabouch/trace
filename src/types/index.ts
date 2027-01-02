@@ -30,6 +30,15 @@ export interface VoiceTranscriptionSettings {
   customVocabulary: string[]
 }
 
+export type SystemPromptSectionKey = "shared" | "accountant" | "analyst" | "advisor"
+
+export interface SystemPromptOverrides {
+  shared: string | null
+  accountant: string | null
+  analyst: string | null
+  advisor: string | null
+}
+
 export interface AppSettings {
   apiKey: string
   apiBaseUrl: string
@@ -45,6 +54,7 @@ export interface AppSettings {
   tursoEncryptionKey: string // Client-side E2EE secret (never sent to cloud, never exported)
   tursoLastSyncedAt: string | null
   customInstructions: string
+  systemPromptOverrides: SystemPromptOverrides
   aiMemories: AiMemoryItem[]
   profile: UserProfile
 }

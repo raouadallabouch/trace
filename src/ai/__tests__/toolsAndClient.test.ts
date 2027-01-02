@@ -2,7 +2,13 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { MemoryPersistence } from "@/db/persistence"
 import { TraceSqliteEngine } from "@/db/sqliteEngine"
-import { buildAccountantSystemPrompt, buildChannelSystemPrompt } from "../systemPrompt"
+import {
+  buildAccountantSystemPrompt,
+  buildChannelSystemPrompt,
+  DEFAULT_SYSTEM_PROMPT_SECTIONS,
+  getEffectiveSystemPromptSection,
+  isSystemPromptSectionCustomized,
+} from "../systemPrompt"
 import { executeToolCall, getToolsForChannel, TRACE_TOOLS } from "../tools"
 import { getChannelConfig, TRACE_CHANNELS } from "../channels"
 import { runAccountantTurn, testDeepSeekConnection } from "../deepseekClient"
@@ -68,7 +74,40 @@ describe("AI tools, system prompt & DeepSeek SSE multi-turn client", () => {
     expect(prompt).toContain("Never expose technical or implementation details")
     expect(prompt).toContain("NEVER ask the user in chat text to confirm")
     expect(prompt).toContain("NEVER use em dashes or emojis")
+    expect(prompt).toContain(DEFAULT_SYSTEM_PROMPT_SECTIONS.shared)
+    expect(prompt).toContain(DEFAULT_SYSTEM_PROMPT_SECTIONS.accountant)
     expect(prompt).not.toContain("—")
+
+    // Verify user overrides replace built-in sections directly and reset restores live defaults
+    const customizedSettings = updateSettings({
+      systemPromptOverrides: {
+        shared: "CUSTOM SHARED CORE RULE",
+        analyst: "CUSTOM ANALYST CORE RULE",
+      },
+    })
+    expect(isSystemPromptSectionCustomized("shared", customizedSettings.systemPromptOverrides)).toBe(true)
+    expect(isSystemPromptSectionCustomized("accountant", customizedSettings.systemPromptOverrides)).toBe(false)
+    expect(getEffectiveSystemPromptSection("shared", customizedSettings.systemPromptOverrides)).toBe(
+      "CUSTOM SHARED CORE RULE"
+    )
+
+    const customAnalystPrompt = buildChannelSystemPrompt("analyst", {
+      settings: customizedSettings,
+      accounts: engine.listAccounts(),
+      schema: engine.getSchemaInfo(),
+      now: new Date("2026-12-31T12:00:00Z"),
+    })
+    expect(customAnalystPrompt).toContain("CUSTOM SHARED CORE RULE")
+    expect(customAnalystPrompt).toContain("CUSTOM ANALYST CORE RULE")
+    expect(customAnalystPrompt).not.toContain(DEFAULT_SYSTEM_PROMPT_SECTIONS.analyst)
+
+    const resetSettings = updateSettings({
+      systemPromptOverrides: { shared: null, analyst: null },
+    })
+    expect(isSystemPromptSectionCustomized("shared", resetSettings.systemPromptOverrides)).toBe(false)
+    expect(getEffectiveSystemPromptSection("analyst", resetSettings.systemPromptOverrides)).toBe(
+      DEFAULT_SYSTEM_PROMPT_SECTIONS.analyst
+    )
 
     // Strictly verify ZERO concrete "e.g." / "Example:" bias in system prompt or tool descriptions
     expect(prompt).not.toMatch(/\be\.g\.|Example:/i)

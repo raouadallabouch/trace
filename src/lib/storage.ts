@@ -2,6 +2,7 @@ import type {
   AiMemoryItem,
   AppSettings,
   GenderOption,
+  SystemPromptOverrides,
   ThemeMode,
   TokenUsage,
   UserProfile,
@@ -55,6 +56,32 @@ export function sanitizeVoiceTranscription(raw: unknown): VoiceTranscriptionSett
   }
 }
 
+export function createDefaultSystemPromptOverrides(): SystemPromptOverrides {
+  return {
+    shared: null,
+    accountant: null,
+    analyst: null,
+    advisor: null,
+  }
+}
+
+export function sanitizeSystemPromptOverrides(raw: unknown): SystemPromptOverrides {
+  const defaults = createDefaultSystemPromptOverrides()
+  if (!raw || typeof raw !== "object") return defaults
+  const rec = raw as Partial<SystemPromptOverrides>
+  const clean = (val: unknown): string | null => {
+    if (typeof val !== "string") return null
+    const trimmed = val.trim().slice(0, 8000)
+    return trimmed.length > 0 ? trimmed : null
+  }
+  return {
+    shared: clean(rec.shared),
+    accountant: clean(rec.accountant),
+    analyst: clean(rec.analyst),
+    advisor: clean(rec.advisor),
+  }
+}
+
 export function createDefaultSettings(): AppSettings {
   return {
     apiKey: "",
@@ -75,6 +102,7 @@ export function createDefaultSettings(): AppSettings {
     tursoEncryptionKey: "",
     tursoLastSyncedAt: null,
     customInstructions: "",
+    systemPromptOverrides: createDefaultSystemPromptOverrides(),
     aiMemories: [],
     profile: {
       fullName: null,
@@ -305,6 +333,7 @@ export function loadSettings(): AppSettings {
         typeof parsed.customInstructions === "string"
           ? parsed.customInstructions.slice(0, 4000)
           : "",
+      systemPromptOverrides: sanitizeSystemPromptOverrides(parsed.systemPromptOverrides),
       aiMemories: sanitizeMemories(parsed.aiMemories),
       profile: {
         fullName:
@@ -348,6 +377,7 @@ export function saveSettings(next: AppSettings): AppSettings {
       typeof next.customInstructions === "string"
         ? next.customInstructions.trim().slice(0, 4000)
         : "",
+    systemPromptOverrides: sanitizeSystemPromptOverrides(next.systemPromptOverrides),
     aiMemories: sanitizeMemories(next.aiMemories),
     profile: {
       fullName: next.profile.fullName?.trim() || null,
@@ -362,9 +392,12 @@ export function saveSettings(next: AppSettings): AppSettings {
 }
 
 export function updateSettings(
-  partial: Partial<Omit<AppSettings, "profile" | "voiceTranscription">> & {
+  partial: Partial<
+    Omit<AppSettings, "profile" | "voiceTranscription" | "systemPromptOverrides">
+  > & {
     profile?: Partial<UserProfile>
     voiceTranscription?: Partial<VoiceTranscriptionSettings>
+    systemPromptOverrides?: Partial<SystemPromptOverrides>
   }
 ): AppSettings {
   const current = loadSettings()
@@ -378,6 +411,10 @@ export function updateSettings(
     voiceTranscription: {
       ...current.voiceTranscription,
       ...(partial.voiceTranscription ?? {}),
+    },
+    systemPromptOverrides: {
+      ...current.systemPromptOverrides,
+      ...(partial.systemPromptOverrides ?? {}),
     },
   }
   return saveSettings(merged)

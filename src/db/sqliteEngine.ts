@@ -721,6 +721,7 @@ export class TraceSqliteEngine {
       profile: { ...settings.profile },
       defaultCurrency: settings.defaultCurrency,
       customInstructions: settings.customInstructions,
+      systemPromptOverrides: settings.systemPromptOverrides,
       aiMemories: settings.aiMemories,
       tokenUsageTotals: settings.tokenUsageTotals,
       voicePrefs: this.getSyncedVoicePrefs(),
@@ -763,6 +764,9 @@ export class TraceSqliteEngine {
       defaultCurrency: bundle.defaultCurrency ?? null,
       ...(typeof checkpointBundle.customInstructions === "string"
         ? { customInstructions: checkpointBundle.customInstructions }
+        : {}),
+      ...(checkpointBundle.systemPromptOverrides
+        ? { systemPromptOverrides: checkpointBundle.systemPromptOverrides }
         : {}),
       ...(Array.isArray(checkpointBundle.aiMemories)
         ? { aiMemories: checkpointBundle.aiMemories }
@@ -831,6 +835,9 @@ export class TraceSqliteEngine {
           defaultCurrency: op.defaultCurrency ?? null,
           ...(typeof op.customInstructions === "string"
             ? { customInstructions: op.customInstructions }
+            : {}),
+          ...(op.systemPromptOverrides
+            ? { systemPromptOverrides: op.systemPromptOverrides }
             : {}),
           ...(Array.isArray(op.aiMemories) ? { aiMemories: op.aiMemories } : {}),
           ...(op.tokenUsageTotals ? { tokenUsageTotals: op.tokenUsageTotals } : {}),
@@ -1407,6 +1414,7 @@ export class TraceSqliteEngine {
           profile: { ...settings.profile },
           defaultCurrency: settings.defaultCurrency,
           customInstructions: settings.customInstructions,
+          systemPromptOverrides: settings.systemPromptOverrides,
           aiMemories: settings.aiMemories,
           tokenUsageTotals: settings.tokenUsageTotals,
           voicePrefs: this.getSyncedVoicePrefs(),
