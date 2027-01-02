@@ -305,7 +305,7 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "calculate",
       description:
-        "Exact high-precision decimal and date/time offset calculator. Always use this instead of mental math for arithmetic expressions, balance discrepancy diffs, sums, averages, percentages, computing a birth year from an age, or computing relative dates/times.",
+        "Exact decimal and date/time offset calculator. Use instead of mental math for arithmetic, balance diffs, sums, averages, percentages, birth year from age, or relative date/time offsets.",
       parameters: {
         type: "object",
         properties: {
@@ -320,73 +320,22 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
               "age_to_birth_year",
               "date_offset",
             ],
-            description:
-              "Operation type: 'evaluate' for arithmetic expressions, 'diff' for reported_balance - recorded_balance, 'sum', 'average', 'percent', 'age_to_birth_year', or 'date_offset' for relative past/future date or clock time offsets.",
           },
-          expression: {
-            type: "string",
-            description: "Numeric arithmetic expression string for operation='evaluate'.",
-          },
-          recorded_balance: {
-            type: "number",
-            description: "Current balance recorded in SQLite (for operation='diff').",
-          },
-          reported_balance: {
-            type: "number",
-            description: "New balance reported by the user (for operation='diff').",
-          },
-          values: {
-            type: "array",
-            items: { type: "number" },
-            description: "List of numbers for operation='sum' or 'average'.",
-          },
-          part: {
-            type: "number",
-            description: "Numerator for operation='percent'.",
-          },
-          whole: {
-            type: "number",
-            description: "Denominator for operation='percent'.",
-          },
-          age: {
-            type: "number",
-            description: "User-stated age in years for operation='age_to_birth_year' (returns YYYY only).",
-          },
-          base_datetime: {
-            type: "string",
-            description:
-              "Optional starting local date/time for operation='date_offset' (omit to use current local date/time).",
-          },
-          delta_minutes: {
-            type: "number",
-            description: "Minutes to add (negative for past) in operation='date_offset'.",
-          },
-          delta_hours: {
-            type: "number",
-            description: "Hours to add (negative for past) in operation='date_offset'.",
-          },
-          delta_days: {
-            type: "number",
-            description: "Days to add (negative for past) in operation='date_offset'.",
-          },
-          delta_months: {
-            type: "number",
-            description: "Months to add (negative for past) in operation='date_offset'.",
-          },
-          delta_years: {
-            type: "number",
-            description: "Years to add (negative for past) in operation='date_offset'.",
-          },
-          precision: {
-            type: "string",
-            enum: ["minute", "date", "month", "year"],
-            description:
-              "Output precision for operation='date_offset' matching only what the user specified.",
-          },
-          decimals: {
-            type: "integer",
-            description: "Decimal places for rounded output (default 2).",
-          },
+          expression: { type: "string", description: "Arithmetic expression (for evaluate)." },
+          recorded_balance: { type: "number", description: "Recorded balance (for diff)." },
+          reported_balance: { type: "number", description: "Reported balance (for diff)." },
+          values: { type: "array", items: { type: "number" }, description: "Numbers (for sum/average)." },
+          part: { type: "number", description: "Numerator (for percent)." },
+          whole: { type: "number", description: "Denominator (for percent)." },
+          age: { type: "number", description: "Age in years (returns YYYY)." },
+          base_datetime: { type: "string", description: "Optional start local date/time (for date_offset)." },
+          delta_minutes: { type: "number" },
+          delta_hours: { type: "number" },
+          delta_days: { type: "number" },
+          delta_months: { type: "number" },
+          delta_years: { type: "number" },
+          precision: { type: "string", enum: ["minute", "date", "month", "year"] },
+          decimals: { type: "integer" },
         },
         required: ["operation"],
       },
@@ -396,12 +345,8 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     type: "function",
     function: {
       name: "get_database_schema",
-      description:
-        "Inspect all tables, columns, foreign keys, CREATE TABLE SQL, and row counts in the local SQLite database.",
-      parameters: {
-        type: "object",
-        properties: {},
-      },
+      description: "Inspect all SQLite tables, columns, foreign keys, and row counts.",
+      parameters: { type: "object", properties: {} },
     },
   },
   {
@@ -409,19 +354,12 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "query_sql",
       description:
-        "Execute a single read-only SQLite query (SELECT, WITH, PRAGMA, EXPLAIN) to inspect accounts, transactions, custom tables, or compute exact SQL aggregations. Uses SQLite syntax (use LIKE rather than ILIKE, and SQLite date/datetime functions rather than NOW()).",
+        "Run a single read-only SQLite query (SELECT, WITH, PRAGMA, EXPLAIN). Use LIKE (not ILIKE) and SQLite datetime functions (not NOW()).",
       parameters: {
         type: "object",
         properties: {
-          sql: {
-            type: "string",
-            description: "Read-only SQL query string.",
-          },
-          params: {
-            type: "array",
-            items: { type: ["string", "number", "null"] },
-            description: "Optional positional parameter bindings for '?' placeholders.",
-          },
+          sql: { type: "string" },
+          params: { type: "array", items: { type: ["string", "number", "null"] } },
         },
         required: ["sql"],
       },
@@ -432,45 +370,21 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "create_account",
       description:
-        "Create a new financial account. If initial_balance is non-zero, atomically records an opening_balance transaction with an audit note. NEVER guess currency if Default Currency is unset and the user has not specified one.",
+        "Create a financial account (and opening transaction if initial_balance != 0). Never guess currency if unset.",
       parameters: {
         type: "object",
         properties: {
-          name: {
-            type: "string",
-            description: "Clear account name.",
-          },
-          institution: {
-            type: "string",
-            description: "Bank or financial institution name if applicable.",
-          },
+          name: { type: "string" },
+          institution: { type: "string" },
           account_type: {
             type: "string",
             enum: ["checking", "savings", "passbook", "cash", "credit", "investment", "wallet", "other"],
-            description: "Account category.",
           },
-          currency: {
-            type: "string",
-            description: "Explicit ISO 4217 currency code. Never guess if unknown.",
-          },
-          initial_balance: {
-            type: "number",
-            description: "Opening balance amount (default 0).",
-          },
-          occurred_at: {
-            type: "string",
-            description:
-              "Optional opening date matching ONLY known precision: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate unknown month, day, or time components.",
-          },
-          notes: {
-            type: "string",
-            description: "Optional clean notes about account details.",
-          },
-          reason: {
-            type: "string",
-            description:
-              "Required paraphrased accountant audit note explaining account creation or opening balance. Never copy raw chat verbatim.",
-          },
+          currency: { type: "string", description: "ISO 4217 code." },
+          initial_balance: { type: "number" },
+          occurred_at: { type: "string", description: "Exact known ISO precision only." },
+          notes: { type: "string" },
+          reason: { type: "string", description: "Paraphrased audit note." },
         },
         required: ["name", "account_type", "currency", "reason"],
       },
@@ -481,47 +395,24 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "record_transaction",
       description:
-        "Atomically record an income, expense, opening_balance, or reconciliation_adjustment transaction and update the account balance. For 'reconciliation_adjustment', you MUST first question the user about any discrepancy and ONLY set user_confirmed_unexplained=true after explicit confirmation.",
+        "Record income, expense, opening_balance, or reconciliation_adjustment and update account balance. For reconciliation_adjustment, set user_confirmed_unexplained=true only after explicit confirmation.",
       parameters: {
         type: "object",
         properties: {
-          account_id: {
-            type: "string",
-            description: "Exact account id from the accounts table.",
-          },
+          account_id: { type: "string" },
           type: {
             type: "string",
             enum: ["income", "expense", "opening_balance", "reconciliation_adjustment"],
-            description: "Transaction classification.",
           },
           amount: {
             type: "number",
-            description:
-              "For income/expense: positive amount (sign is applied automatically). For reconciliation_adjustment or opening_balance: signed delta (+ for increase, - for decrease).",
+            description: "Positive for income/expense; signed delta for adjustments.",
           },
-          category: {
-            type: "string",
-            description: "Normalized accounting category.",
-          },
-          merchant_or_party: {
-            type: "string",
-            description: "Merchant, institution, person, or counterparty if known.",
-          },
-          reason: {
-            type: "string",
-            description:
-              "Required concise paraphrased accountant audit note describing the transaction. Never paste raw chat verbatim.",
-          },
-          occurred_at: {
-            type: "string",
-            description:
-              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never pad or fabricate missing month, day, hour, or minute components. Omit only when the event occurs right now.",
-          },
-          user_confirmed_unexplained: {
-            type: "boolean",
-            description:
-              "MUST be true ONLY when type='reconciliation_adjustment' AND the user has already been questioned and explicitly confirmed the discrepancy is unexplained.",
-          },
+          category: { type: "string" },
+          merchant_or_party: { type: "string" },
+          reason: { type: "string", description: "Paraphrased audit note." },
+          occurred_at: { type: "string", description: "Exact known ISO precision only." },
+          user_confirmed_unexplained: { type: "boolean" },
         },
         required: ["account_id", "type", "amount", "reason"],
       },
@@ -531,20 +422,12 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     type: "function",
     function: {
       name: "delete_transaction",
-      description:
-        "Delete an existing transaction by id and atomically restore its account balance. Always use this when the user asks to undo, revert, cancel, or remove a recorded transaction instead of editing account balances directly.",
+      description: "Delete a transaction by id and atomically restore its account balance.",
       parameters: {
         type: "object",
         properties: {
-          transaction_id: {
-            type: "string",
-            description: "Existing transaction id to delete.",
-          },
-          reason: {
-            type: "string",
-            description:
-              "Required concise paraphrased accountant audit note explaining why the transaction is being removed.",
-          },
+          transaction_id: { type: "string" },
+          reason: { type: "string", description: "Paraphrased audit note." },
         },
         required: ["transaction_id", "reason"],
       },
@@ -554,36 +437,16 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     type: "function",
     function: {
       name: "record_transfer",
-      description:
-        "Atomically transfer money between two accounts, logging linked transfer_out and transfer_in entries and updating both balances.",
+      description: "Atomically transfer money between two accounts.",
       parameters: {
         type: "object",
         properties: {
-          from_account_id: {
-            type: "string",
-            description: "Source account id.",
-          },
-          to_account_id: {
-            type: "string",
-            description: "Destination account id.",
-          },
-          amount: {
-            type: "number",
-            description: "Positive amount debited from source account (in source currency).",
-          },
-          destination_amount: {
-            type: "number",
-            description: "Required only for cross-currency transfers: positive amount credited to destination account.",
-          },
-          reason: {
-            type: "string",
-            description: "Required paraphrased accountant audit note for the transfer.",
-          },
-          occurred_at: {
-            type: "string",
-            description:
-              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate missing date or time components.",
-          },
+          from_account_id: { type: "string" },
+          to_account_id: { type: "string" },
+          amount: { type: "number", description: "Positive source amount." },
+          destination_amount: { type: "number", description: "Positive target amount for FX transfers." },
+          reason: { type: "string", description: "Paraphrased audit note." },
+          occurred_at: { type: "string", description: "Exact known ISO precision only." },
         },
         required: ["from_account_id", "to_account_id", "amount", "reason"],
       },
@@ -594,49 +457,19 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "manage_debt",
       description:
-        "Create, record partial repayment on, settle in full, or delete a debt or loan record. When account_id is supplied on create, repayment, or settle, atomically updates the linked account balance and logs the matching transaction in the same step.",
+        "Create, repay, settle, or delete a debt/loan. Pass account_id if money moved through an account.",
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: ["create", "repayment", "settle", "delete"],
-            description: "Operation to perform on the debt record.",
-          },
-          debt_id: {
-            type: "string",
-            description: "Existing debt id when updating, settling, or deleting a specific record.",
-          },
-          person: {
-            type: "string",
-            description: "Counterparty or person name (required for create; can also identify a unique open debt).",
-          },
-          direction: {
-            type: "string",
-            enum: ["i_owe", "owed_to_me"],
-            description: "'i_owe' when the user borrowed money; 'owed_to_me' when the user lent money.",
-          },
-          amount: {
-            type: "number",
-            description: "Positive principal amount for create, or positive payment amount for repayment (optional for full settle).",
-          },
-          currency: {
-            type: "string",
-            description: "Explicit ISO 4217 currency code (required for create unless inferred from a linked account; never guess if unset).",
-          },
-          account_id: {
-            type: ["string", "null"],
-            description: "Optional account id when money physically entered or left an account during borrowing, lending, or repayment.",
-          },
-          occurred_at: {
-            type: "string",
-            description:
-              "ISO 8601 date/period with ONLY the precision stated by the user: YYYY, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DDTHH:MM. Never fabricate missing date or time components.",
-          },
-          reason: {
-            type: "string",
-            description: "Required concise paraphrased accountant audit note describing the debt or repayment. Never paste raw chat verbatim.",
-          },
+          action: { type: "string", enum: ["create", "repayment", "settle", "delete"] },
+          debt_id: { type: "string" },
+          person: { type: "string" },
+          direction: { type: "string", enum: ["i_owe", "owed_to_me"] },
+          amount: { type: "number" },
+          currency: { type: "string" },
+          account_id: { type: ["string", "null"] },
+          occurred_at: { type: "string", description: "Exact known ISO precision only." },
+          reason: { type: "string", description: "Paraphrased audit note." },
         },
         required: ["action", "reason"],
       },
@@ -647,27 +480,14 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "execute_sql_write",
       description:
-        "Execute full SQLite DDL or DML (CREATE TABLE, ALTER TABLE, CREATE INDEX, INSERT, UPDATE, DELETE) for creating custom tables, altering schema, updating account metadata/notes, or managing custom records. Every call captures a pre-write Undo snapshot and logs to audit_log. Do NOT use this to directly overwrite accounts.balance or delete transactions; use record_transaction, record_transfer, or delete_transaction instead.",
+        "Run SQLite DDL/DML for custom tables, schema changes, or non-balance metadata updates. Never edit accounts.balance, delete transactions, or touch audit_log.",
       parameters: {
         type: "object",
         properties: {
-          sql: {
-            type: "string",
-            description: "SQLite DDL or DML statement to execute inside a transaction.",
-          },
-          params: {
-            type: "array",
-            items: { type: ["string", "number", "null"] },
-            description: "Optional positional parameter bindings.",
-          },
-          summary: {
-            type: "string",
-            description: "Short human-readable summary of the database change.",
-          },
-          reason: {
-            type: "string",
-            description: "Required paraphrased accountant audit note explaining why this schema or data change was made.",
-          },
+          sql: { type: "string" },
+          params: { type: "array", items: { type: ["string", "number", "null"] } },
+          summary: { type: "string" },
+          reason: { type: "string", description: "Paraphrased audit note." },
         },
         required: ["sql", "summary", "reason"],
       },
@@ -678,33 +498,15 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "update_user_profile",
       description:
-        "Update local on-device Settings fields directly: Full Name, Gender (strictly 'Male', 'Female', or null), Date of Birth (ONLY exact known precision: YYYY, YYYY-MM, or YYYY-MM-DD — never pad unknown month or day), and Default Currency (ONLY after explicit user confirmation).",
+        "Update local Settings: full_name, gender ('Male'/'Female'/null), date_of_birth (exact known YYYY/YYYY-MM/YYYY-MM-DD only), and default_currency (only after explicit confirmation).",
       parameters: {
         type: "object",
         properties: {
-          full_name: {
-            type: ["string", "null"],
-            description: "User's full name (omit to leave unchanged, null to clear).",
-          },
-          gender: {
-            type: ["string", "null"],
-            enum: ["Male", "Female", null],
-            description: "Strictly 'Male', 'Female', or null (omit to leave unchanged).",
-          },
-          date_of_birth: {
-            type: ["string", "null"],
-            description:
-              "ISO date matching ONLY known precision: YYYY (when only age or birth year is known), YYYY-MM, or YYYY-MM-DD (only when exact calendar birthday is known). Never pad unknown month or day. Omit to leave unchanged, null to clear.",
-          },
-          dob_is_estimated: {
-            type: "boolean",
-            description: "Set true when date_of_birth was derived from a stated age rather than an explicit birthday.",
-          },
-          default_currency: {
-            type: ["string", "null"],
-            description:
-              "ISO 4217 currency code. ONLY provide this field AFTER the user explicitly confirms they want it saved as their default currency in Settings.",
-          },
+          full_name: { type: ["string", "null"] },
+          gender: { type: ["string", "null"], enum: ["Male", "Female", null] },
+          date_of_birth: { type: ["string", "null"] },
+          dob_is_estimated: { type: "boolean" },
+          default_currency: { type: ["string", "null"] },
         },
       },
     },
@@ -714,32 +516,15 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "manage_memory",
       description:
-        "Save, update, or remove a selective long-term personal context memory that adds lasting value to financial accounting, analysis, or advice. Store strictly ONE atomic qualitative personal fact per entry. Never combine unrelated facts and never copy or duplicate amounts, balances, recurring schedules, targets, or other structured financial records into memory.",
+        "Add, update, or delete one atomic qualitative personal context memory. Never combine facts or duplicate amounts, balances, or recurring schedules.",
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: ["add", "update", "delete"],
-            description: "Whether to add a new memory, update an existing memory, or remove an outdated memory.",
-          },
-          memory_id: {
-            type: "string",
-            description: "Existing memory id (required for update or delete).",
-          },
-          content: {
-            type: "string",
-            description:
-              "Concise, normalized statement containing strictly ONE atomic qualitative personal fact (required for add or update). Never merge unrelated facts or duplicate financial amounts, balances, or recurring schedules.",
-          },
-          category: {
-            type: "string",
-            description: "Short optional context label such as Work, Study, Living, Goal, or Preference.",
-          },
-          reason: {
-            type: "string",
-            description: "Brief explanation of why this memory adds relevant financial context.",
-          },
+          action: { type: "string", enum: ["add", "update", "delete"] },
+          memory_id: { type: "string" },
+          content: { type: "string" },
+          category: { type: "string" },
+          reason: { type: "string" },
         },
         required: ["action"],
       },
@@ -750,24 +535,13 @@ export const TRACE_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "update_custom_instructions",
       description:
-        "Append to, replace, or clear the user's saved Custom Instructions in Settings when the user gives a standing behavioral rule, formatting preference, language rule for labels/notes, or scope preference meant to apply across future conversations.",
+        "Append, replace, or clear saved Custom Instructions in Settings when the user gives a standing rule, formatting/language preference, or scope permission.",
       parameters: {
         type: "object",
         properties: {
-          action: {
-            type: "string",
-            enum: ["append", "replace", "clear"],
-            description:
-              "'append' adds a new standing rule to existing instructions, 'replace' sets the full instructions text, and 'clear' empties custom instructions.",
-          },
-          instructions: {
-            type: "string",
-            description: "Concise normalized instruction text (required for append or replace).",
-          },
-          reason: {
-            type: "string",
-            description: "Brief summary of what instruction is being added or changed.",
-          },
+          action: { type: "string", enum: ["append", "replace", "clear"] },
+          instructions: { type: "string" },
+          reason: { type: "string" },
         },
         required: ["action"],
       },

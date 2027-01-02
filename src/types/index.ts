@@ -279,6 +279,8 @@ export interface ChatMessage {
   richCards?: RichChatCard[]
   voiceMeta?: VoiceMessageMeta
   tokenUsage?: TokenUsage
+  /** Local automatic reply (e.g. empty voice note notice) — never sent to AI history */
+  localOnly?: boolean
   createdAt: string
   error?: string
   /** Optional metadata for zero-AI local calculator tape entries */

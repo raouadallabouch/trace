@@ -730,7 +730,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         toolReceipts: result.toolReceipts.length > 0 ? result.toolReceipts : undefined,
         richCards: richCards.length > 0 ? richCards : undefined,
         tokenUsage: turnUsage,
-        apiTurnMessages: result.apiTurnMessages,
         createdAt: new Date().toISOString(),
       }
       onChannelMessagesChange(channel.id, [...updatedCurrentMessages, assistantMsg])
@@ -846,19 +845,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       const trimmed = transcript.trim()
       if (!trimmed) {
-        const emptyUpdated = optimisticMessages.map((m) =>
+        const cleanVoiceList = optimisticMessages.map((m) =>
           m.id === voiceMsg.id && m.voiceMeta
             ? {
                 ...m,
                 voiceMeta: {
                   ...m.voiceMeta,
                   transcribing: false,
-                  transcriptionError: "No speech detected.",
+                  transcriptionError: undefined,
                 },
               }
             : m
         )
-        onChannelMessagesChange(channel.id, emptyUpdated)
+        const autoReply: ChatMessage = {
+          id: `msg_${Date.now().toString(36)}_${channel.id}_empty`,
+          channelId: channel.id,
+          role: "assistant",
+          content: "It seems like the voice message is empty. Try sending it again.",
+          localOnly: true,
+          createdAt: new Date().toISOString(),
+        }
+        onChannelMessagesChange(channel.id, [...cleanVoiceList, autoReply])
         return
       }
 
@@ -935,21 +942,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
       })
       const trimmed = transcript.trim()
       if (!trimmed) {
-        onChannelMessagesChange(
-          channel.id,
-          markBusy.map((m) =>
-            m.id === targetMsg.id && m.voiceMeta
-              ? {
-                  ...m,
-                  voiceMeta: {
-                    ...m.voiceMeta,
-                    transcribing: false,
-                    transcriptionError: "No speech detected.",
-                  },
-                }
-              : m
-          )
+        const cleanList = markBusy.map((m) =>
+          m.id === targetMsg.id && m.voiceMeta
+            ? {
+                ...m,
+                voiceMeta: {
+                  ...m.voiceMeta,
+                  transcribing: false,
+                  transcriptionError: undefined,
+                },
+              }
+            : m
         )
+        const autoReply: ChatMessage = {
+          id: `msg_${Date.now().toString(36)}_${channel.id}_empty`,
+          channelId: channel.id,
+          role: "assistant",
+          content: "It seems like the voice message is empty. Try sending it again.",
+          localOnly: true,
+          createdAt: new Date().toISOString(),
+        }
+        onChannelMessagesChange(channel.id, [...cleanList, autoReply])
         return
       }
 

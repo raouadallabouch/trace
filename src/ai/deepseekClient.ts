@@ -20,7 +20,7 @@ import type {
 } from "@/types"
 
 const MAX_TOOL_ROUNDS = 12
-const MAX_HISTORY_MESSAGES = 24
+const MAX_HISTORY_MESSAGES = 12
 
 export interface StreamCallbacks {
   onContentDelta?: (fullContent: string) => void
@@ -286,32 +286,33 @@ export function buildApiHistory(
   priorMessages: ChatMessage[],
   thinkingEnabled: boolean
 ): DeepSeekApiMessage[] {
-  const recent = priorMessages.slice(-MAX_HISTORY_MESSAGES)
+  const recent = priorMessages
+    .filter((m) => !m.localOnly)
+    .slice(-MAX_HISTORY_MESSAGES)
   const out: DeepSeekApiMessage[] = []
 
   for (const msg of recent) {
     if (msg.error && !msg.content) continue
     if (msg.role === "user") {
+      if (!msg.content.trim()) continue
       out.push({ role: "user", content: msg.content })
     } else if (msg.role === "assistant") {
-      if (msg.apiTurnMessages && msg.apiTurnMessages.length > 0) {
+      // Only replay raw multi-turn tool traces when thinking mode is active;
+      // otherwise plain final replies avoid burning thousands of tokens on old SQL dumps.
+      if (thinkingEnabled && msg.apiTurnMessages && msg.apiTurnMessages.length > 0) {
         for (const turnMsg of msg.apiTurnMessages) {
           if (turnMsg.role === "assistant") {
-            const copy: DeepSeekApiMessage = {
+            out.push({
               role: "assistant",
               content: turnMsg.content,
+              reasoning_content: turnMsg.reasoning_content ?? "",
               ...(turnMsg.tool_calls ? { tool_calls: turnMsg.tool_calls } : {}),
-            }
-            // Crucial DeepSeek Thinking+Tools rule: always preserve reasoning_content when thinking is enabled
-            if (thinkingEnabled) {
-              copy.reasoning_content = turnMsg.reasoning_content ?? ""
-            }
-            out.push(copy)
+            })
           } else {
             out.push({ ...turnMsg })
           }
         }
-      } else {
+      } else if (msg.content.trim()) {
         const assistantMsg: DeepSeekApiMessage = {
           role: "assistant",
           content: msg.content,
