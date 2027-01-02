@@ -5,6 +5,7 @@ import type { RichChatCard } from "@/types"
 
 interface RichChatCardsProps {
   cards: RichChatCard[]
+  isTopBlock?: boolean
   onOpenDatabase?: () => void
   onUndo?: (snapshotId: string, receiptId: string) => Promise<void>
   undoingId?: string | null
@@ -19,6 +20,7 @@ function formatAccountTypeLabel(raw: string): string {
 
 export const RichChatCards: React.FC<RichChatCardsProps> = ({
   cards,
+  isTopBlock = false,
   onOpenDatabase,
   onUndo,
   undoingId = null,
@@ -26,8 +28,11 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
   if (!cards || cards.length === 0) return null
 
   return (
-    <div className="mb-2 space-y-2">
+    <div className="space-y-2">
       {cards.map((card, idx) => {
+        const cardRadius =
+          isTopBlock && idx === 0 ? "rounded-[10px] rounded-tl-[4px]" : "rounded-[10px]"
+
         if (card.kind === "balance") {
           const single = card.accounts.length === 1 ? card.accounts[0] : null
 
@@ -48,7 +53,7 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
                       }
                     : undefined
                 }
-                className={`rounded-[11px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] px-3.5 py-3 space-y-2 ${
+                className={`${cardRadius} bg-[var(--wa-chrome)] border border-[var(--wa-divider)] px-3 py-2.5 space-y-1.5 ${
                   onOpenDatabase ? "cursor-pointer hover:border-[var(--wa-blue)]/50 transition-colors" : ""
                 }`}
               >
@@ -81,9 +86,9 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
           return (
             <div
               key={`bal_multi_${idx}`}
-              className="rounded-[11px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] overflow-hidden"
+              className={`${cardRadius} bg-[var(--wa-chrome)] border border-[var(--wa-divider)] overflow-hidden`}
             >
-              <div className="px-3.5 py-2 border-b border-[var(--wa-divider)] flex items-center justify-between gap-2">
+              <div className="px-3 py-2 border-b border-[var(--wa-divider)] flex items-center justify-between gap-2">
                 <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--wa-muted)]">
                   {card.title}
                 </span>
@@ -102,7 +107,7 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
                 {card.accounts.map((acc) => (
                   <div
                     key={acc.id}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    className="px-3 py-2.5 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <p className="text-[14px] font-medium text-[var(--wa-ink)] leading-snug truncate">
@@ -125,7 +130,7 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
               </div>
 
               {card.totals && card.totals.length > 0 && (
-                <div className="px-3.5 py-2.5 bg-[var(--wa-surface)] border-t border-[var(--wa-divider)] space-y-1">
+                <div className="px-3 py-2.5 bg-[var(--wa-surface)] border-t border-[var(--wa-divider)] space-y-1">
                   {card.totals.map((t) => (
                     <div
                       key={t.currency}
@@ -151,7 +156,11 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
         if (card.kind === "debt") {
           return (
             <div key={`debt_grp_${idx}`} className="space-y-2">
-              {card.debts.map((debt) => {
+              {card.debts.map((debt, debtIdx) => {
+                const debtRadius =
+                  isTopBlock && idx === 0 && debtIdx === 0
+                    ? "rounded-[10px] rounded-tl-[4px]"
+                    : "rounded-[10px]"
                 const isOwedToMe = debt.direction === "owed_to_me"
                 const isSettled = debt.status === "settled" || debt.remainingAmount <= 0
                 const paidAmount = Math.max(0, debt.originalAmount - debt.remainingAmount)
@@ -177,7 +186,7 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
                     key={debt.id}
                     onClick={onOpenDatabase}
                     role={onOpenDatabase ? "button" : undefined}
-                    className={`rounded-[11px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] px-3.5 py-3 space-y-2 ${
+                    className={`${debtRadius} bg-[var(--wa-chrome)] border border-[var(--wa-divider)] px-3 py-2.5 space-y-1.5 ${
                       onOpenDatabase ? "cursor-pointer hover:border-[var(--wa-blue)]/50 transition-colors" : ""
                     }`}
                   >
@@ -252,7 +261,7 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
         return (
           <div
             key={`rcpt_${card.receiptId}_${idx}`}
-            className={`rounded-[11px] border px-3.5 py-2.5 space-y-1.5 ${
+            className={`${cardRadius} border px-3 py-2.5 space-y-1.5 ${
               isMemory
                 ? "bg-[#5856d6]/[0.08] border-[#5856d6]/30"
                 : isDelete
@@ -263,13 +272,13 @@ export const RichChatCards: React.FC<RichChatCardsProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span
-                  className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${badgeClass}`}
+                  className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-[6px] ${badgeClass}`}
                 >
                   {isMemory && <Brain className="w-3 h-3" />}
                   <span>{card.label}</span>
                 </span>
                 {card.badge && !isMemory && (
-                  <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[5px] bg-[var(--wa-search)] text-[var(--wa-muted)] capitalize">
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-[var(--wa-search)] text-[var(--wa-muted)] capitalize">
                     {card.badge}
                   </span>
                 )}

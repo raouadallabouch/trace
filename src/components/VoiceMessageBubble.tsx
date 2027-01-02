@@ -298,7 +298,7 @@ export const VoiceMessageBubble: React.FC<VoiceMessageBubbleProps> = ({
       onPointerCancel={isFloatingPreview ? undefined : cancelLongPress}
       onPointerLeave={isFloatingPreview ? undefined : cancelLongPress}
       onContextMenu={isFloatingPreview ? undefined : handleContextMenu}
-      className={`select-none bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[14px] rounded-tr-[4px] px-3 py-2.5 wa-bubble-shadow transition-transform duration-150 ${
+      className={`select-none bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[18px] rounded-tr-[6px] p-2.5 pr-3 wa-bubble-shadow transition-transform duration-150 ${
         isFloatingPreview
           ? "w-full shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
           : pressing
@@ -324,7 +324,7 @@ export const VoiceMessageBubble: React.FC<VoiceMessageBubbleProps> = ({
           )}
         </button>
 
-        <div className="flex-1 min-w-0 space-y-1">
+        <div className="flex-1 min-w-0 space-y-0.5">
           {/* Interactive Waveform Bars */}
           <div
             role="slider"
@@ -334,12 +334,12 @@ export const VoiceMessageBubble: React.FC<VoiceMessageBubbleProps> = ({
             aria-valuenow={Math.round(currentTime)}
             tabIndex={0}
             onClick={(e) => void handleScrubWaveform(e)}
-            className="h-[28px] flex items-center gap-[2.5px] cursor-pointer"
+            className="h-[24px] flex items-center gap-[2.5px] cursor-pointer"
           >
             {waveform.map((amp, i) => {
               const barPos = (i + 0.5) / waveform.length
               const played = barPos <= progressRatio
-              const heightPx = Math.max(4, Math.round(amp * 24))
+              const heightPx = Math.max(4, Math.round(amp * 22))
               return (
                 <span
                   key={i}

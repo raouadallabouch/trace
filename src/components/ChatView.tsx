@@ -174,7 +174,7 @@ const ToolReceiptCard: React.FC<{
 
   return (
     <div
-      className={`rounded-[8px] border text-[12px] ${
+      className={`rounded-[7px] border text-[12px] ${
         isError
           ? "border-[var(--wa-red)]/30 bg-[var(--wa-red)]/[0.05]"
           : isDeclined
@@ -288,12 +288,14 @@ const ToolReceiptCard: React.FC<{
 const ThinkingTraceBlock: React.FC<{
   toolReceipts?: ToolExecutionReceipt[]
   isLive?: boolean
+  isTopBlock?: boolean
   liveToolStatus?: string | null
   onUndo?: (snapshotId: string, receiptId: string) => Promise<void>
   undoingId?: string | null
 }> = ({
   toolReceipts = [],
   isLive = false,
+  isTopBlock = false,
   liveToolStatus = null,
   onUndo,
   undoingId = null,
@@ -311,12 +313,16 @@ const ThinkingTraceBlock: React.FC<{
   )
 
   return (
-    <div className="mb-1.5 rounded-[9px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] overflow-hidden">
+    <div
+      className={`${
+        isTopBlock ? "rounded-[10px] rounded-tl-[4px]" : "rounded-[10px]"
+      } bg-[var(--wa-chrome)] border border-[var(--wa-divider)] overflow-hidden`}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--wa-surface-active)] transition-colors"
+        className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--wa-surface-active)] transition-colors"
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[11.5px]">
           <span className="inline-flex items-center gap-1 font-medium text-[var(--wa-ink)]">
@@ -372,7 +378,7 @@ const ThinkingTraceBlock: React.FC<{
       </button>
 
       {open && (
-        <div className="p-2 border-t border-[var(--wa-divider)] space-y-1.5">
+        <div className="p-1.5 border-t border-[var(--wa-divider)] space-y-1.5">
           {hasTools &&
             toolReceipts.map((rcpt) => (
               <ToolReceiptCard
@@ -1470,7 +1476,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ) : (
                     /* Outgoing Green Bubble (#E4FFD5) */
                     <div className="flex justify-end wa-bubble-in">
-                      <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[12px] rounded-tr-[4px] px-3 py-1.5 wa-bubble-shadow">
+                      <div className="max-w-[84%] sm:max-w-[68%] lg:max-w-[620px] bg-[var(--wa-bubble-out)] text-[var(--wa-ink)] rounded-[18px] rounded-tr-[6px] px-3.5 py-2 wa-bubble-shadow">
                         <p
                           dir={userDir}
                           lang={userDir === "rtl" ? "ar" : undefined}
@@ -1480,7 +1486,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         >
                           {msg.content}
                         </p>
-                        <div className="mt-0.5 flex items-center justify-end gap-1 select-none">
+                        <div className="mt-1 flex items-center justify-end gap-1 select-none">
                           {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.promptTokens > 0 && (
                             <span
                               dir="ltr"
@@ -1498,78 +1504,114 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </div>
                     </div>
                   )
-                ) : (
-                  /* Incoming White Bubble (#FFFFFF) */
-                  <div className="flex justify-start wa-bubble-in">
-                    <div className="max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2.5 wa-bubble-shadow">
-                      {msg.toolReceipts &&
-                        msg.toolReceipts.length > 0 &&
-                        !shouldHideActionsTraceBar(msg.toolReceipts, msg.richCards) && (
-                          <ThinkingTraceBlock
-                            toolReceipts={msg.toolReceipts}
-                            onUndo={
-                              readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
-                            }
-                            undoingId={undoingId}
-                          />
+                ) : (() => {
+                  const showTrace = Boolean(
+                    msg.toolReceipts &&
+                      msg.toolReceipts.length > 0 &&
+                      !shouldHideActionsTraceBar(msg.toolReceipts, msg.richCards)
+                  )
+                  const showCards = Boolean(msg.richCards && msg.richCards.length > 0)
+                  const hasTopBlock = showTrace || showCards
+
+                  return (
+                    /* Incoming White Bubble (#FFFFFF) — concentric 18px outer / 8px pad / 10px inner */
+                    <div className="flex justify-start wa-bubble-in">
+                      <div
+                        className={`max-w-[88%] sm:max-w-[70%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[18px] rounded-tl-[6px] wa-bubble-shadow ${
+                          hasTopBlock ? "p-2" : "px-3.5 py-2.5"
+                        }`}
+                      >
+                        {hasTopBlock && (
+                          <div className="space-y-2">
+                            {showTrace && msg.toolReceipts && (
+                              <ThinkingTraceBlock
+                                toolReceipts={msg.toolReceipts}
+                                isTopBlock
+                                onUndo={
+                                  readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
+                                }
+                                undoingId={undoingId}
+                              />
+                            )}
+
+                            {showCards && msg.richCards && (
+                              <RichChatCards
+                                cards={msg.richCards}
+                                isTopBlock={!showTrace}
+                                onOpenDatabase={onOpenDatabase}
+                                onUndo={
+                                  readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
+                                }
+                                undoingId={undoingId}
+                              />
+                            )}
+                          </div>
                         )}
 
-                      {msg.richCards && msg.richCards.length > 0 && (
-                        <RichChatCards
-                          cards={msg.richCards}
-                          onOpenDatabase={onOpenDatabase}
-                          onUndo={
-                            readOnlyOffline || channel.readOnlyAi ? undefined : handleUndoReceipt
-                          }
-                          undoingId={undoingId}
-                        />
-                      )}
+                        <div className={hasTopBlock ? "px-1.5 pt-2 pb-0.5" : ""}>
+                          {msg.content && <MarkdownContent content={msg.content} />}
 
-                      {msg.content && <MarkdownContent content={msg.content} />}
+                          {msg.error && (
+                            <div className="mt-1.5 px-2.5 py-2 rounded-[8px] bg-[var(--wa-red)]/[0.07] border border-[var(--wa-red)]/25 flex items-start gap-2 text-[13px] text-[var(--wa-red)]">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <span>{msg.error}</span>
+                            </div>
+                          )}
 
-                      {msg.error && (
-                        <div className="mt-1.5 px-2.5 py-2 rounded-[8px] bg-[var(--wa-red)]/[0.07] border border-[var(--wa-red)]/25 flex items-start gap-2 text-[13px] text-[var(--wa-red)]">
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                          <span>{msg.error}</span>
-                        </div>
-                      )}
-
-                      <div className="mt-1 flex items-center justify-end gap-2 select-none">
-                        {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.completionTokens > 0 && (
-                          <span
-                            dir="ltr"
-                            className="text-[10.5px] text-[var(--wa-muted)]/85 tabular-nums"
-                            title={`Answer: ${msg.tokenUsage.completionTokens.toLocaleString("en-US")} · Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} · Turn total: ${msg.tokenUsage.totalTokens.toLocaleString("en-US")} tokens`}
+                          <div
+                            className={`${
+                              msg.content || msg.error ? "mt-1.5" : "mt-0.5"
+                            } flex items-center justify-end gap-2 select-none`}
                           >
-                            {formatCompactTokens(msg.tokenUsage.completionTokens)} tok
-                          </span>
-                        )}
-                        <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
-                          {formatTime(msg.createdAt)}
-                        </span>
+                            {settings.showTokenUsage && msg.tokenUsage && msg.tokenUsage.completionTokens > 0 && (
+                              <span
+                                dir="ltr"
+                                className="text-[10.5px] text-[var(--wa-muted)]/85 tabular-nums"
+                                title={`Answer: ${msg.tokenUsage.completionTokens.toLocaleString("en-US")} · Prompt: ${msg.tokenUsage.promptTokens.toLocaleString("en-US")} · Turn total: ${msg.tokenUsage.totalTokens.toLocaleString("en-US")} tokens`}
+                              >
+                                {formatCompactTokens(msg.tokenUsage.completionTokens)} tok
+                              </span>
+                            )}
+                            <span className="text-[11px] text-[var(--wa-muted)] tabular-nums">
+                              {formatTime(msg.createdAt)}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  )
+                })()}
               </React.Fragment>
             )
           })}
 
           {/* Live Streaming Incoming White Bubble */}
-          {isStreaming && (
-            <div className="flex justify-start wa-bubble-in">
-              <div className="max-w-[92%] sm:max-w-[74%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[12px] rounded-tl-[4px] px-3.5 py-2.5 wa-bubble-shadow min-w-[110px]">
-                {(liveReceipts.length > 0 || (liveToolStatus && !pendingApproval)) && (
-                  <ThinkingTraceBlock
-                    toolReceipts={liveReceipts}
-                    isLive
-                    liveToolStatus={pendingApproval ? null : liveToolStatus}
-                  />
-                )}
+          {isStreaming && (() => {
+            const hasLiveTrace = Boolean(
+              liveReceipts.length > 0 || (liveToolStatus && !pendingApproval)
+            )
+            const hasLiveCard = hasLiveTrace || Boolean(pendingApproval)
+            return (
+              <div className="flex justify-start wa-bubble-in">
+                <div
+                  className={`max-w-[92%] sm:max-w-[74%] lg:max-w-[660px] bg-[var(--wa-bubble-in)] text-[var(--wa-ink)] rounded-[18px] rounded-tl-[6px] wa-bubble-shadow min-w-[110px] ${
+                    hasLiveCard ? "p-2" : "px-3.5 py-2.5"
+                  }`}
+                >
+                  {hasLiveTrace && (
+                    <div className={pendingApproval || liveContent ? "mb-2" : ""}>
+                      <ThinkingTraceBlock
+                        toolReceipts={liveReceipts}
+                        isLive
+                        isTopBlock
+                        liveToolStatus={pendingApproval ? null : liveToolStatus}
+                      />
+                    </div>
+                  )}
 
-                {pendingApproval && (
-                  <div className="mb-2 rounded-[12px] bg-[var(--wa-chrome)] border border-[var(--wa-divider)] p-3 space-y-3">
-                    <div className="flex items-center gap-2.5">
+                  {pendingApproval && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2.5 px-1.5 pt-1">
                       {pendingApproval.actions.some((a) => a.destructive) ? (
                         <div className="w-8 h-8 rounded-[9px] bg-[var(--wa-red)]/15 text-[var(--wa-red)] flex items-center justify-center shrink-0">
                           <ShieldAlert className="w-4 h-4" />
@@ -1622,7 +1664,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         return (
                           <div
                             key={action.toolCallId}
-                            className={`rounded-[10px] bg-[var(--wa-surface)] border px-3 py-2.5 space-y-1.5 ${
+                            className={`rounded-[10px] bg-[var(--wa-chrome)] border px-3 py-2.5 space-y-1.5 ${
                               action.destructive
                                 ? "border-[var(--wa-red)]/35"
                                 : action.tone === "memory"
@@ -1634,12 +1676,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                                 <span
-                                  className={`inline-block text-[10.5px] font-semibold px-1.5 py-0.5 rounded-[5px] ${badgeClass}`}
+                                  className={`inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-[6px] ${badgeClass}`}
                                 >
                                   {action.label}
                                 </span>
                                 {m?.badge && (
-                                  <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[5px] bg-[var(--wa-search)] text-[var(--wa-muted)] capitalize">
+                                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-[var(--wa-search)] text-[var(--wa-muted)] capitalize">
                                     {m.badge}
                                   </span>
                                 )}
@@ -1732,7 +1774,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         type="button"
                         disabled={approvalBusy}
                         onClick={() => void handleApprovePending()}
-                        className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-[11px] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity disabled:opacity-60 ${
+                        className={`w-full min-h-[42px] px-3.5 py-2 rounded-[10px] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity disabled:opacity-60 ${
                           pendingApproval.actions.some((a) => a.destructive)
                             ? "bg-[var(--wa-red)] hover:opacity-90"
                             : "bg-[var(--wa-blue)] hover:bg-[var(--wa-blue-hover)]"
@@ -1750,7 +1792,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         type="button"
                         disabled={approvalBusy}
                         onClick={handleDeclinePending}
-                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-[11px] bg-[var(--wa-search)] hover:opacity-85 text-[var(--wa-ink)] text-[14.5px] font-medium cursor-pointer transition-opacity disabled:opacity-50"
+                        className="w-full min-h-[42px] px-3.5 py-2 rounded-[10px] bg-[var(--wa-search)] hover:opacity-85 text-[var(--wa-ink)] text-[14.5px] font-medium cursor-pointer transition-opacity disabled:opacity-50"
                       >
                         Decline
                       </button>
@@ -1759,16 +1801,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 )}
 
                 {liveContent ? (
-                  <MarkdownContent content={liveContent} />
+                  <div className={hasLiveCard ? "px-1.5 pt-2 pb-0.5" : ""}>
+                    <MarkdownContent content={liveContent} />
+                  </div>
                 ) : !pendingApproval ? (
-                  <div className="flex items-center gap-2 py-0.5 text-[14px] text-[var(--wa-muted)]">
+                  <div className={`flex items-center gap-2 text-[14px] text-[var(--wa-muted)] ${hasLiveCard ? "px-1.5 pt-1.5 pb-0.5" : "py-0.5"}`}>
                     <Loader2 className="w-3.5 h-3.5 text-[var(--wa-blue)] animate-spin" />
                     <span>Typing...</span>
                   </div>
                 ) : null}
               </div>
             </div>
-          )}
+            )
+          })()}
 
           <div ref={bottomRef} />
         </div>
